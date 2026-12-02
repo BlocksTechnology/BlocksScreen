@@ -1312,6 +1312,38 @@ async def git_tree_has_path(path: Path | None, ref: str, repo_path: str) -> bool
     return ok
 
 
+async def git_commit_exists(path: Path | None, ref: str) -> bool:
+    """True if ref resolves to a commit present in the local object store."""
+    if path is None or not _validate_git_ref(ref):
+        return False
+    try:
+        ok, _ = await _run(
+            [GIT, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}"],
+            cwd=path,
+            timeout=10.0,
+        )
+    except OSError:  # tree dir gone: nothing to land on
+        return False
+    return ok
+
+
+async def git_is_ancestor(path: Path | None, ancestor: str, descendant: str) -> bool:
+    """True only on merge-base exit 0; 'no', errors, timeouts and shallow gaps fail closed."""
+    if path is None or not (
+        _GIT_SHA_RE.match(ancestor) and _GIT_SHA_RE.match(descendant)
+    ):
+        return False
+    try:
+        ok, _ = await _run(
+            [GIT, "merge-base", "--is-ancestor", ancestor, descendant],
+            cwd=path,
+            timeout=15.0,
+        )
+    except OSError:
+        return False
+    return ok
+
+
 async def git_show_file(path: Path | None, ref: str, repo_path: str) -> str:
     """Return repo_path's content at ref (git show ref:path), or empty on any error."""
     if path is None or not _GIT_SHA_RE.match(ref):
@@ -1569,6 +1601,12 @@ _RECLAIM_DIRS = (Path.home() / ".cache" / "pip", Path.home() / ".cache" / "uv")
 def free_disk_mb(path: Path | None = None) -> float:
     """Free MiB on the filesystem holding path (default: home)."""
     return shutil.disk_usage(path or Path.home()).free / 1_048_576
+
+
+def free_disk_inodes(path: Path | None = None) -> float:
+    """Free inodes on path's filesystem; inf where it has no fixed inode table (btrfs)."""
+    st = os.statvfs(path or Path.home())
+    return float("inf") if st.f_files == 0 else float(st.f_favail)
 
 
 async def reclaim_disk(path: Path | None = None) -> float:
