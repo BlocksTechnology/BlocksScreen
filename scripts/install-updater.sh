@@ -39,7 +39,8 @@ _as_blocks() { if [ "$(id -u)" = "0" ]; then runuser -u "$_BSENV_USER" -- "$@"; 
 # Atomic root install: a truncated file would defeat the [ -f ] self-heal guards.
 _install_atomic() {
     local mode="$1" src="$2" dst="$3"
-    sudo install -m "$mode" "$src" "${dst}.new" && sudo mv -Tf "${dst}.new" "$dst"
+    sudo install -m "$mode" "$src" "${dst}.new" && sudo sync "${dst}.new" \
+        && sudo mv -Tf "${dst}.new" "$dst" && sudo sync "$(dirname "$dst")"
 }
 # A no-op apt-get install still waits on the apt lock and rereads every list; upgrades come from the apt sweep.
 # Callers use `if ! _apt_installed`: any doubt (missing, half-configured, unknown) still installs.
@@ -78,21 +79,14 @@ sudo mv -Tf /usr/local/sbin/.bs-apt-helper.new /usr/local/sbin/bs-apt-helper
 echo_ok "bs-apt-helper installed"
 
 echo_info "Installing BlocksScreen-updater service ..."
-SERVICE=$(cat "$SCRIPT_PATH/BlocksScreen-updater.service")
-SERVICE=${SERVICE//BS_DIR/$BS_PATH}
-SERVICE=${SERVICE//BSENV/$BSENV}
-SERVICE=${SERVICE//BS_PRIMARY_HOME/$_BSENV_HOME}
-echo "$SERVICE" | sudo tee /etc/systemd/system/.BlocksScreen-updater.service.new >/dev/null
-sudo mv -Tf /etc/systemd/system/.BlocksScreen-updater.service.new /etc/systemd/system/BlocksScreen-updater.service
+bs_install_unit "$SCRIPT_PATH/BlocksScreen-updater.service" BlocksScreen-updater.service \
+    "$BS_PATH" "$_BSENV_HOME" "$BSENV"
 # --no-reload: enable reads the unit from disk; the reload after the Spoolman unit covers both.
 sudo systemctl enable --no-reload BlocksScreen-updater.service
 echo_ok "BlocksScreen-updater service installed (restarted at the end)"
 
 echo_info "Installing Spoolman service unit (inactive until the updater provisions it) ..."
-SPOOLMAN_SVC=$(cat "$SCRIPT_PATH/Spoolman.service")
-SPOOLMAN_SVC=${SPOOLMAN_SVC//BS_PRIMARY_HOME/$_BSENV_HOME}
-echo "$SPOOLMAN_SVC" | sudo tee /etc/systemd/system/.Spoolman.service.new >/dev/null
-sudo mv -Tf /etc/systemd/system/.Spoolman.service.new /etc/systemd/system/Spoolman.service
+bs_install_unit "$SCRIPT_PATH/Spoolman.service" Spoolman.service "" "$_BSENV_HOME"
 sudo systemctl daemon-reload
 echo_ok "Spoolman service unit installed"
 
@@ -154,22 +148,14 @@ EOF
 sudo chmod 644 "$POLKIT_RULE"
 echo_ok "Polkit rule installed"
 
-echo_info "Converting BlocksScreen.service copy to symlink (enables sudo-free hook) ..."
-_BS_SVC_SRC="$BS_PATH/scripts/BlocksScreen.service"
-_BS_SVC_DEST="/etc/systemd/system/BlocksScreen.service"
-if [[ ! -f "$_BS_SVC_SRC" ]]; then
-    # Never remove the running unit without a replacement; the device has no SSH recovery.
-    echo_warn "$_BS_SVC_SRC missing, leaving existing BlocksScreen.service intact"
-elif [[ "$(readlink -f "$_BS_SVC_DEST" 2>/dev/null)" != "$(readlink -f "$_BS_SVC_SRC")" ]]; then
-    # Atomic replace via temp symlink + rename: the unit is never absent.
-    sudo ln -sfn "$_BS_SVC_SRC" "${_BS_SVC_DEST}.new"
-    sudo mv -Tf "${_BS_SVC_DEST}.new" "$_BS_SVC_DEST"
-    sudo systemctl unmask BlocksScreen.service 2>/dev/null || true
-fi
+echo_info "Installing BlocksScreen UI units as regular files ..."
+# Replaces the old tree symlink; a missing or empty template keeps the installed unit.
+bs_sync_service_files "$SCRIPT_PATH" install-updater
+sudo systemctl unmask BlocksScreen.service 2>/dev/null || true
 sudo systemctl daemon-reload
-# Every run on purpose: a linked-but-disabled UI unit is a blank screen with no SSH recovery.
+# Every run on purpose: a disabled UI unit is a blank screen with no SSH recovery.
 sudo systemctl enable --no-reload BlocksScreen.service 2>/dev/null || echo_warn "could not enable BlocksScreen.service"
-echo_ok "BlocksScreen.service is a symlink - hook no longer needs sudo cp"
+echo_ok "BlocksScreen UI units installed"
 
 echo_info "Setting up apt cache directory for blocks user ..."
 sudo mkdir -p "$_BSENV_HOME/.cache/blockscreen"
@@ -235,53 +221,31 @@ fi
 echo_ok "Git repo permissions set"
 
 echo_info "Installing BlocksScreen-deploy path unit (sudo-free hook trigger) ..."
-DEPLOY_SVC=$(cat "$SCRIPT_PATH/BlocksScreen-deploy.service")
-DEPLOY_SVC=${DEPLOY_SVC//BS_DIR/$BS_PATH}
-DEPLOY_SVC=${DEPLOY_SVC//BS_PRIMARY_HOME/$_BSENV_HOME}
-echo "$DEPLOY_SVC" | sudo tee /etc/systemd/system/.BlocksScreen-deploy.service.new >/dev/null
-sudo mv -Tf /etc/systemd/system/.BlocksScreen-deploy.service.new /etc/systemd/system/BlocksScreen-deploy.service
-DEPLOY_PATH=$(cat "$SCRIPT_PATH/BlocksScreen-deploy.path")
-DEPLOY_PATH=${DEPLOY_PATH//BS_PRIMARY_HOME/$_BSENV_HOME}
-echo "$DEPLOY_PATH" | sudo tee /etc/systemd/system/.BlocksScreen-deploy.path.new >/dev/null
-sudo mv -Tf /etc/systemd/system/.BlocksScreen-deploy.path.new /etc/systemd/system/BlocksScreen-deploy.path
+bs_install_unit "$SCRIPT_PATH/BlocksScreen-deploy.service" BlocksScreen-deploy.service \
+    "$BS_PATH" "$_BSENV_HOME"
+bs_install_unit "$SCRIPT_PATH/BlocksScreen-deploy.path" BlocksScreen-deploy.path "" "$_BSENV_HOME"
 
-echo_info "Installing BlocksScreen-bootstrap service ..."
-_BOOTSTRAP_SRC="$SCRIPT_PATH/BlocksScreen-bootstrap.service"
-_BOOTSTRAP_DEST="/etc/systemd/system/BlocksScreen-bootstrap.service"
-if [[ -f "$_BOOTSTRAP_DEST" && ! -L "$_BOOTSTRAP_DEST" ]]; then
-    sudo rm "$_BOOTSTRAP_DEST"
-fi
-if [[ ! -L "$_BOOTSTRAP_DEST" ]]; then
-    sudo systemctl link --no-reload "$_BOOTSTRAP_SRC"
-fi
-
-echo_info "Installing BlocksScreen-clock timer ..."
-for _unit in BlocksScreen-clock.service BlocksScreen-clock.timer; do
-    if [[ -f "/etc/systemd/system/$_unit" && ! -L "/etc/systemd/system/$_unit" ]]; then
-        sudo rm "/etc/systemd/system/$_unit"
-    fi
-    if [[ ! -L "/etc/systemd/system/$_unit" ]]; then
-        sudo systemctl link --no-reload "$SCRIPT_PATH/$_unit"
-    fi
+echo_info "Installing BlocksScreen-bootstrap service and clock timer ..."
+# Rendered copies replace the old tree symlinks: an emptied tree file would mask them.
+for _unit in BlocksScreen-bootstrap.service BlocksScreen-clock.service BlocksScreen-clock.timer; do
+    bs_install_unit "$SCRIPT_PATH/$_unit" "$_unit" "$BS_PATH" ||
+        echo_warn "could not install $_unit, keeping the installed one"
 done
 echo_info "Installing BlocksScreen-tree-guard service ..."
 # Outside the tree and a regular unit file: a power cut that empties the tree cannot empty its healer.
 sudo mkdir -p /usr/local/lib/blocksscreen
 _install_atomic 0755 "$SCRIPT_PATH/bs-tree-guard.sh" /usr/local/lib/blocksscreen/bs-tree-guard.sh
-GUARD_SVC=$(cat "$SCRIPT_PATH/BlocksScreen-tree-guard.service")
-GUARD_SVC=${GUARD_SVC//BS_DIR/$BS_PATH}
-GUARD_SVC=${GUARD_SVC//BS_PRIMARY_HOME/$_BSENV_HOME}
-echo "$GUARD_SVC" | sudo tee /etc/systemd/system/.BlocksScreen-tree-guard.service.new >/dev/null
-sudo mv -Tf /etc/systemd/system/.BlocksScreen-tree-guard.service.new /etc/systemd/system/BlocksScreen-tree-guard.service
+bs_install_unit "$SCRIPT_PATH/BlocksScreen-tree-guard.service" BlocksScreen-tree-guard.service \
+    "$BS_PATH" "$_BSENV_HOME"
 sudo systemctl enable --no-reload BlocksScreen-tree-guard.service
 
 # One reload for all units; each implicit reload costs ~0.3 s on a Pi.
 sudo systemctl daemon-reload
 sudo systemctl enable --now --no-reload BlocksScreen-deploy.path
 echo_ok "BlocksScreen-deploy path unit installed"
-echo_ok "BlocksScreen-bootstrap service installed (symlink)"
+echo_ok "BlocksScreen-bootstrap service installed"
 if sudo systemctl enable --now --no-reload BlocksScreen-clock.timer; then
-    echo_ok "BlocksScreen-clock timer installed (symlink)"
+    echo_ok "BlocksScreen-clock timer installed"
 else
     echo_warn "BlocksScreen-clock timer not enabled; clock heals only via NTP"
 fi

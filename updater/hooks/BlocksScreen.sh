@@ -25,7 +25,7 @@ _set_deploy_flag() {
 if ! git -C "$COMPONENT_PATH" diff --quiet "$PREV_HASH" "$NEW_HASH" \
         -- scripts/BlocksScreen.service 2>/dev/null; then
 
-    echo "[hook:BlocksScreen] unit file changed - reinstalling"
+    # install-updater.sh installs the unit itself (deploy flag below); only the EnvironmentFile is ours.
 
     _env_dir="${HOME}/.config/blockscreen"
     _env_file="${_env_dir}/env"
@@ -39,45 +39,13 @@ if ! git -C "$COMPONENT_PATH" diff --quiet "$PREV_HASH" "$NEW_HASH" \
             > "$_env_file"
         echo "[hook:BlocksScreen] EnvironmentFile written"
     fi
-
-    if [[ ! -L /etc/systemd/system/BlocksScreen.service ]]; then
-        sudo cp "$COMPONENT_PATH/scripts/BlocksScreen.service" \
-            /etc/systemd/system/BlocksScreen.service 2>/dev/null || {
-            echo "[hook:BlocksScreen] sudo cp blocked - triggering deploy to bootstrap symlink"
-            _set_deploy_flag
-        }
-    fi
-
-    dbus-send --system --print-reply \
-        --dest=org.freedesktop.systemd1 \
-        /org/freedesktop/systemd1 \
-        org.freedesktop.systemd1.Manager.Reload 2>/dev/null || \
-        sudo systemctl daemon-reload 2>/dev/null || true
-    echo "[hook:BlocksScreen] daemon-reload done"
-fi
-
-if ! git -C "$COMPONENT_PATH" diff --quiet "$PREV_HASH" "$NEW_HASH" \
-        -- scripts/BlocksScreen-xorg.service 2>/dev/null; then
-
-    echo "[hook:BlocksScreen] xorg unit file changed - reinstalling"
-
-    if [[ -f "$COMPONENT_PATH/scripts/BlocksScreen-xorg.service" ]] && \
-       [[ ! -L /etc/systemd/system/BlocksScreen-xorg.service ]]; then
-        sudo cp "$COMPONENT_PATH/scripts/BlocksScreen-xorg.service" \
-            /etc/systemd/system/BlocksScreen-xorg.service 2>/dev/null || true
-    fi
-
-    dbus-send --system --print-reply \
-        --dest=org.freedesktop.systemd1 \
-        /org/freedesktop/systemd1 \
-        org.freedesktop.systemd1.Manager.Reload 2>/dev/null || \
-        sudo systemctl daemon-reload 2>/dev/null || true
-    echo "[hook:BlocksScreen] daemon-reload done (xorg service)"
 fi
 
 # Same set as post-merge: only install-updater.sh deploys these, so any change must re-run it.
 if ! git -C "$COMPONENT_PATH" diff --quiet "$PREV_HASH" "$NEW_HASH" \
         -- scripts/install-updater.sh scripts/bs-apt-helper.sh \
+        scripts/BlocksScreen.service scripts/BlocksScreen-xorg.service \
+        scripts/BlocksScreen-splash-holder.service \
         scripts/BlocksScreen-updater.service scripts/BlocksScreen-bootstrap.service \
         scripts/BlocksScreen-clock.service scripts/BlocksScreen-clock.timer \
         scripts/com.blockscreen.Updater.conf scripts/com.blockscreen.Updater.service \
