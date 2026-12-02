@@ -3,25 +3,95 @@ from __future__ import annotations
 import atexit
 import copy
 import faulthandler
+import json
 import logging
 import logging.handlers
 import os
 import pathlib
 import queue
+import re
 import sys
 import threading
+import time
 import traceback
 import types
+from collections import deque
 from datetime import datetime
-from typing import ClassVar, TextIO
+from typing import Any, ClassVar, TextIO
 
 DEFAULT_FORMAT = (
     "[%(levelname)s] | %(asctime)s | %(name)s | "
     "%(relativeCreated)6d | %(threadName)s : %(message)s"
 )
 
-CRASH_LOG_PATH = "logs/blocksscreen_crash.log"
-FAULT_LOG_PATH = "logs/blocksscreen_fault.log"
+
+def log_dir() -> pathlib.Path:
+    """Moonraker's logs root, so Mainsail lists our logs; the cwd's logs/ without one."""
+    override = os.environ.get("BS_LOG_DIR")
+    if override:
+        return pathlib.Path(override)
+    root = pathlib.Path.home() / "printer_data" / "logs"
+    if root.is_dir() and os.access(root, os.W_OK):
+        return root
+    return pathlib.Path("logs")
+
+
+LOG_DIR = log_dir()
+APP_LOG_PATH = str(LOG_DIR / "BlocksScreen.log")
+CRASH_LOG_PATH = str(LOG_DIR / "blocksscreen_crash.log")
+FAULT_LOG_PATH = str(LOG_DIR / "blocksscreen_fault.log")
+RING_NAME = "blocksscreen_crashes.json"
+
+# Past these limits the UI exits so systemd and the updater rollback take over.
+STORM_SAME = (5, 60.0)
+STORM_TOTAL = (20, 600.0)
+DEGRADED_SIGNATURES = 3
+RING_MAX = 6
+RING_BYTES = 4096
+HISTORY_MAX_BYTES = 512 * 1024
+FAULT_MAX_BYTES = 256 * 1024
+_FAULT_TAIL_BYTES = 64 * 1024
+RING_REPEAT_S = 60.0
+_REPORT_HEADERS = {
+    "thread": "UNHANDLED THREAD EXCEPTION",
+    "unraisable": "UNRAISABLE EXCEPTION",
+}
+_FAULT_FRAME = re.compile(r'File "([^"]+)", line (\d+)')
+
+
+def _fsync_dir(path: pathlib.Path) -> None:
+    """Persist a rename; best effort, some filesystems refuse a directory fd."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass  # rename already happened; durability is best effort
+    finally:
+        os.close(fd)
+
+
+def atomic_write(path: pathlib.Path, text: str) -> None:
+    """Replace path via fsynced tmp + rename: a power cut leaves the old or new file, never a torn one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    _fsync_dir(path.parent)
+
+
+def _rotate_if_large(path: pathlib.Path, limit: int) -> None:
+    """Keep one previous copy so an append-only file cannot fill the SD card."""
+    try:
+        if path.stat().st_size > limit:
+            os.replace(path, path.with_name(path.name + ".1"))
+    except OSError:
+        pass  # missing file or read-only dir
 
 
 class StreamToLogger(TextIO):
@@ -288,11 +358,10 @@ class CrashHandler:
     """
     Handles unhandled exceptions and C-level crashes.
 
-    Writes detailed crash information to log files including:
-    - Full traceback with line numbers
-    - Local variables at each frame
-    - Thread information
-    - Timestamp
+    Once the window is up an exception is logged and the UI keeps running; it exits
+    before that, on MemoryError, a non-daemon thread fault, or a storm. Every fault
+    lands in a small JSON ring that survives restarts; the first of each signature
+    also gets a detailed crash log with locals.
     """
 
     _instance: ClassVar[CrashHandler | None] = None
@@ -309,9 +378,19 @@ class CrashHandler:
         self._fault_log_path = pathlib.Path(fault_log_path)
         self._include_locals = include_locals
         self._exit_on_crash = exit_on_crash
+        self._ring_path = self._crash_log_path.with_name(RING_NAME)
         self._original_excepthook = sys.excepthook
         self._original_threading_excepthook = getattr(threading, "excepthook", None)
+        self._original_unraisablehook = sys.unraisablehook
         self._fault_file: TextIO | None = None
+        # RLock: a __del__ run by GC inside a hook re-enters through the unraisable hook.
+        self._lock = threading.RLock()
+        self._window_up = False
+        self._events: deque[tuple[float, str]] = deque()
+        self._signatures: set[str] = set()
+        self._seen: set[str] = set()
+        self._pending: dict[str, int] = {}
+        self._ring_written: dict[str, float] = {}
 
     @classmethod
     def install(
@@ -345,10 +424,25 @@ class CrashHandler:
 
         return handler
 
+    @classmethod
+    def mark_window_up(cls) -> None:
+        """From here on a main-thread exception is logged and the UI keeps running."""
+        if cls._instance is not None:
+            cls._instance._window_up = True
+
+    @classmethod
+    def bless_withheld(cls) -> bool:
+        """True once this run hit enough distinct faults that it must not be marked known-good."""
+        handler = cls._instance
+        return handler is not None and len(handler._signatures) >= DEGRADED_SIGNATURES
+
     def _install(self) -> None:
         """Install exception hooks."""
+        self._fold_previous_fault()
+        _rotate_if_large(self._fault_log_path, FAULT_MAX_BYTES)
         # Setup faulthandler for C-level crashes (segfaults, etc.)
         try:
+            self._fault_log_path.parent.mkdir(parents=True, exist_ok=True)
             # Append: the systemd restart right after a SEGV would otherwise wipe its trace
             self._fault_file = open(self._fault_log_path, "a")
             self._fault_file.write(
@@ -380,11 +474,41 @@ class CrashHandler:
         # Install threading exception hook (Python 3.8+)
         if hasattr(threading, "excepthook"):
             threading.excepthook = self._threading_exception_hook
+        sys.unraisablehook = self._unraisable_hook
+
+    def _fold_previous_fault(self) -> None:
+        """Ring the previous run's faulthandler dump, which no Python hook could see."""
+        try:
+            stat = self._fault_log_path.stat()
+            with open(self._fault_log_path, "rb") as f:
+                f.seek(max(0, stat.st_size - _FAULT_TAIL_BYTES))
+                tail = f.read().decode("utf-8", errors="replace")
+        except OSError:
+            return
+        last_run = tail.rpartition("--- run started ")[2]
+        error = next(
+            (ln for ln in last_run.splitlines() if ln.startswith("Fatal Python error")),
+            None,
+        )
+        if error is None:
+            return
+        # faulthandler lists the crashing thread first, innermost frame first.
+        current = last_run.partition("Current thread")[2] or last_run
+        frame = _FAULT_FRAME.search(current)
+        where = f"{pathlib.Path(frame[1]).name}:{frame[2]}" if frame else "?"
+        what = error.partition(":")[2].strip() or "fault"
+        try:
+            with self._lock:
+                self._ring_record(
+                    f"{what}@{where}", "fault", error, True, stat.st_mtime
+                )
+        except Exception as exc:  # a broken ring must never block startup
+            _stderr(f"[logger] Could not fold fault log: {exc}\n")
 
     def _format_exception_detailed(
         self,
         exc_type: type[BaseException],
-        exc_value: BaseException,
+        exc_value: BaseException | None,
         exc_tb: types.TracebackType | None,
     ) -> str:
         """Format exception with detailed information."""
@@ -465,25 +589,169 @@ class CrashHandler:
         return "\n".join(lines)
 
     def _write_crash_log(self, content: str) -> None:
-        """Write crash information to log file."""
+        """Write the detailed report durably: the process may exit or lose power right after."""
         try:
-            # Ensure directory exists
-            self._crash_log_path.parent.mkdir(parents=True, exist_ok=True)
-
-            # Write to crash log
-            with open(self._crash_log_path, "w") as f:
-                f.write(content)
-
-            # Also append to a history file
+            atomic_write(self._crash_log_path, content)
             history_path = self._crash_log_path.with_suffix(".history.log")
-            with open(history_path, "a") as f:
+            _rotate_if_large(history_path, HISTORY_MAX_BYTES)
+            with open(history_path, "a", encoding="utf-8") as f:
                 f.write(content)
                 f.write("\n\n")
-
+                f.flush()
+                os.fsync(f.fileno())
         except Exception as e:
             # Last resort: write to stderr
-            sys.stderr.write(f"Failed to write crash log: {e}\n")
-            sys.stderr.write(content)
+            _stderr(f"Failed to write crash log: {e}\n{content}\n")
+
+    @staticmethod
+    def _signature(
+        exc_type: type[BaseException], exc_tb: types.TracebackType | None
+    ) -> str:
+        """Type plus innermost frame: stable across runs, distinct per fault site."""
+        frames = traceback.extract_tb(exc_tb)
+        if not frames:
+            return f"{exc_type.__name__}@?"
+        inner = frames[-1]
+        return f"{exc_type.__name__}@{pathlib.Path(inner.filename).name}:{inner.lineno}"
+
+    def _admit(self, sig: str, kind: str, fatal_kind: bool) -> tuple[bool, str]:
+        """Count one fault toward degraded state and, for the main thread, the storm limits."""
+        self._signatures.add(sig)
+        if fatal_kind:
+            return True, "fatal context"
+        if kind != "main":
+            return False, ""
+        now = time.monotonic()
+        self._events.append((now, sig))
+        while self._events and now - self._events[0][0] > STORM_TOTAL[1]:
+            self._events.popleft()
+        same = sum(1 for t, s in self._events if s == sig and now - t <= STORM_SAME[1])
+        if same >= STORM_SAME[0]:
+            return True, f"{same} times in {STORM_SAME[1]:.0f} s"
+        if len(self._events) >= STORM_TOTAL[0]:
+            return True, f"{len(self._events)} faults in {STORM_TOTAL[1]:.0f} s"
+        return False, ""
+
+    def _ring_record(
+        self,
+        sig: str,
+        kind: str,
+        msg: str,
+        fatal: bool,
+        ts: float | None = None,
+        add: int = 1,
+    ) -> None:
+        """Upsert sig into the ring: newest last, at most RING_MAX entries and RING_BYTES."""
+        try:
+            loaded = json.loads(self._ring_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            loaded = []
+        valid = (
+            [e for e in loaded if isinstance(e, dict)]
+            if isinstance(loaded, list)
+            else []
+        )
+        prev = next((e for e in valid if e.get("sig") == sig), {})
+        entries = [e for e in valid if e.get("sig") != sig]
+        now = round(time.time() if ts is None else ts)
+        count, first = prev.get("count"), prev.get("first")
+        entries.append(
+            {
+                "sig": sig,
+                "kind": kind,
+                "msg": msg[:160],
+                "count": (count if isinstance(count, int) else 0) + add,
+                "first": first if isinstance(first, int) else now,
+                "last": now,
+                "fatal": fatal or prev.get("fatal") is True,
+            }
+        )
+        entries = entries[-RING_MAX:]
+        text = json.dumps(entries, separators=(",", ":"))
+        while len(text) > RING_BYTES and len(entries) > 1:
+            entries.pop(0)
+            text = json.dumps(entries, separators=(",", ":"))
+        atomic_write(self._ring_path, text)
+
+    def _handle(
+        self,
+        kind: str,
+        exc_type: type[BaseException],
+        exc_value: BaseException | None,
+        exc_tb: types.TracebackType | None,
+        fatal_kind: bool,
+    ) -> bool:
+        """Record one fault in the logs and ring; True when the process must exit."""
+        sig = self._signature(exc_type, exc_tb)
+        with self._lock:
+            if kind == "unraisable":
+                fatal, why = False, ""
+            else:
+                fatal_kind = fatal_kind or issubclass(exc_type, MemoryError)
+                fatal, why = self._admit(sig, kind, fatal_kind)
+            first = sig not in self._seen
+            self._seen.add(sig)
+            if first or fatal:
+                report = self._format_exception_detailed(exc_type, exc_value, exc_tb)
+                if kind in _REPORT_HEADERS:
+                    report = report.replace(
+                        "UNHANDLED EXCEPTION", _REPORT_HEADERS[kind], 1
+                    )
+                self._write_crash_log(report)
+            self._pending[sig] = self._pending.get(sig, 0) + 1
+            now = time.monotonic()
+            # Repeats are batched so a fault loop cannot hammer the SD card.
+            if (
+                first
+                or fatal
+                or now - self._ring_written.get(sig, 0.0) >= RING_REPEAT_S
+            ):
+                try:
+                    self._ring_record(
+                        sig,
+                        kind,
+                        f"{exc_type.__name__}: {exc_value}",
+                        fatal,
+                        add=self._pending.pop(sig),
+                    )
+                    self._ring_written[sig] = now
+                except Exception as exc:  # the crash log already has it
+                    _stderr(f"[logger] Could not update crash ring: {exc}\n")
+        exc_info = (exc_type, exc_value, exc_tb) if first or fatal else None
+        log = logging.getLogger("crash")
+        if fatal:
+            log.critical(
+                "Unhandled %s exception %s, exiting (%s) - see %s",
+                kind,
+                sig,
+                why,
+                self._crash_log_path,
+                exc_info=exc_info,
+            )
+        else:
+            log.error(
+                "Unhandled %s exception %s, continuing", kind, sig, exc_info=exc_info
+            )
+        return fatal
+
+    def _dispatch(
+        self,
+        kind: str,
+        exc_type: type[BaseException],
+        exc_value: BaseException | None,
+        exc_tb: types.TracebackType | None,
+        fatal_kind: bool,
+    ) -> None:
+        """Run _handle, falling back to the old exit-on-crash if the hook itself breaks."""
+        fatal = fatal_kind
+        try:
+            fatal = self._handle(kind, exc_type, exc_value, exc_tb, fatal_kind)
+        except BaseException as exc:  # a broken hook must never hide the original fault
+            _stderr(f"[logger] crash hook failed: {exc!r}\n")
+            traceback.print_exception(exc_type, exc_value, exc_tb, file=sys.__stderr__)
+            fatal = fatal or kind != "unraisable"
+        if fatal and self._exit_on_crash:
+            os._exit(1)
 
     def _exception_hook(
         self,
@@ -491,70 +759,31 @@ class CrashHandler:
         exc_value: BaseException,
         exc_tb: types.TracebackType | None,
     ) -> None:
-        """Handle uncaught exceptions."""
-        # Don't handle keyboard interrupt
+        """Handle uncaught main-thread exceptions, including those PyQt raises out of slots."""
         if issubclass(exc_type, KeyboardInterrupt):
             self._original_excepthook(exc_type, exc_value, exc_tb)
             return
-
-        # Format detailed crash info
-        crash_info = self._format_exception_detailed(exc_type, exc_value, exc_tb)
-
-        # Write to crash log
-        self._write_crash_log(crash_info)
-
-        # Also log via logging if available (may fail if logging is not configured)
-        try:
-            logging.getLogger("crash").critical(
-                "Unhandled exception - see %s for details", self._crash_log_path
-            )
-        except Exception as exc:
-            sys.__stderr__.write(f"[logger] Could not emit crash log record: {exc}\n")
-
-        # Call original hook (prints traceback)
-        self._original_excepthook(exc_type, exc_value, exc_tb)
-
-        # Force exit if configured (for systemd restart)
-        if self._exit_on_crash:
-            os._exit(1)
+        self._dispatch("main", exc_type, exc_value, exc_tb, not self._window_up)
 
     def _threading_exception_hook(self, args: threading.ExceptHookArgs) -> None:
-        """Handle uncaught exceptions in threads."""
-        # Format detailed crash info
-        crash_info = self._format_exception_detailed(
-            args.exc_type, args.exc_value, args.exc_traceback
+        """Handle uncaught thread exceptions; a non-daemon thread fault still exits."""
+        if issubclass(args.exc_type, SystemExit):
+            return
+        # Daemon workers (network, D-Bus) fail transiently and must not kill the UI.
+        fatal = args.thread is None or not args.thread.daemon
+        self._dispatch(
+            "thread", args.exc_type, args.exc_value, args.exc_traceback, fatal
         )
 
-        # Add thread context
-        thread_info = (
-            f"\nThread that crashed: {args.thread.name if args.thread else 'Unknown'}\n"
+    def _unraisable_hook(self, unraisable: Any) -> None:
+        """Record exceptions Python cannot raise (__del__, GC callbacks); never exits."""
+        self._dispatch(
+            "unraisable",
+            unraisable.exc_type,
+            unraisable.exc_value,
+            unraisable.exc_traceback,
+            False,
         )
-        crash_info = crash_info.replace(
-            "UNHANDLED EXCEPTION", f"UNHANDLED THREAD EXCEPTION{thread_info}"
-        )
-
-        # Write to crash log
-        self._write_crash_log(crash_info)
-
-        # Log via logging (may fail if logging is not configured)
-        try:
-            logging.getLogger("crash").critical(
-                "Unhandled thread exception - see %s", self._crash_log_path
-            )
-        except Exception as exc:
-            sys.__stderr__.write(f"[logger] Could not emit crash log record: {exc}\n")
-
-        # Call original hook if available
-        if self._original_threading_excepthook:
-            self._original_threading_excepthook(args)
-
-        # Force exit if configured (for systemd restart)
-        # Skip for daemon threads — transient errors in background workers
-        # (network, D-Bus) should not kill the whole process.
-        if self._exit_on_crash:
-            thread = args.thread
-            if thread is None or not thread.daemon:
-                os._exit(1)
 
     def uninstall(self) -> None:
         """Restore original exception hooks."""
@@ -562,11 +791,23 @@ class CrashHandler:
 
         if self._original_threading_excepthook and hasattr(threading, "excepthook"):
             threading.excepthook = self._original_threading_excepthook
+        sys.unraisablehook = self._original_unraisablehook
 
         # Kept open: faulthandler writes teardown SEGVs here; a closed fd gets reused.
 
         CrashHandler._installed = False
         CrashHandler._instance = None
+
+
+def _stderr(text: str) -> None:
+    """Write to the real stderr, which can be None under pythonw or a closed tty."""
+    stream = sys.__stderr__
+    if stream is not None:
+        try:
+            stream.write(text)
+            stream.flush()
+        except (OSError, ValueError):
+            pass  # nowhere left to report
 
 
 class LogManager:
@@ -593,7 +834,7 @@ class LogManager:
     @classmethod
     def setup(
         cls,
-        filename: str = "logs/BlocksScreen.log",
+        filename: str = APP_LOG_PATH,
         level: int = logging.DEBUG,
         fmt: str = DEFAULT_FORMAT,
         capture_stdout: bool = False,
@@ -704,7 +945,7 @@ class LogManager:
 
         Args:
             name: Logger name
-            filename: Log file path (defaults to "logs/{name}.log")
+            filename: Log file path (defaults to LOG_DIR/{name}.log)
             level: Logging level
             fmt: Log format string
 
@@ -723,7 +964,7 @@ class LogManager:
 
         # Create async file handler
         if filename is None:
-            filename = f"logs/{name}.log"
+            filename = str(LOG_DIR / f"{name}.log")
 
         file_handler = ThreadedFileHandler(filename, fmt=fmt)
         cls._handlers[name] = file_handler
@@ -783,7 +1024,7 @@ class LogManager:
 
 
 def setup_logging(
-    filename: str = "logs/app.log",
+    filename: str = APP_LOG_PATH,
     level: int = logging.DEBUG,
     fmt: str = DEFAULT_FORMAT,
     capture_stdout: bool = False,
@@ -838,7 +1079,7 @@ def get_logger(
 
     Args:
         name: Logger name
-        filename: Log file path (defaults to "logs/{name}.log")
+        filename: Log file path (defaults to LOG_DIR/{name}.log)
         level: Logging level
         fmt: Log format string
 
