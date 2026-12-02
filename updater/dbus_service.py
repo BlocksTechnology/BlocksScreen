@@ -157,6 +157,7 @@ class UpdaterInterface(
         self._reconcile_task = self._spawn(
             self._boot_reconcile(), name="boot_reconcile"
         )
+        self._spawn(self._svc.heal_dpkg_at_boot(), name="boot_dpkg_heal")
         self._spawn(self._svc.background_prime_nrestarts(), name="boot_prime_nrestarts")
         self._spawn(self._periodic_status_check(), name="periodic_status_check")
         self._spawn(self._svc.supervise_ui(), name="supervise_ui")
