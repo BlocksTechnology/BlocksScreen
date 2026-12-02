@@ -5,7 +5,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from updater.models import CLOCK_UNSYNCED, DISK_FULL, PRINTER_BUSY, ComponentStatus
+from updater.models import (
+    APT_COOLING_DOWN,
+    CLOCK_UNSYNCED,
+    DISK_FULL,
+    PRINTER_BUSY,
+    ComponentStatus,
+)
 
 _UP_MOD = "BlocksScreen.lib.panels.widgets.MainWindow.updatePage"
 
@@ -31,6 +37,7 @@ def page(qapp):
         for attr in (
             "reload_btn",
             "update_all_btn",
+            "reboot_btn",
             "update_back_btn",
             "_loadwidget",
             "_scroll_area",
@@ -97,6 +104,9 @@ def _make_status(**overrides: Any) -> ComponentStatus:
     return ComponentStatus(**defaults)
 
 
+_NET_ERR = "fatal: unable to access 'https://github.com/x/': Could not resolve host: github.com"
+
+
 class TestNeedsUpdate:
     def test_commits_behind(self, page):
         assert page._needs_update(_make_status(commits_behind=1)) is True
@@ -108,6 +118,14 @@ class TestNeedsUpdate:
         # An errored git repo (e.g. a corrupt repo) is now updatable: pressing
         # the one Update button heals it via the update flow.
         assert page._needs_update(_make_status(error="boom")) is True
+
+    def test_unreachable_git_not_updatable(self, page):
+        # Offline is not an update: the daemon refuses the press as a network error.
+        assert page._needs_update(_make_status(error=_NET_ERR)) is False
+
+    def test_clock_error_stays_updatable(self, page):
+        s = _make_status(error=f"{CLOCK_UNSYNCED}: {_NET_ERR}")
+        assert page._needs_update(s) is True
 
     def test_errored_apt_not_updatable(self, page):
         s = _make_status(kind="apt", error="boom")
@@ -156,6 +174,7 @@ class TestVersionString:
         [
             (f"{CLOCK_UNSYNCED}: fatal", "clock not synchronized"),
             ("fatal", "status error"),
+            (_NET_ERR, "server unreachable"),
         ],
     )
     def test_error_label(self, page, error, label):
@@ -182,6 +201,35 @@ class TestBuildCards:
 
         assert isinstance(args[0], QLabel)
         assert "up to date" in args[0].text().lower()
+
+    def test_pending_reboot_replaces_up_to_date(self, page):
+        page._statuses = {
+            "klipper": _make_status(),
+            "system": _make_status(name="system", kind="apt", reboot_required=True),
+        }
+        page.build_cards()
+        label = page._cards_layout.addWidget.call_args[0][0]
+        assert label.text() == "Reboot the printer to finish the update"
+        page.reboot_btn.show.assert_called_once()
+
+    @pytest.mark.parametrize(
+        ("other", "text"),
+        [
+            (
+                _make_status(error=_NET_ERR),
+                "Update server unreachable\nCheck the network and tap refresh",
+            ),
+            (
+                _make_status(kind="apt", error="apt status check failed"),
+                "Could not check 2 components for updates\nTap refresh to try again",
+            ),
+        ],
+    )
+    def test_offline_rows_explain_instead_of_offering_update(self, page, other, text):
+        page._statuses = {"klipper": _make_status(error=_NET_ERR), "other": other}
+        page.build_cards()
+        page.update_all_btn.setVisible.assert_called_with(False)
+        assert page._cards_layout.addWidget.call_args[0][0].text() == text
 
     def test_no_statuses_hides_update_all_btn(self, page):
         page._statuses = {}
@@ -471,7 +519,7 @@ class TestDaemonUnavailable:
         page.handle_daemon_unavailable()
         page._show_toast.assert_called_once()
         args = page._show_toast.call_args[0]
-        assert "unavailable" in args[0].lower()
+        assert "not responding" in args[0].lower()
         assert "retrying" in args[0].lower()
 
     def test_daemon_unavailable_disables_update_btn(self, page):
@@ -523,18 +571,24 @@ class TestProgressLabelDisplay:
 
 
 class TestErrorMessageActionability:
-    def test_error_message_includes_retry_hint(self, page):
+    @pytest.mark.parametrize(
+        ("reason", "text"),
+        [
+            ("network error during pre-flight fetch", "klipper: no connection"),
+            (
+                "fatal: unable to access 'https://x/': timed out",
+                "klipper: no connection",
+            ),
+            (CLOCK_UNSYNCED, "The printer clock is not set."),
+            ("cancelled", "klipper update cancelled."),
+            ("prev_hash empty", "contact support@blockstec.com."),
+        ],
+    )
+    def test_reason_maps_to_plain_text(self, page, reason, text):
         page._show_toast = MagicMock()
-        page.handle_error_occurred("klipper", "git connection timeout")
+        page.handle_error_occurred("klipper", reason)
         msg = page._show_toast.call_args[0][0]
-        assert "retry" in msg.lower()
-        assert "klipper" in msg.lower()
-
-    def test_error_toast_shows_failure_state(self, page):
-        page._show_toast = MagicMock()
-        page.handle_error_occurred("firmware", "checksum mismatch")
-        msg = page._show_toast.call_args[0][0]
-        assert "failed" in msg.lower()
+        assert text in msg and (reason in text or reason not in msg)
 
 
 class TestPrinterBusyRefusal:
@@ -545,6 +599,22 @@ class TestPrinterBusyRefusal:
         assert "print" in msg.lower() and "updater" not in msg.lower()
 
 
+class TestAptCooldownRefusal:
+    @pytest.mark.parametrize(
+        ("reason", "tail"),
+        [
+            (f"{APT_COOLING_DOWN}: 12 min", "Try again in 12 min."),
+            (APT_COOLING_DOWN, "Try again later."),
+        ],
+        ids=["minutes", "bare"],
+    )
+    def test_cooldown_says_when_to_retry(self, page, reason, tail):
+        page._show_toast = MagicMock()
+        page.handle_error_occurred("system", reason)
+        msg = page._show_toast.call_args[0][0]
+        assert msg == f"System updates paused after a failure. {tail}"
+
+
 class TestBadStatusPayload:
     def test_bad_payload_keeps_statuses_and_toasts(self, page):
         page._statuses = {"klipper": ComponentStatus(name="klipper")}
@@ -552,6 +622,25 @@ class TestBadStatusPayload:
         page.handle_status_ready("{not json")
         assert "klipper" in page._statuses
         page._show_toast.assert_called_once()
+
+
+class TestRebootButton:
+    def test_reboot_waits_for_the_print_to_end(self, page):
+        page._printing_state = "printing"
+        page._show_toast = MagicMock()
+        page._show_confirm = MagicMock()
+        page._on_reboot_clicked()
+        page._show_confirm.assert_not_called()
+        assert "during a print" in page._show_toast.call_args[0][0]
+
+    def test_confirmed_reboot_emits_request(self, page, qtbot):
+        with patch(
+            "BlocksScreen.lib.panels.widgets.MainWindow.updatePage.BasePopup"
+        ) as popup_cls:
+            page._on_reboot_clicked()
+        on_accept = popup_cls.return_value.accepted.connect.call_args[0][0]
+        with qtbot.waitSignal(page.request_reboot, timeout=200):
+            on_accept()
 
 
 class TestConfirmPopupCleanup:
@@ -599,20 +688,20 @@ class TestBootProvisioning:
         page.handle_provisioning_changed(True)
         with qtbot.waitSignal(page.call_load_panel, timeout=200) as blocker:
             page.handle_busy_changed(True)
-        assert blocker.args == [True, "Missing component, installing ...", False]
+        assert blocker.args == [True, "Installing a required component...", False]
 
     def test_provisioning_after_busy_still_shows_message(self, page, qtbot):
         page.show_loading = MagicMock()
         page.handle_busy_changed(True)
         with qtbot.waitSignal(page.call_load_panel, timeout=200) as blocker:
             page.handle_provisioning_changed(True)
-        assert blocker.args == [True, "Missing component, installing ...", False]
+        assert blocker.args == [True, "Installing a required component...", False]
 
     def test_undeclared_busy_shows_update_overlay(self, page, qtbot):
         page.show_loading = MagicMock()
         with qtbot.waitSignal(page.call_load_panel, timeout=200) as blocker:
             page.handle_busy_changed(True)
-        assert blocker.args == [True, "Update in progress ...", False]
+        assert blocker.args == [True, "Updating...", False]
         assert page._provisioning is False
 
     def test_busy_with_own_overlay_keeps_its_message(self, page, qtbot):
@@ -627,7 +716,11 @@ class TestBootProvisioning:
         page.handle_busy_changed(True)
         with qtbot.waitSignal(page.call_load_panel, timeout=200) as blocker:
             page.handle_provisioning_changed(False)
-        assert blocker.args == [True, "Finishing installation ...", False]
+        assert blocker.args == [
+            True,
+            "Finishing the update...\nThis can take a few minutes. Keep the printer on.",
+            False,
+        ]
 
     def test_provision_end_while_idle_emits_nothing(self, page, qtbot):
         page.show_loading = MagicMock()
@@ -640,7 +733,11 @@ class TestBootProvisioning:
         page._cancel_btn.reset_mock()
         with qtbot.waitSignal(page.call_load_panel, timeout=200) as blocker:
             page.handle_daemon_restarting()
-        assert blocker.args == [True, "Finishing installation ...", False]
+        assert blocker.args == [
+            True,
+            "Finishing the update...\nThis can take a few minutes. Keep the printer on.",
+            False,
+        ]
         assert page._overlay_shown is True
         page._cancel_btn.hide.assert_called_once()
 
@@ -751,7 +848,11 @@ class TestDeployHold:
         deploy_flag.touch()
         with qtbot.waitSignal(page.call_load_panel, timeout=200) as blocker:
             page.handle_busy_changed(False)
-        assert blocker.args == [True, "Finishing installation ...", False]
+        assert blocker.args == [
+            True,
+            "Finishing the update...\nThis can take a few minutes. Keep the printer on.",
+            False,
+        ]
         emitted: list[bool] = []
         page.call_load_panel.connect(lambda show, *_: emitted.append(show))
         page.handle_status_ready(_make_payload())
@@ -854,7 +955,11 @@ class TestDiskFullPopup:
             page.handle_error_occurred("system", reason)
             page.handle_error_occurred("BlocksScreen", reason)
         popup_cls.assert_called_once()
-        msg = popup.set_message.call_args[0][0].lower()
-        assert "full" in msg and "delete" in msg
+        msg = popup.set_message.call_args[0][0]
+        assert msg == (
+            "Not enough storage to update.\n"
+            "50 MB free, 200 MB required.\n"
+            "Delete print files and try again."
+        )
         popup.open.assert_called_once()
         page._show_toast.assert_not_called()

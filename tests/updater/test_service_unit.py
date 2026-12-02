@@ -94,14 +94,21 @@ class TestBackoff:
         assert isinstance(svc._apt_backoff, updater_service._Backoff)
         assert svc._fetch_backoff == {}
 
-    def test_has_fetch_failures_tracks_breaker_entries(self):
-        """The poll loop's retry signal: True only while a component's fetch breaker is registered."""
+    def test_fetch_retry_in_waits_for_the_soonest_wave(self):
+        """None when healthy, else the end of the soonest jittered wave, never a later one."""
         svc = UpdateService()
-        assert not svc.has_fetch_failures()
-        svc._fetch_backoff["Spoolman"] = updater_service._Backoff(base=30, cap=900)
-        assert svc.has_fetch_failures()
-        svc._fetch_backoff.pop("Spoolman")
-        assert not svc.has_fetch_failures()
+        assert svc.fetch_retry_in() is None
+        for name, until in (
+            ("Spoolman", 28.0),
+            ("moonraker", 31.0),
+            ("klipper", 120.0),
+        ):
+            breaker = updater_service._Backoff(base=30, cap=900)
+            breaker._until = time.monotonic() + until
+            svc._fetch_backoff[name] = breaker
+        assert 30.0 < svc.fetch_retry_in() <= 31.0
+        svc._fetch_backoff.clear()
+        assert svc.fetch_retry_in() is None
 
 
 class TestYamlBrokenFlag:
@@ -252,7 +259,7 @@ class TestCheckStatus:
             assert cooled["mainsail-config"].needs_update
             healed = await svc.check_status(force=True)
         assert healed["mainsail-config"].error is None
-        assert not svc.has_fetch_failures() and not svc._fetch_errors
+        assert svc.fetch_retry_in() is None and not svc._fetch_errors
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -4767,8 +4774,25 @@ class TestDiskFull:
         assert all(r.startswith(DISK_FULL) for _, r in errors)
 
     @pytest.mark.asyncio
+    async def test_space_used_by_apt_stops_git_before_it_starts(self, tmp_path, disk):
+        disk.free.side_effect = [900.0, 50.0, 50.0]
+        errors: list[tuple[str, str]] = []
+        cb = MagicMock()
+        cb.on_error.side_effect = lambda n, r: errors.append((n, r))
+        with (
+            patch("updater.service.UpdateService._preflight_fetch", return_value={}),
+            patch("updater.service.UpdateService._run_git_batch") as m_batch,
+            patch("updater.service.UpdateService._run_apt_update", return_value=True),
+        ):
+            svc = UpdateService(callback=cb)
+            svc._components = self._comps(tmp_path)
+            assert await svc.update_all() is False
+        m_batch.assert_not_called()
+        assert [n for n, r in errors if r.startswith(DISK_FULL)] == ["BlocksScreen"]
+
+    @pytest.mark.asyncio
     async def test_reclaim_frees_enough_proceeds(self, tmp_path, disk):
-        disk.free.side_effect = [50.0, 900.0]
+        disk.free.side_effect = [50.0, 900.0, 900.0]
         with (
             patch("updater.service.UpdateService._preflight_fetch", return_value={}),
             patch("updater.service.UpdateService._run_git_batch") as m_batch,
