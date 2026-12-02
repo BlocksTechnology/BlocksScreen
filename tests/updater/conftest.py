@@ -76,6 +76,13 @@ def printing():
 
 
 @pytest.fixture(autouse=True)
+def reboot_required():
+    """No reboot pending; never reads the host's dpkg.log or /proc/stat."""
+    with patch("updater.service.reboot_required", MagicMock(return_value=False)) as m:
+        yield m
+
+
+@pytest.fixture(autouse=True)
 def apt_lists_partial(tmp_path):
     """Host apt state never leaks in; tests create or touch this path to simulate a refresh."""
     path = tmp_path / "apt-lists-partial"
@@ -144,7 +151,7 @@ def svc():
         }
     )
     mock_svc.recover = AsyncMock()
-    mock_svc.has_fetch_failures = MagicMock(return_value=False)
+    mock_svc.fetch_retry_in = MagicMock(return_value=None)
     mock_svc.provision_missing = AsyncMock(return_value=False)
     mock_svc.run_followup = AsyncMock(return_value=(False, False))
     mock_svc.background_apt_upgrade = AsyncMock()

@@ -19,7 +19,7 @@ class TroubleshootPage(QtWidgets.QDialog):
         )
         self._setup_ui()
         self.label_4.setText(
-            "For more information check our website \n www.blockstec.com \n or \nsupport@blockstec.com"
+            "For help, visit www.blockstec.com\nor contact support@blockstec.com"
         )
         self.repaint()
 
@@ -118,7 +118,7 @@ class TroubleshootPage(QtWidgets.QDialog):
             QtWidgets.QSizePolicy.Policy.Expanding,
         )
         self.label_4 = QtWidgets.QLabel(
-            "For more information check our website \n www.blockstec.com \n or \nsupport@blockstec.com",
+            "For help, visit www.blockstec.com\nor contact support@blockstec.com",
             parent=self,
         )
         self.label_4.setSizePolicy(sizePolicy)

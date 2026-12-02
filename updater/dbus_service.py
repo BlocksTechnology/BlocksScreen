@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import json
 import logging
 import time
@@ -382,7 +381,7 @@ class UpdaterInterface(
             if self._status_pending:
                 self._status_pending = False
                 self._spawn(self._emit_status(), name="pending_status")
-        payload = {name: dataclasses.asdict(s) for name, s in status.items()}
+        payload = {name: s.to_wire() for name, s in status.items()}
         _log.info("emitting status_ready with %d components", len(payload))
         try:
             json_payload = json.dumps(payload)
@@ -418,8 +417,10 @@ class UpdaterInterface(
             # Also catches repos moved while we were down or by a CLI run.
             self._schedule_moonraker_sync()
             interval = self._svc.poll_interval
-            if self._svc.has_fetch_failures():
-                interval = min(_FETCH_RETRY_INTERVAL_S, interval)
+            retry_in = self._svc.fetch_retry_in()
+            if retry_in is not None:
+                # Track the 30 s doubling fetch breaker: a boot before DHCP recovers in ~30 s.
+                interval = min(_FETCH_RETRY_INTERVAL_S, interval, retry_in + 1.0)
                 _log.info("fetch failures pending - re-polling in %.0fs", interval)
             elif not self._provisioned or not self._followed_up:
                 interval = min(_FETCH_RETRY_INTERVAL_S, interval)

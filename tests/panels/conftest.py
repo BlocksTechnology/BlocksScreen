@@ -13,6 +13,10 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 _project_root = Path(__file__).resolve().parent.parent.parent
+# mainWindow imports the top-level ``logger``, as BlocksScreen.py puts BlocksScreen/ on sys.path.
+_BS_DIR = str(_project_root / "BlocksScreen")
+if _BS_DIR not in sys.path:
+    sys.path.append(_BS_DIR)
 
 # Other test directories (e.g. tests/lib/conftest.py) leak a bare
 # ``MagicMock()`` stub for "lib.utils" into sys.modules with no teardown,
