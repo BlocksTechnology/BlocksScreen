@@ -23,6 +23,8 @@ from updater.executor import (
     moonraker_refresh_repo,
     moonraker_repo_hashes,
     _clear_named_git_locks,
+    _git_running_in,
+    clear_boot_git_locks,
     _git_repair_after_quarantine,
     _git_locked_write,
     _prune_stash_backups,
@@ -2222,6 +2224,43 @@ class TestOfflineGitMetadataRepair:
         _age(outside, 60)
         assert _clear_named_git_locks(tmp_path, _lock_err(outside)) is False
         assert outside.exists()
+
+    def test_fresh_lock_skips_the_proc_scan(self, tmp_path):
+        lock = _bare_git_dir(tmp_path) / "index.lock"
+        lock.touch()
+        with patch("updater.executor._git_running_in") as scan:
+            assert _clear_named_git_locks(tmp_path, _lock_err(lock)) is False
+        scan.assert_not_called()
+
+    @pytest.mark.parametrize(("comm", "running"), [("git\n", True), ("bash\n", False)])
+    def test_git_with_a_hidden_cwd_counts_as_running(self, tmp_path, comm, running):
+        proc = tmp_path / "proc" / "42"
+        proc.mkdir(parents=True)
+        (proc / "comm").write_text(comm)
+        with (
+            patch("updater.executor._PROC", tmp_path / "proc"),
+            patch("updater.executor.os.readlink", side_effect=PermissionError),
+        ):
+            assert _git_running_in(tmp_path / "repo") is running
+
+    def test_boot_sweep_clears_only_stranded_locks(self, tmp_path):
+        git_dir = _bare_git_dir(tmp_path)
+        for lock in (git_dir / "index.lock", git_dir / "refs" / "heads" / "main.lock"):
+            lock.touch()
+            _age(lock, 60)
+        (git_dir / "HEAD.lock").touch()
+        with patch("updater.executor._git_running_in", return_value=False):
+            cleared = clear_boot_git_locks(tmp_path)
+        assert sorted(cleared) == ["index.lock", "refs/heads/main.lock"]
+        assert (git_dir / "HEAD.lock").exists()
+
+    def test_boot_sweep_keeps_locks_while_git_runs(self, tmp_path):
+        lock = _bare_git_dir(tmp_path) / "index.lock"
+        lock.touch()
+        _age(lock, 60)
+        with patch("updater.executor._git_running_in", return_value=True):
+            assert clear_boot_git_locks(tmp_path) == []
+        assert lock.exists()
 
     def test_live_git_process_keeps_an_old_lock(self, tmp_path):
         lock = _bare_git_dir(tmp_path) / "index.lock"

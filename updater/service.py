@@ -35,6 +35,7 @@ from updater.executor import (
     check_apt_status,
     check_git_status,
     classify_apt_error,
+    clear_boot_git_locks,
     disable_service,
     enable_service,
     clock_trusted,
@@ -1937,6 +1938,8 @@ class UpdateService:
         if c.path is None:
             return False
         async with self._git_lock:
+            if cleared := await asyncio.to_thread(clear_boot_git_locks, c.path):
+                self._history("repair", c.name, detail="+".join(cleared))
             if await git_get_hash(c.path) != "":
                 return False
             self._log.warning("reconcile: %s HEAD unreadable - repairing", c.name)

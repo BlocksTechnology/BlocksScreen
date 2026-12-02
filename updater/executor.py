@@ -14,7 +14,7 @@ import signal
 import sys
 import tempfile
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -55,59 +55,86 @@ _STALE_LOCK_AGE_THRESHOLD_S = 10.0
 _FUTURE_LOCK_AGE_S = -60.0
 
 
+_PROC = Path("/proc")
 _GIT_LOCK_ERR_RE = re.compile(r"Unable to create '([^']+\.lock)': File exists")
 
 
-def _unlink_if_stale(lock_path: Path) -> bool:
-    """Remove one git lock file if stale (mtime age >= threshold); True if it is gone."""
-    if not lock_path.exists():
-        return True
+def _lock_is_stale(lock: Path) -> bool:
+    """True if lock is gone, older than the threshold, or dated past a clock step back."""
     try:
-        age_s = time.time() - lock_path.stat().st_mtime
-        if age_s >= _STALE_LOCK_AGE_THRESHOLD_S or age_s < _FUTURE_LOCK_AGE_S:
-            logger.warning("clearing stale %s (age %.1fs)", lock_path, age_s)
-            lock_path.unlink()
-            return True
-        logger.debug(
-            "%s is fresh (age %.1fs < %.1fs threshold), not removing to avoid "
-            "corrupting concurrent git op",
-            lock_path,
-            age_s,
-            _STALE_LOCK_AGE_THRESHOLD_S,
-        )
-        return False
+        age_s = time.time() - lock.stat().st_mtime
+    except FileNotFoundError:
+        return True
     except OSError as exc:
-        logger.warning("could not age-check %s: %s", lock_path, exc)
+        logger.warning("could not age-check %s: %s", lock, exc)
         return False
+    return age_s >= _STALE_LOCK_AGE_THRESHOLD_S or age_s < _FUTURE_LOCK_AGE_S
+
+
+def _remove_lock(lock: Path) -> bool:
+    """Unlink a lock already judged stranded; True if it is gone."""
+    try:
+        lock.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("could not remove %s: %s", lock, exc)
+        return False
+    logger.warning("cleared stranded %s", lock)
+    return True
 
 
 def _git_running_in(repo: Path) -> bool:
-    """True if a live git process works inside repo (Moonraker runs git there too)."""
-    for proc in Path("/proc").glob("[0-9]*"):
-        # Other users' cwd is unreadable: a root `sudo git` is covered by the age check only.
-        with contextlib.suppress(OSError):
-            if (proc / "comm").read_text().startswith("git") and Path(
-                os.readlink(proc / "cwd")
-            ).is_relative_to(repo):
-                return True
+    """True if a live git process may work inside repo (Moonraker runs git there too)."""
+    for proc in _PROC.glob("[0-9]*"):
+        try:
+            if not (proc / "comm").read_text().startswith("git"):
+                continue
+            cwd = Path(os.readlink(proc / "cwd"))
+        except PermissionError:
+            # Another user's git (a root `sudo git`) hides its cwd: assume it is in repo.
+            return True
+        except OSError:
+            continue
+        if cwd.is_relative_to(repo):
+            return True
     return False
 
 
+def _clear_stranded_locks(repo: Path, locks: Iterable[Path]) -> bool:
+    """Remove locks no live git holds; True if every one of them is gone."""
+    locks = list(locks)
+    stale = [lock for lock in locks if _lock_is_stale(lock)]
+    # The /proc scan only runs once some lock is old enough to be a cut's leftover.
+    if not stale:
+        return False
+    if _git_running_in(repo.resolve()):
+        logger.warning("git is running in %s, its locks are kept", repo)
+        return False
+    removed = [_remove_lock(lock) for lock in stale]
+    return all(removed) and len(stale) == len(locks)
+
+
 def _clear_named_git_locks(path: Path, err: str) -> bool:
-    """Remove the stale locks git named in err; True if it named one and all are gone."""
+    """Remove the stranded locks git named in err; True if it named one and all are gone."""
     git_dir = (path / ".git").resolve()
     locks = {
         lock
         for raw in _GIT_LOCK_ERR_RE.findall(err)
         if (lock := (path / raw).resolve()).is_relative_to(git_dir)
     }
-    if not locks:
-        return False
-    if _git_running_in(path.resolve()):
-        logger.warning("git is running in %s, its lock is not stale", path)
-        return False
-    # A list, not a generator: every stale lock is removed even after a fresh one.
-    return all([_unlink_if_stale(lock) for lock in locks])
+    return bool(locks) and _clear_stranded_locks(path, locks)
+
+
+def clear_boot_git_locks(path: Path | None) -> list[str]:
+    """Remove locks a power cut stranded in path/.git; returns the cleared names."""
+    if path is None or not (git_dir := path / ".git").is_dir():
+        return []
+    try:
+        locks = [*git_dir.glob("*.lock"), *(git_dir / "refs").rglob("*.lock")]
+    except OSError:
+        return []
+    if locks:
+        _clear_stranded_locks(path, locks)
+    return [str(lock.relative_to(git_dir)) for lock in locks if not lock.exists()]
 
 
 # A cut mid `fetch --atomic` strands one lock per ref, but git names one per failure.
@@ -123,7 +150,7 @@ async def _retry_past_stale_locks(
     """Run cmd, retrying while each failure names a stale lock that could be cleared."""
     ok, out = await run(cmd, cwd=path, timeout=timeout)
     for _ in range(_GIT_LOCK_RETRIES):
-        if ok or not _clear_named_git_locks(path, out):
+        if ok or not await asyncio.to_thread(_clear_named_git_locks, path, out):
             break
         ok, out = await run(cmd, cwd=path, timeout=timeout)
     return ok, out
@@ -134,7 +161,7 @@ def _open_git_lock(git_dir: Path, lock: Path) -> int | None:
     try:
         return os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
     except FileExistsError:
-        if _git_running_in(git_dir.parent.resolve()) or not _unlink_if_stale(lock):
+        if not _clear_stranded_locks(git_dir.parent, [lock]):
             logger.warning("%s is held by a git process, repair skipped", lock)
             return None
     try:
@@ -314,7 +341,7 @@ def repair_git_files(path: Path | None, branch: str | None = None) -> list[str]:
     git_dir = path / ".git"
     if not git_dir.is_dir():
         return []
-    # Locks are not cleared here: a slow concurrent checkout can hold one past the threshold.
+    # Locks are not cleared here: this runs on every status poll, boot sweeps them.
     fixed: list[str] = []
     try:
         if _repair_packed_refs(git_dir):
@@ -1172,7 +1199,7 @@ async def git_repair(
     path: Path, branch: str | None = None, hint: str = ""
 ) -> tuple[bool, str]:
     """Fix metadata, prune 0-byte objects, re-fetch, re-verify; hint is the failing op's error."""
-    _clear_named_git_locks(path, hint)
+    await asyncio.to_thread(_clear_named_git_locks, path, hint)
     await asyncio.to_thread(repair_git_files, path, branch)
     await _rebuild_unreadable_index(path)
     ok, msg, removed = await _git_repair_cleanup_fetch(path)

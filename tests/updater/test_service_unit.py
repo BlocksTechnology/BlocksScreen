@@ -4897,6 +4897,17 @@ class TestGitSelfHeal:
         assert self._events(svc) == [("repair", "HEAD")]
 
     @pytest.mark.asyncio
+    async def test_boot_clears_stranded_locks_on_a_healthy_repo(self, tmp_path):
+        comp = self._comp(tmp_path)
+        svc = self._svc(tmp_path, comp)
+        with (
+            patch("updater.service.clear_boot_git_locks", return_value=["index.lock"]),
+            patch("updater.service.git_get_hash", AsyncMock(return_value="a" * 40)),
+        ):
+            assert await svc._boot_repair_component(comp) is False
+        assert self._events(svc) == [("repair", "index.lock")]
+
+    @pytest.mark.asyncio
     async def test_boot_revert_repairs_metadata_before_reading_head(self, tmp_path):
         comp = self._comp(tmp_path)
         svc = self._svc(tmp_path, comp)
