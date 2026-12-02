@@ -18,6 +18,8 @@ import pytest
 
 from updater.models import CLOCK_UNSYNCED
 from updater.executor import (
+    git_commit_exists,
+    git_is_ancestor,
     GIT,
     _moonraker_call,
     moonraker_refresh_repo,
@@ -1424,6 +1426,65 @@ class TestGitShowFile:
         exec_mock = AsyncMock(return_value=_make_proc(128, b"", b"fatal: bad object\n"))
         with patch("asyncio.create_subprocess_exec", exec_mock):
             assert await git_show_file(tmp_path, "a" * 40, "x") == ""
+
+
+def _git_out(repo: Path, *args: str) -> str:
+    cmd = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    cmd += ["-c", "commit.gpgsign=false", *args]
+    res = subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=20)
+    return res.stdout.strip()
+
+
+@pytest.fixture
+def history(tmp_path: Path) -> tuple[Path, dict[str, str]]:
+    """Real repo: a -> b -> c on main, d forked from a (a force-push lookalike)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git_out(repo, "init", "-q", "-b", "main")
+    shas: dict[str, str] = {}
+    for name in ("a", "b", "c"):
+        _git_out(repo, "commit", "-q", "--allow-empty", "-m", name)
+        shas[name] = _git_out(repo, "rev-parse", "HEAD")
+    _git_out(repo, "checkout", "-q", "-b", "fork", shas["a"])
+    _git_out(repo, "commit", "-q", "--allow-empty", "-m", "d")
+    shas["d"] = _git_out(repo, "rev-parse", "HEAD")
+    shas["tree"] = _git_out(repo, "rev-parse", "HEAD^{tree}")
+    return repo, shas
+
+
+class TestGitAncestry:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("anc", "desc", "expected"),
+        [
+            ("a", "c", True),
+            ("c", "c", True),
+            ("c", "a", False),  # rewound remote: a downgrade
+            ("b", "d", False),  # diverged history
+        ],
+    )
+    async def test_is_ancestor_follows_history(self, history, anc, desc, expected):
+        repo, s = history
+        assert await git_is_ancestor(repo, s[anc], s[desc]) is expected
+
+    @pytest.mark.asyncio
+    async def test_is_ancestor_fails_closed(self, history, tmp_path):
+        repo, s = history
+        unknown = "f" * 40
+        assert not await git_is_ancestor(repo, unknown, s["c"])
+        assert not await git_is_ancestor(repo, "main", s["c"])
+        assert not await git_is_ancestor(tmp_path / "gone", s["a"], s["c"])
+        assert not await git_is_ancestor(None, s["a"], s["c"])
+
+    @pytest.mark.asyncio
+    async def test_commit_exists(self, history, tmp_path):
+        repo, s = history
+        assert await git_commit_exists(repo, s["b"])
+        assert await git_commit_exists(repo, "main")
+        assert not await git_commit_exists(repo, "f" * 40)
+        assert not await git_commit_exists(repo, s["tree"])  # an object, not a commit
+        assert not await git_commit_exists(repo, "--output=/tmp/x")
+        assert not await git_commit_exists(tmp_path / "gone", s["b"])
 
 
 class TestCheckAptStatus:

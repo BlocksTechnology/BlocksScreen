@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import time
 from pathlib import Path
@@ -619,7 +620,9 @@ class TestRecoveryLadder:
             svc = UpdateService()
             svc._state_path = tmp_path / "state.json"
             ui = next(c for c in svc._components if c.name == "BlocksScreen")
-            svc._write_state({"BlocksScreen": {"prev_hash": "old", "fast_attempt": 1}})
+            svc._write_state(
+                {"BlocksScreen": {"last_good": "a" * 40, "fast_attempt": 1}}
+            )
             with (
                 patch("updater.service.git_fetch") as m_fetch,
                 patch("updater.service.git_ref_hash") as m_ref,
@@ -650,7 +653,9 @@ class TestRecoveryLadder:
         async def run_test():
             svc = UpdateService()
             svc._state_path = tmp_path / "state.json"
-            svc._write_state({"BlocksScreen": {"prev_hash": "old", "fast_attempt": 1}})
+            svc._write_state(
+                {"BlocksScreen": {"last_good": "a" * 40, "fast_attempt": 1}}
+            )
             with (
                 patch("updater.service.git_fetch") as m_fetch,
                 patch("updater.service.git_ref_hash") as m_ref,
@@ -718,7 +723,7 @@ class TestRecoveryLadder:
     ):
         svc = UpdateService()
         svc._state_path = tmp_path / "state.json"
-        svc._write_state({"BlocksScreen": {"fast_attempt": 1}})
+        svc._write_state({"BlocksScreen": {"last_good": "a" * 40, "fast_attempt": 1}})
         reset = AsyncMock(return_value=(reset_ok, ""))
         with (
             patch("updater.service.git_fetch", AsyncMock(return_value=(True, ""))),
@@ -787,6 +792,7 @@ class TestSupervisor:
 
         asyncio.run(run_test())
 
+    @pytest.mark.usefixtures("no_head")
     def test_handle_crash_loop_saturates_and_marks_fault(self, tmp_path):
         async def run_test():
             svc = UpdateService()
@@ -809,7 +815,7 @@ class TestForwardHeal:
     def _svc(self, tmp_path: Path, **comp: object) -> UpdateService:
         svc = UpdateService()
         svc._state_path = tmp_path / "state.json"
-        svc._write_state({"BlocksScreen": {"fast_attempt": 3} | comp})
+        svc._write_state({"BlocksScreen": {"fast_attempt": 3, "last_good": "a" * 40} | comp})
         return svc
 
     def _target(self, svc: UpdateService, tip: str = "c" * 40) -> str:
@@ -1134,3 +1140,201 @@ class TestDiskFullRecovery:
             disk.reclaim.assert_not_awaited()
 
         asyncio.run(run_test())
+
+
+_GOOD, _GOLDEN, _BAD, _TIP = "a" * 40, "9" * 40, "b" * 40, "c" * 40
+
+
+def _ladder_svc(tmp_path: Path, **comp: object) -> UpdateService:
+    svc = UpdateService()
+    svc._state_path = tmp_path / "state.json"
+    svc._write_state({"BlocksScreen": {"last_good": _GOOD, "golden": _GOLDEN} | comp})
+    return svc
+
+
+def _history_events(svc: UpdateService) -> list[dict]:
+    if not svc._history_path.exists():
+        return []
+    lines = svc._history_path.read_text().splitlines()
+    return [json.loads(line) for line in lines]
+
+
+class TestBlessedHeadSaturates:
+    """BUG-25 / BUG-30: a loop on a blessed HEAD is an environment fault, not a code regression."""
+
+    async def _loop(self, svc: UpdateService, head: str) -> AsyncMock:
+        rung = AsyncMock(return_value=False)
+        with (
+            patch("updater.service._RECOVERY_SETTLE_S", 0),
+            patch("updater.service.get_service_nrestarts", AsyncMock(return_value=0)),
+            patch("updater.service.git_get_hash", AsyncMock(return_value=head)),
+            patch.object(svc, "run_recovery_rung", rung),
+        ):
+            await svc._handle_crash_loop(6)
+        return rung
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("head", [_GOOD, _GOLDEN])
+    async def test_first_attempt_still_runs_rung_1(self, tmp_path, head):
+        svc = _ladder_svc(tmp_path, fast_attempt=0)
+        rung = await self._loop(svc, head)
+        rung.assert_awaited_once_with("BlocksScreen", 1)
+        assert not svc._fault_marker_path.exists()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("head", [_GOOD, _GOLDEN])
+    async def test_blessed_head_saturates_at_attempt_2(self, tmp_path, head):
+        svc = _ladder_svc(tmp_path, fast_attempt=1)
+        rung = await self._loop(svc, head)
+        rung.assert_not_awaited()
+        assert svc._read_state()["BlocksScreen"]["fast_attempt"] == 3
+        marker = json.loads(svc._fault_marker_path.read_text())
+        assert marker["sha"] == head and marker["reason"]
+        assert [e["event"] for e in _history_events(svc)] == ["recovery_saturated"]
+
+    @pytest.mark.asyncio
+    async def test_unblessed_head_climbs_to_rung_2(self, tmp_path):
+        svc = _ladder_svc(tmp_path, fast_attempt=1)
+        rung = await self._loop(svc, _BAD)
+        rung.assert_awaited_once_with("BlocksScreen", 2)
+
+    @pytest.mark.asyncio
+    async def test_saturation_is_flagged_once_per_head(self, tmp_path):
+        svc = _ladder_svc(tmp_path, fast_attempt=1)
+        await self._loop(svc, _GOOD)
+        first = svc._fault_marker_path.read_text()
+        await self._loop(svc, _GOOD)
+        assert svc._fault_marker_path.read_text() == first
+        assert len(_history_events(svc)) == 1
+        await self._loop(svc, _GOLDEN)
+        assert json.loads(svc._fault_marker_path.read_text())["sha"] == _GOLDEN
+        assert len(_history_events(svc)) == 2
+
+    @pytest.mark.asyncio
+    async def test_blessed_head_is_never_recorded_bad(self, tmp_path):
+        svc = _ladder_svc(tmp_path, fast_attempt=0)
+        await self._loop(svc, _GOOD)
+        assert svc._read_bad_commit() == ""
+
+    @pytest.mark.asyncio
+    async def test_hostname_fault_never_moves_the_tree(self, tmp_path):
+        # BUG-30 replay: R2 HEAD == last_good, X rejects the UI, remote tip is an old main.
+        svc = _ladder_svc(tmp_path, fast_attempt=0)
+        reset = AsyncMock(return_value=(True, ""))
+        fetch = AsyncMock(return_value=(True, ""))
+        with (
+            patch("updater.service._RECOVERY_SETTLE_S", 0),
+            patch("updater.service.get_service_nrestarts", AsyncMock(return_value=0)),
+            patch("updater.service.git_get_hash", AsyncMock(return_value=_GOOD)),
+            patch("updater.service.git_reset_to_hash", reset),
+            patch("updater.service.git_fetch", fetch),
+            patch.object(svc, "_restart_ui_service", AsyncMock(return_value=False)),
+        ):
+            for _ in range(5):
+                await svc._handle_crash_loop(6)
+        assert [c.args[1] for c in reset.await_args_list] == [_GOOD]
+        fetch.assert_not_awaited()
+        assert svc._read_state()["BlocksScreen"]["fast_attempt"] == 3
+
+    @pytest.mark.asyncio
+    async def test_forward_heal_stays_eligible_after_saturation(self, tmp_path):
+        svc = _ladder_svc(tmp_path, fast_attempt=1)
+        await self._loop(svc, _GOOD)
+        with (
+            patch("updater.service.git_fetch", AsyncMock(return_value=(True, ""))),
+            patch("updater.service.git_ref_hash", AsyncMock(return_value=_TIP)),
+        ):
+            assert await svc.forward_heal_target() == _TIP
+
+
+class TestHealTipFastForwardOnly:
+    """BUG-22: a heal never lands on a rewound, diverged or equal tip."""
+
+    async def _target(self, svc: UpdateService, tip: str = _TIP, head: str = _BAD) -> str:
+        with (
+            patch("updater.service.git_fetch", AsyncMock(return_value=(True, ""))),
+            patch("updater.service.git_ref_hash", AsyncMock(return_value=tip)),
+            patch("updater.service.git_get_hash", AsyncMock(return_value=head)),
+        ):
+            return await svc.forward_heal_target()
+
+    @pytest.mark.asyncio
+    async def test_descendant_of_last_good_is_taken(self, tmp_path, fit_tree):
+        svc = _ladder_svc(tmp_path, fast_attempt=3)
+        assert await self._target(svc) == _TIP
+        assert fit_tree.ancestor.await_args.args[1:] == (_GOOD, _TIP)
+
+    @pytest.mark.asyncio
+    async def test_non_descendant_is_refused(self, tmp_path, fit_tree):
+        fit_tree.ancestor.return_value = False
+        svc = _ladder_svc(tmp_path, fast_attempt=3)
+        assert await self._target(svc) == ""
+
+    @pytest.mark.asyncio
+    async def test_tip_equal_to_last_good_is_refused(self, tmp_path, fit_tree):
+        svc = _ladder_svc(tmp_path, fast_attempt=3)
+        assert await self._target(svc, tip=_GOOD) == ""
+        fit_tree.ancestor.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_never_blessed_box_uses_head_as_the_floor(self, tmp_path, fit_tree):
+        svc = _ladder_svc(tmp_path, fast_attempt=3, last_good=None)
+        assert await self._target(svc) == _TIP
+        assert fit_tree.ancestor.await_args.args[1:] == (_BAD, _TIP)
+
+    @pytest.mark.asyncio
+    async def test_no_floor_at_all_fails_closed(self, tmp_path, fit_tree):
+        svc = _ladder_svc(tmp_path, fast_attempt=3, last_good="garbage")
+        assert await self._target(svc, head="") == ""
+        fit_tree.ancestor.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_rung2_refuses_a_rewound_tip(self, tmp_path, fit_tree):
+        fit_tree.ancestor.return_value = False
+        svc = _ladder_svc(tmp_path, fast_attempt=1)
+        reset = AsyncMock(return_value=(True, ""))
+        with (
+            patch("updater.service.git_fetch", AsyncMock(return_value=(True, ""))),
+            patch("updater.service.git_ref_hash", AsyncMock(return_value=_TIP)),
+            patch("updater.service.git_reset_to_hash", reset),
+        ):
+            assert not await svc.run_recovery_rung("BlocksScreen", 2)
+        reset.assert_not_awaited()
+
+
+class TestTreeMovesNeedAFitTree:
+    """BUG-23: every tree move refuses a commit that is missing or lacks a unit entry point."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("rung", [1, 3])
+    async def test_rollback_rung_refuses_a_missing_commit(self, tmp_path, fit_tree, rung):
+        fit_tree.exists.return_value = False
+        svc = _ladder_svc(tmp_path, fast_attempt=rung - 1)
+        reset = AsyncMock(return_value=(True, ""))
+        with patch("updater.service.git_reset_to_hash", reset):
+            assert not await svc.run_recovery_rung("BlocksScreen", rung)
+        reset.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("missing", updater_service._REQUIRED_TREE_PATHS)
+    async def test_any_missing_entry_point_refuses(self, tmp_path, fit_tree, missing):
+        fit_tree.has_path.side_effect = lambda _p, _ref, path: path != missing
+        svc = _ladder_svc(tmp_path)
+        component = next(c for c in svc._components if c.name == "BlocksScreen")
+        reason = await svc._tree_unfit(component, _GOOD, "test")
+        assert missing in reason
+
+    @pytest.mark.asyncio
+    async def test_fit_tree_has_no_reason(self, tmp_path):
+        svc = _ladder_svc(tmp_path)
+        component = next(c for c in svc._components if c.name == "BlocksScreen")
+        assert await svc._tree_unfit(component, _GOOD, "test") == ""
+
+    @pytest.mark.asyncio
+    async def test_recover_refuses_an_unfit_prev_hash(self, tmp_path, fit_tree):
+        fit_tree.has_path.return_value = False
+        svc = _ladder_svc(tmp_path, prev_hash=_GOOD)
+        reset = AsyncMock(return_value=(True, ""))
+        with patch("updater.service.git_reset_to_hash", reset):
+            assert not await svc.recover("BlocksScreen")
+        reset.assert_not_awaited()

@@ -43,10 +43,12 @@ from updater.executor import (
     free_disk_mb,
     git_checkout,
     git_clone,
+    git_commit_exists,
     git_fetch,
     git_get_current_branch,
     git_get_hash,
     git_has_corruption,
+    git_is_ancestor,
     git_is_network_error,
     git_pull,
     git_ref_hash,
@@ -233,6 +235,15 @@ _HH_COMPONENT = "Happy-Hare"
 _RESTART_PENDING_TTL_S = 600.0
 # Absent at the target ref = abort: a Type=notify host without it crash-loops.
 _UPDATER_MARKER = "updater/dbus_service.py"
+# Every in-tree unit entry point; bs-tree-guard.sh keeps the same list (contract-tested).
+_REQUIRED_TREE_PATHS = (
+    _UPDATER_MARKER,
+    "updater/__main__.py",
+    "scripts/BlocksScreen-start.sh",
+    "BlocksScreen/BlocksScreen.py",
+    "scripts/bs-xorg-init.sh",
+    "scripts/install-updater.sh",
+)
 # Healthy starts of one commit before it becomes golden (the rung-3 target).
 _GOLDEN_BLESSES = 3
 _BAD_COMMIT_NAME = "crashloop_bad_commit"
@@ -1537,6 +1548,9 @@ class UpdateService:
             self._log.error("recover: invalid prev_hash format for %s", name)
             self._cb("on_recover", name, False)
             return False
+        if await self._tree_unfit(component, prev_hash, "recover"):
+            self._cb("on_recover", name, False)
+            return False
         ok, err = await git_reset_to_hash(component.path, prev_hash)
         if not ok:
             self._log.error(err)
@@ -1673,6 +1687,8 @@ class UpdateService:
         """Recovery rung 1: reset to the stored last_good sha and restart the UI."""
         last_good = comp_state.get("last_good")
         if _is_sha(last_good):
+            if await self._tree_unfit(component, last_good, "recovery rung 1"):
+                return False
             self._log.info("recovery rung 1: reset to last_good %s", last_good[:8])
             if component.path:
                 async with self._git_lock:
@@ -1727,6 +1743,8 @@ class UpdateService:
         """Recovery rung 3: reset to the stored golden sha and restart the UI."""
         golden = comp_state.get("golden")
         if _is_sha(golden):
+            if await self._tree_unfit(component, golden, "recovery rung 3"):
+                return False
             self._log.info("recovery rung 3: reset to golden %s", golden[:8])
             if component.path:
                 async with self._git_lock:
@@ -1773,12 +1791,17 @@ class UpdateService:
             return
         comp_state = (await asyncio.to_thread(self._read_state)).get(_UI_COMPONENT, {})
         attempt = _fast_attempt(comp_state) + 1
+        component = next((c for c in self._components if c.name == _UI_COMPONENT), None)
+        head = await git_get_hash(component.path if component else None)
+        blessed = _is_sha(head) and head in (
+            comp_state.get("last_good"),
+            comp_state.get("golden"),
+        )
         if attempt == 1:
-            await self._record_bad_commit(comp_state.get("last_good"))
-        if attempt > 3:
-            self._log.error("self-heal: fast recovery saturated; staying on golden")
-            self._history("recovery_saturated", _UI_COMPONENT, ok=False)
-            await asyncio.to_thread(self._write_fault_marker, "fast recovery saturated")
+            await self._record_bad_commit(comp_state)
+        # A blessed HEAD that loops is not a code regression; moving the tree cannot fix it (BUG-25).
+        if attempt > 3 or (attempt >= 2 and blessed):
+            await self._saturate(head)
             self._rebaseline_samples(_UI_COMPONENT, nrestarts)
             return
         self._log.warning("self-heal: crash-loop -> recovery attempt %d", attempt)
@@ -1787,6 +1810,19 @@ class UpdateService:
         post = await get_service_nrestarts(_UI_SERVICE)
         self._rebaseline_samples(_UI_COMPONENT, post)
         await asyncio.sleep(_RECOVERY_SETTLE_S)
+
+    async def _saturate(self, head: str) -> None:
+        """Stop moving the tree; keep forward heal eligible and flag the fault once per HEAD."""
+        await self._mutate_state(
+            lambda s: _ensure_comp(s, _UI_COMPONENT).update(fast_attempt=3)
+        )
+        if await asyncio.to_thread(self._read_fault_sha) == head:
+            return
+        self._log.error("self-heal: fast recovery saturated at %s", head[:8] or "?")
+        self._history("recovery_saturated", _UI_COMPONENT, ok=False, sha=head[:12])
+        await asyncio.to_thread(
+            self._write_fault_marker, "fast recovery saturated", head
+        )
 
     async def _disk_blocks_recovery(self) -> bool:
         """Rung 0: drop UI bytecode and reclaim caches; True while the disk is too full to reset."""
@@ -1814,7 +1850,7 @@ class UpdateService:
     async def _heal_tip_refused(
         self, component: ComponentConfig, ref: str, tip: str, label: str
     ) -> bool:
-        """True if a heal must not land on tip: it crash-looped here or lacks the updater."""
+        """True if a heal must not land on tip: crash-looped here, unfit tree, or not ahead of last_good (HEAD if unset)."""
         if component.name != _UI_COMPONENT:
             return False
         if tip == await asyncio.to_thread(self._read_bad_commit):
@@ -1822,10 +1858,44 @@ class UpdateService:
                 "%s: %s tip %s crash-looped here, skipping", label, ref, tip[:8]
             )
             return True
-        if not await git_tree_has_path(component.path, tip, _UPDATER_MARKER):
-            self._log.error("%s: %s lacks the updater package, skipping", label, ref)
+        if await self._tree_unfit(component, tip, label):
+            return True
+        state = await asyncio.to_thread(self._read_state)
+        base = state.get(_UI_COMPONENT, {}).get("last_good")
+        if not _is_sha(base):
+            # Never blessed (fresh install): HEAD is the floor instead.
+            base = await git_get_hash(component.path)
+        # Fast-forward only: a force-pushed or rewound remote must not pull the box back.
+        if (
+            not _is_sha(base)
+            or tip == base
+            or not await git_is_ancestor(component.path, base, tip)
+        ):
+            self._log.error(
+                "%s: %s tip %s is not ahead of %s, skipping",
+                label,
+                ref,
+                tip[:8],
+                base[:8],
+            )
             return True
         return False
+
+    async def _tree_unfit(
+        self, component: ComponentConfig, target: str, label: str
+    ) -> str:
+        """Why the tree must not move to target ('' if it may): unknown commit or a unit entry missing."""
+        reason = ""
+        if not await git_commit_exists(component.path, target):
+            reason = "commit not in the local repo"
+        elif component.name == _UI_COMPONENT:
+            for repo_path in _REQUIRED_TREE_PATHS:
+                if not await git_tree_has_path(component.path, target, repo_path):
+                    reason = f"lacks {repo_path}"
+                    break
+        if reason:
+            self._log.error("%s: %s %s, refusing", label, target[:12], reason)
+        return reason
 
     async def forward_heal_target(self) -> str:
         """New UI tip to update onto while the ladder is in fallback, or '' if none is safe."""
@@ -1889,13 +1959,16 @@ class UpdateService:
             return ""
         return val if _is_sha(val) else ""
 
-    async def _record_bad_commit(self, last_good: object) -> None:
+    async def _record_bad_commit(self, comp_state: dict) -> None:
         """Remember a never-blessed crash-looping UI HEAD so Update refuses it (BUG-20)."""
         component = next((c for c in self._components if c.name == _UI_COMPONENT), None)
         if component is None or not component.path:
             return
         head = await git_get_hash(component.path)
-        if not _is_sha(head) or head == last_good:
+        if not _is_sha(head) or head in (
+            comp_state.get("last_good"),
+            comp_state.get("golden"),
+        ):
             return
         if await asyncio.to_thread(
             self._atomic_write, self._bad_commit_path, head + "\n", _STATE_TMP
@@ -1911,17 +1984,20 @@ class UpdateService:
             with contextlib.suppress(OSError):
                 self._bad_commit_path.unlink()
 
-    def _write_fault_marker(self, reason: str) -> None:
-        """Record that fast recovery saturated so a human/telemetry can see it later."""
-        try:
-            self._fault_marker_path.parent.mkdir(
-                mode=0o700, parents=True, exist_ok=True
-            )
-            self._fault_marker_path.write_text(
-                json.dumps({"reason": reason, "ts": time.time()})
-            )
-        except OSError:
+    def _write_fault_marker(self, reason: str, sha: str) -> None:
+        """Record that fast recovery saturated; the start script and UI read it."""
+        text = json.dumps({"reason": reason, "sha": sha, "ts": time.time()})
+        if not self._atomic_write(self._fault_marker_path, text, _STATE_TMP):
             self._log.warning("failed to write self-heal fault marker")
+
+    def _read_fault_sha(self) -> str | None:
+        """HEAD the fault marker names, '' for a legacy marker, None when absent or unreadable."""
+        try:
+            data = json.loads(self._fault_marker_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        sha = data.get("sha", "") if isinstance(data, dict) else None
+        return sha if isinstance(sha, str) else None
 
     def _clear_fault_marker(self) -> None:
         """Clear the saturation fault marker after a successful bless."""
@@ -2617,14 +2693,7 @@ class UpdateService:
 
         if component.name == _UI_COMPONENT:
             target = component.version or tip
-            if not target or not await git_tree_has_path(
-                component.path, target, _UPDATER_MARKER
-            ):
-                self._log.error(
-                    "%s: target %s lacks the updater package - refusing brick downgrade",
-                    component.name,
-                    target,
-                )
+            if not target or await self._tree_unfit(component, target, "update"):
                 return (False, "refusing downgrade past updater")
             if target == await asyncio.to_thread(self._read_bad_commit):
                 self._log.error(

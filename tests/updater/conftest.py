@@ -101,6 +101,20 @@ def moonraker():
 
 
 @pytest.fixture(autouse=True)
+def fit_tree():
+    """Tree-move targets exist, carry every entry point and fast-forward unless a test says otherwise."""
+    exists = AsyncMock(return_value=True)
+    has_path = AsyncMock(return_value=True)
+    ancestor = AsyncMock(return_value=True)
+    with (
+        patch("updater.service.git_commit_exists", exists),
+        patch("updater.service.git_tree_has_path", has_path),
+        patch("updater.service.git_is_ancestor", ancestor),
+    ):
+        yield MagicMock(exists=exists, has_path=has_path, ancestor=ancestor)
+
+
+@pytest.fixture(autouse=True)
 def disk():
     """Plenty of free space; never wipes the host's caches or bytecode."""
     free = MagicMock(return_value=10_000.0)

@@ -6,9 +6,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-UI_FILES = {
-    "updater/dbus_service.py": "# marker\n",
-    "scripts/install-updater.sh": "v1\n",
+from updater.service import _REQUIRED_TREE_PATHS
+
+# Every unit entry point, or the tree-move guard refuses the commit (BUG-23).
+UI_FILES = {p: "entry\n" for p in _REQUIRED_TREE_PATHS} | {
+    "scripts/install-updater.sh": "v1\n"
 }
 
 
