@@ -1592,12 +1592,17 @@ class UpdateService:
         """Set last_good, advance golden after repeated healthy starts, reset the ladder."""
         comp = _ensure_comp(state, name)
         prev = comp.get("bless_count")
-        same = (
-            comp.get("last_good") == hash_val
-            and isinstance(prev, int)
-            and not isinstance(prev, bool)
-        )
-        count = min(prev + 1, _GOLDEN_BLESSES) if same else 1
+        prev_baseline = comp.get("nrestarts_baseline")
+        # systemd auto-restarted the UI since the last bless: it crashed, so the streak restarts.
+        crashed = isinstance(prev_baseline, int) and baseline > prev_baseline
+        if (
+            not isinstance(prev, int)
+            or isinstance(prev, bool)
+            or crashed
+            or comp.get("last_good") != hash_val
+        ):
+            prev = 0
+        count = min(prev + 1, _GOLDEN_BLESSES)
         comp["last_good"] = hash_val
         comp["bless_count"] = count
         if not _is_sha(comp.get("golden")) or count >= _GOLDEN_BLESSES:

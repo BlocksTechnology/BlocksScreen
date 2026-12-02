@@ -187,6 +187,23 @@ class TestBlessHealthy:
 
         asyncio.run(run_test())
 
+    def test_crash_between_blesses_restarts_the_golden_streak(self, tmp_path: Path):
+        async def run_test():
+            svc = UpdateService()
+            svc._state_path = tmp_path / "state.json"
+            svc._write_state({"BlocksScreen": {"golden": "c" * 40}})
+            goldens = []
+            # 1 -> 2 is a crash after the bless; 2 -> 0 is a reboot, which is clean.
+            for nrestarts in [1, 2, 2, 0, 0]:
+                with patch(
+                    "updater.service.get_service_nrestarts", return_value=nrestarts
+                ):
+                    await svc.bless_healthy("BlocksScreen", "a" * 40)
+                goldens.append(svc._read_state()["BlocksScreen"]["golden"][0])
+            assert goldens == ["c", "c", "c", "a", "a"]
+
+        asyncio.run(run_test())
+
     def test_bless_forgets_only_its_own_bad_commit(self, tmp_path: Path):
         async def run_test():
             svc = UpdateService()
