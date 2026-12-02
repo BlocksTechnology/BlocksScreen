@@ -44,16 +44,10 @@ def _load_entry_module():
     panels.__path__ = []  # type: ignore[attr-defined]
     _stub("lib.panels.mainWindow", MainWindow=MagicMock())
 
-    class _CrashHandler:
-        _instance = None
-
-        @staticmethod
-        def _exception_hook(*_a: object, **_k: object) -> None:
-            pass
-
     _stub(
         "logger",
-        CrashHandler=_CrashHandler,
+        APP_LOG_PATH="logs/BlocksScreen.log",
+        CrashHandler=MagicMock(),
         LogManager=MagicMock(),
         install_crash_handler=lambda *a, **k: None,
         setup_logging=lambda *a, **k: None,
@@ -124,3 +118,18 @@ def test_sigterm_defers_shutdown_off_signal_trampoline(entry_mod, qapp, monkeypa
         qapp.quit.assert_called_once()
     finally:
         signal.signal(signal.SIGTERM, original)
+
+
+@pytest.mark.parametrize(("withheld", "git_calls"), [(True, 0), (False, 1)])
+def test_boot_success_withheld_for_degraded_run(
+    entry_mod, monkeypatch, tmp_path, withheld, git_calls
+):
+    crash = MagicMock()
+    crash.bless_withheld.return_value = withheld
+    run = MagicMock(return_value=MagicMock(stdout="abc\n"))
+    monkeypatch.setattr(entry_mod, "CrashHandler", crash)
+    monkeypatch.setattr(entry_mod.subprocess, "run", run)
+    monkeypatch.setattr(entry_mod, "_BOOT_CACHE", tmp_path)
+    entry_mod._record_boot_success()
+    assert run.call_count == git_calls
+    assert (tmp_path / "boot_attempts").exists() is (not withheld)
