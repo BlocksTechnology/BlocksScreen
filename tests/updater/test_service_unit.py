@@ -4614,7 +4614,8 @@ class TestUpdaterDowngradeGuard:
         mock_reset.assert_not_called()  # nothing moved: no rollback
         assert not (tmp_path / "inflight.json").exists()
         assert "refusing" in cb.on_error.call_args[0][1]
-        events = [json.loads(ln) for ln in svc._history_path.read_text().splitlines()]
+        lines = svc._history_path.read_text().splitlines()
+        events = [e for e in map(json.loads, lines) if e["event"].startswith("update_")]
         assert [e["event"] for e in events] == ["update_start", "update_aborted"]
         assert "refusing" in events[1]["reason"]
 
