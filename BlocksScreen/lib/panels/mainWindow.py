@@ -2,6 +2,7 @@ import logging
 import os
 import typing
 from collections import deque
+from datetime import datetime
 
 import events
 from configfile import BlocksScreenConfig, get_configparser
@@ -41,8 +42,10 @@ from lib.updater_worker import UpdaterWorker
 from lib.utils.blocks_tabwidget import NotificationQTabWidget
 from lib.utils.display_button import DisplayButton
 from lib.utils.icon_button import IconButton
+from logger import CrashHandler
 from PyQt6 import QtCore, QtGui, QtWidgets
 from screensaver import ScreenSaver
+from updater.models import read_fault_marker
 
 _logger = logging.getLogger(__name__)
 
@@ -605,8 +608,43 @@ class MainWindow(QtWidgets.QMainWindow):
         if not getattr(self.ws, "connected", False):
             _logger.info("health bless skipped: moonraker not connected")
             return
+        if CrashHandler.bless_withheld():
+            _logger.warning("health bless skipped: run degraded by repeated faults")
+            return
         _logger.info("health bless: marking current build as known-good")
         self.updater_worker.trigger_bless()
+
+    def notify_selfheal_fault(self) -> None:
+        """Tell the user once per start that automatic recovery gave up on this build."""
+        marker = read_fault_marker()
+        if marker is None:
+            return
+        _logger.warning("self-heal fault marker present: %s", marker)
+        self.show_notifications.emit(
+            "updater",
+            self._selfheal_fault_text(marker),
+            Severity.WARNING.value,
+            False,
+        )
+
+    @staticmethod
+    def _selfheal_fault_text(marker: dict[str, str | float | None]) -> str:
+        """User-facing notice; the raw reason stays in the log."""
+        details = []
+        sha = marker.get("sha")
+        if isinstance(sha, str) and sha:
+            details.append(f"build {sha[:8]}")
+        ts = marker.get("ts")
+        if isinstance(ts, float):
+            try:
+                details.append(datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"))
+            except (OverflowError, OSError, ValueError):
+                pass  # unreadable time: notice still useful without it
+        when = f" ({', '.join(details)})" if details else ""
+        return (
+            f"The screen kept restarting and automatic recovery stopped{when}. "
+            "It is running now; if it happens again, contact support@blockstec.com."
+        )
 
     @QtCore.pyqtSlot(name="on-klipper-restart-timeout")
     def _on_klipper_restart_timeout(self) -> None:

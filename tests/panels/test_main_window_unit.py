@@ -1,5 +1,6 @@
 """Unit test for MainWindow._on_klippy_state auto-restart guard"""
 
+import sys
 from collections import deque
 from types import MethodType, SimpleNamespace
 from unittest.mock import MagicMock
@@ -674,3 +675,59 @@ def test_error_keeps_the_update_overlay(update, reconnect, drops) -> None:
     MainWindow._clear_overlay_for_error(win)
     assert win.show_loadscreen.called is drops
     win.in_case_error.emit.assert_called_once()
+
+
+class TestHealthBlessGate:
+    @pytest.mark.parametrize(("withheld", "blessed"), [(False, 1), (True, 0)])
+    def test_degraded_run_is_not_blessed(self, monkeypatch, withheld, blessed):
+        crash = MagicMock()
+        crash.bless_withheld.return_value = withheld
+        monkeypatch.setattr(sys.modules[MainWindow.__module__], "CrashHandler", crash)
+        win = _make_fake_window()
+        MainWindow._emit_health_bless(win)
+        assert win.updater_worker.trigger_bless.call_count == blessed
+
+    def test_disconnected_is_not_blessed(self, monkeypatch):
+        crash = MagicMock()
+        crash.bless_withheld.return_value = False
+        monkeypatch.setattr(sys.modules[MainWindow.__module__], "CrashHandler", crash)
+        win = _make_fake_window(ws_connected=False)
+        MainWindow._emit_health_bless(win)
+        win.updater_worker.trigger_bless.assert_not_called()
+
+
+class TestSelfhealFaultNotice:
+    def _notify(self, monkeypatch, marker):
+        monkeypatch.setattr(
+            sys.modules[MainWindow.__module__], "read_fault_marker", lambda: marker
+        )
+        win = SimpleNamespace(
+            show_notifications=MagicMock(),
+            _selfheal_fault_text=MainWindow._selfheal_fault_text,
+        )
+        MainWindow.notify_selfheal_fault(win)
+        return win.show_notifications.emit
+
+    def test_no_marker_no_notice(self, monkeypatch):
+        self._notify(monkeypatch, None).assert_not_called()
+
+    def test_marker_shows_one_notice_without_popup(self, monkeypatch):
+        emit = self._notify(monkeypatch, {"reason": "r", "sha": "", "ts": None})
+        emit.assert_called_once()
+        source, text, _sev, popup = emit.call_args.args
+        assert (source, popup) == ("updater", False)
+        assert "support@blockstec.com" in text and "r" not in text.split(".")[0][-3:]
+
+    def test_text_shows_short_sha_and_time(self):
+        text = MainWindow._selfheal_fault_text(
+            {"reason": "secret detail", "sha": "0123456789abcdef", "ts": 0.0}
+        )
+        assert "build 01234567," in text and "89abcdef" not in text
+        assert "secret detail" not in text
+
+    @pytest.mark.parametrize("ts", [float("inf"), float("nan"), 1e20])
+    def test_text_survives_bad_time(self, ts):
+        text = MainWindow._selfheal_fault_text({"reason": "", "sha": "", "ts": ts})
+        assert text.startswith(
+            "The screen kept restarting and automatic recovery stopped."
+        )
