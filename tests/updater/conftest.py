@@ -136,7 +136,7 @@ def svc():
         }
     )
     mock_svc.recover = AsyncMock()
-    mock_svc.has_fetch_failures = MagicMock(return_value=False)
+    mock_svc.fetch_retry_in = MagicMock(return_value=None)
     mock_svc.provision_missing = AsyncMock(return_value=False)
     mock_svc.run_followup = AsyncMock(return_value=(False, False))
     mock_svc.background_apt_upgrade = AsyncMock()
