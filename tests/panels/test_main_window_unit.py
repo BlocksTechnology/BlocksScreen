@@ -531,17 +531,21 @@ def test_update_overlay_before_first_show_waits_for_window() -> None:
     win.isVisible = lambda: visible
     win._flush_early_loadscreen = MethodType(MainWindow._flush_early_loadscreen, win)
 
-    MainWindow.show_loadscreen(win, True, "Update in progress ...")
+    MainWindow.show_loadscreen(win, True, "Updating...")
     win.loadscreen.show.assert_not_called()
 
     visible = True
     win._flush_early_loadscreen()
-    win.loadwidget.set_status_message.assert_called_once_with("Update in progress ...")
+    win.loadwidget.set_status_message.assert_called_once_with("Updating...")
     win.loadscreen.show.assert_called_once()
 
     # A request made after the show wins over a stale pre-show one.
     win._early_loadscreen = (False, "")
-    MainWindow.show_loadscreen(win, True, "Finishing installation ...")
+    MainWindow.show_loadscreen(
+        win,
+        True,
+        "Finishing the update...\nThis can take a few minutes. Keep the printer on.",
+    )
     win._flush_early_loadscreen()
     win.loadscreen.hide.assert_not_called()
 

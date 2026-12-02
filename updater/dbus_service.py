@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import json
 import logging
 import time
@@ -381,7 +380,7 @@ class UpdaterInterface(
             if self._status_pending:
                 self._status_pending = False
                 self._spawn(self._emit_status(), name="pending_status")
-        payload = {name: dataclasses.asdict(s) for name, s in status.items()}
+        payload = {name: s.to_wire() for name, s in status.items()}
         _log.info("emitting status_ready with %d components", len(payload))
         try:
             json_payload = json.dumps(payload)

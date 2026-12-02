@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 # Shared with the UI process: imports nothing beyond the stdlib.
@@ -44,6 +44,10 @@ class ComponentConfig:
     health_url: str | None = None
 
 
+# Added after field UIs that reject unknown keys shipped: omitted while falsy.
+_OPTIONAL_WIRE_FIELDS = ("reboot_required",)
+
+
 @dataclass(frozen=True)
 class ComponentStatus:
     """Point-in-time update status of one component."""
@@ -63,6 +67,19 @@ class ComponentStatus:
     current_branch: str = ""
     # apt only: a core package changed since boot and runs on old code until reboot.
     reboot_required: bool = False
+
+    @classmethod
+    def from_wire(cls, data: dict) -> ComponentStatus:
+        """Build from a status_ready entry, ignoring fields a newer daemon added."""
+        return cls(**{f.name: data[f.name] for f in fields(cls) if f.name in data})
+
+    def to_wire(self) -> dict:
+        """Status_ready entry; fields an older UI rejects are sent only when set."""
+        wire = asdict(self)
+        for name in _OPTIONAL_WIRE_FIELDS:
+            if not wire[name]:
+                del wire[name]
+        return wire
 
     @property
     def needs_update(self) -> bool:

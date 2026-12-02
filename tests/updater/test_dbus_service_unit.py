@@ -54,6 +54,16 @@ class TestDbusProgressCallback:
         iface.recover_done.emit.assert_called_once_with(("klipper", False))
 
 
+class TestStatusWire:
+    def test_unset_new_field_is_left_off_for_old_uis(self):
+        assert "reboot_required" not in ComponentStatus(name="s", kind="apt").to_wire()
+
+    def test_round_trip_keeps_a_set_field_and_drops_unknown_keys(self):
+        wire = ComponentStatus(name="s", kind="apt", reboot_required=True).to_wire()
+        parsed = ComponentStatus.from_wire({**wire, "added_later": 1})
+        assert parsed == ComponentStatus(name="s", kind="apt", reboot_required=True)
+
+
 class TestUpdaterDbusService:
     @pytest.mark.asyncio
     async def test_set_busy_emits_on_true_transition(self, svc):

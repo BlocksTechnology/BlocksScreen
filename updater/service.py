@@ -584,6 +584,9 @@ class UpdateService:
         self._restarted_services.clear()
         for c in apt:
             ok = await self._run_apt_update(c) and ok
+        # apt can eat the margin checked up front; refuse git work before it starts.
+        if apt and not await self._ensure_disk_space(provision + batch):
+            return False
         # Provision hooks leave these to the batch, which restarts each one once.
         pending = sorted(
             {

@@ -4767,8 +4767,25 @@ class TestDiskFull:
         assert all(r.startswith(DISK_FULL) for _, r in errors)
 
     @pytest.mark.asyncio
+    async def test_space_used_by_apt_stops_git_before_it_starts(self, tmp_path, disk):
+        disk.free.side_effect = [900.0, 50.0, 50.0]
+        errors: list[tuple[str, str]] = []
+        cb = MagicMock()
+        cb.on_error.side_effect = lambda n, r: errors.append((n, r))
+        with (
+            patch("updater.service.UpdateService._preflight_fetch", return_value={}),
+            patch("updater.service.UpdateService._run_git_batch") as m_batch,
+            patch("updater.service.UpdateService._run_apt_update", return_value=True),
+        ):
+            svc = UpdateService(callback=cb)
+            svc._components = self._comps(tmp_path)
+            assert await svc.update_all() is False
+        m_batch.assert_not_called()
+        assert [n for n, r in errors if r.startswith(DISK_FULL)] == ["BlocksScreen"]
+
+    @pytest.mark.asyncio
     async def test_reclaim_frees_enough_proceeds(self, tmp_path, disk):
-        disk.free.side_effect = [50.0, 900.0]
+        disk.free.side_effect = [50.0, 900.0, 900.0]
         with (
             patch("updater.service.UpdateService._preflight_fetch", return_value={}),
             patch("updater.service.UpdateService._run_git_batch") as m_batch,

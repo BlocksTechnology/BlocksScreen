@@ -56,6 +56,9 @@ class UpdatePage(QtWidgets.QWidget):
     disable_popups: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
         bool, name="disable-popups"
     )
+    request_reboot: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
+        name="request-reboot"
+    )
 
     _STEP_LABELS: typing.ClassVar[MappingProxyType[int, str]] = MappingProxyType(
         {
@@ -78,6 +81,9 @@ class UpdatePage(QtWidgets.QWidget):
 
     # Same states the daemon's klipper_printing() and bs_wait_moonraker_idle wait on.
     _PRINT_ACTIVE: typing.ClassVar[frozenset[str]] = frozenset({"printing", "paused"})
+    _IDLE_STATES: typing.ClassVar[frozenset[str]] = frozenset(
+        {"standby", "complete", "cancelled", "error", ""}
+    )
 
     def __init__(self) -> None:
         super().__init__()
@@ -89,6 +95,7 @@ class UpdatePage(QtWidgets.QWidget):
         self._chevron_btn: IconButton | None = None
         self._details_widget: QtWidgets.QWidget | None = None
         self.update_all_btn.clicked.connect(self.on_update_all_clicked)
+        self.reboot_btn.clicked.connect(self._on_reboot_clicked)
         self.update_back_btn.clicked.connect(self._request_status_debounced)
         self._status_debounce: QtCore.QTimer = QtCore.QTimer(self)
         self._status_debounce.setSingleShot(True)
@@ -132,7 +139,7 @@ class UpdatePage(QtWidgets.QWidget):
         self._deploy_cap_timer.setSingleShot(True)
         self._deploy_cap_timer.setInterval(int(DEPLOY_HOLD_CAP_S * 1000))
         self._deploy_cap_timer.timeout.connect(self._on_deploy_cap)
-        self._update_confirm_popup: BasePopup | None = None
+        self._confirm_popup: BasePopup | None = None
         self._disk_full_popup: BasePopup | None = None
         self.show_loading(True)
 
@@ -165,7 +172,7 @@ class UpdatePage(QtWidgets.QWidget):
             self.show_loading(False)
             self.call_load_panel.emit(False, "", False)
             self._show_toast(
-                "Still working in the background - tap refresh to check status"
+                "The update is still running.\nTap refresh to check its progress."
             )
 
     def showEvent(self, a0: QtGui.QShowEvent | None) -> None:
@@ -262,6 +269,7 @@ class UpdatePage(QtWidgets.QWidget):
         }
         self._update_avail = bool(updatable)
         self.update_all_btn.setVisible(self._update_avail)
+        self.reboot_btn.hide()
 
         if not updatable:
             if not self._statuses:
@@ -270,11 +278,13 @@ class UpdatePage(QtWidgets.QWidget):
                 text = "Update server unreachable\nCheck the network and tap refresh"
             elif errored:
                 text = (
-                    f"Status check failed for {len(errored)} "
-                    f"component{'s' if len(errored) != 1 else ''}\nTap refresh to retry"
+                    f"Could not check {len(errored)} "
+                    f"component{'s' if len(errored) != 1 else ''} for updates\n"
+                    "Tap refresh to try again"
                 )
             elif any(s.reboot_required for s in self._statuses.values()):
                 text = "Reboot the printer to finish the update"
+                self.reboot_btn.show()
             else:
                 text = "All systems up to date"
             label = self._make_white_label(
@@ -388,12 +398,12 @@ class UpdatePage(QtWidgets.QWidget):
         except (json.JSONDecodeError, TypeError) as exc:
             _log.error("handle_status_ready: bad payload '%s'", exc)
             _log.debug(json_str)
-            self._show_toast("Status update failed - tap refresh to retry")
+            self._show_toast("Could not check for updates. Tap refresh to try again.")
             return
         self._statuses = {}
         for name, fields in data.items():
             try:
-                self._statuses[name] = ComponentStatus(**fields)
+                self._statuses[name] = ComponentStatus.from_wire(fields)
             except (TypeError, ValueError) as exc:
                 _log.error("handle_status_ready: skipping %r - %s", name, exc)
                 self._statuses[name] = ComponentStatus(
@@ -426,7 +436,7 @@ class UpdatePage(QtWidgets.QWidget):
             elif not self._overlay_shown:
                 # Busy this UI did not start: it restarted mid-update, block it too.
                 self._overlay_shown = True
-                self.call_load_panel.emit(True, "Update in progress ...", False)
+                self.call_load_panel.emit(True, "Updating...", False)
             self._restart_pending = False
             self._restart_grace_timer.stop()
             self._stale_overlay_timer.stop()
@@ -479,11 +489,15 @@ class UpdatePage(QtWidgets.QWidget):
 
     def _show_provisioning_overlay(self) -> None:
         self._overlay_shown = True
-        self.call_load_panel.emit(True, "Missing component, installing ...", False)
+        self.call_load_panel.emit(True, "Installing a required component...", False)
 
     def _show_finishing_overlay(self) -> None:
         self._overlay_shown = True
-        self.call_load_panel.emit(True, "Finishing installation ...", False)
+        self.call_load_panel.emit(
+            True,
+            "Finishing the update...\nThis can take a few minutes. Keep the printer on.",
+            False,
+        )
 
     @QtCore.pyqtSlot(name="handle-daemon-restarting")
     def handle_daemon_restarting(self) -> None:
@@ -597,33 +611,57 @@ class UpdatePage(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(name="on-update-all-clicked")
     def on_update_all_clicked(self) -> None:
-        """Guard against updates during a print or with hot heaters; otherwise show confirm dialog."""
-        _SAFE_STATES = {"standby", "complete", "cancelled", "error", ""}
-        if self._printing_state not in _SAFE_STATES:
-            self._show_toast(f"Printer {self._printing_state} - update deferred")
-            return
-        hot = [n for n, t in self._heaters.items() if t > 40.0]
-        if hot:
-            self._show_toast(
-                f"Heaters active ({', '.join(hot)}) - let it cool before updating"
+        """Confirm an update unless a print or hot heaters block it."""
+        if self._idle_or_toast(
+            "Updates are not available during a print. Try again when it ends."
+        ):
+            self._show_update_confirm()
+
+    @QtCore.pyqtSlot(name="on-reboot-clicked")
+    def _on_reboot_clicked(self) -> None:
+        """Confirm the reboot a core package update needs, unless the printer is busy."""
+        if self._idle_or_toast(
+            "Reboot is not available during a print. Try again when it ends."
+        ):
+            self._show_confirm(
+                "Reboot the printer now to finish the update?",
+                "Reboot",
+                self.request_reboot.emit,
             )
-            return
-        self._show_update_confirm()
+
+    def _idle_or_toast(self, during_print: str) -> bool:
+        """True if no print runs and the heaters are cool; otherwise toast why not."""
+        if self._printing_state not in self._IDLE_STATES:
+            self._show_toast(during_print)
+            return False
+        if any(t > 40.0 for t in self._heaters.values()):
+            self._show_toast(
+                "The heaters are still hot. Let them cool, then try again."
+            )
+            return False
+        return True
 
     def _show_update_confirm(self) -> None:
-        """Show the confirm dialog; delete the previous one, which outlives close()."""
-        if self._update_confirm_popup is not None:
-            self._update_confirm_popup.deleteLater()
-        popup = BasePopup(self, floating=True)
-        popup.set_message(
-            "The printer will restart.\n"
-            "Do not turn off the printer.\n"
-            "The update may take a few minutes."
+        """Show the update confirm dialog."""
+        self._show_confirm(
+            "The update takes a few minutes and restarts the printer.\n"
+            "Do not turn off the printer.",
+            "Update",
+            self._do_update,
         )
-        popup.confirm_button_text("Update")
+
+    def _show_confirm(
+        self, message: str, confirm_text: str, on_accept: typing.Callable[[], None]
+    ) -> None:
+        """Open a confirm dialog; delete the previous one, which outlives close()."""
+        if self._confirm_popup is not None:
+            self._confirm_popup.deleteLater()
+        popup = BasePopup(self, floating=True)
+        popup.set_message(message)
+        popup.confirm_button_text(confirm_text)
         popup.cancel_button_text("Cancel")
-        popup.accepted.connect(self._do_update)
-        self._update_confirm_popup = popup
+        popup.accepted.connect(on_accept)
+        self._confirm_popup = popup
         popup.open()
 
     @QtCore.pyqtSlot(name="on-cancel-clicked")
@@ -636,7 +674,7 @@ class UpdatePage(QtWidgets.QWidget):
     def _do_update(self) -> None:
         self._overlay_shown = True
         self.request_update.emit("")
-        self.call_load_panel.emit(True, "Updating all components ...", False)
+        self.call_load_panel.emit(True, "Updating...", False)
 
     @QtCore.pyqtSlot(str, int, int, name="handle-step-complete")
     def handle_step_complete(self, name: str, step: int, total: int) -> None:
@@ -686,7 +724,26 @@ class UpdatePage(QtWidgets.QWidget):
                 + (f"Try again in {wait}." if wait else "Try again later.")
             )
             return
-        self._show_toast(f"{name} update failed: {reason}. Tap refresh to retry.")
+        _log.warning("update error: %s: %s", name, reason)
+        self._show_toast(self._error_text(name, reason))
+
+    @staticmethod
+    def _error_text(name: str, reason: str) -> str:
+        """Plain-language toast for a daemon failure reason; the raw reason stays in the log."""
+        if reason.startswith(CLOCK_UNSYNCED):
+            return (
+                "The printer clock is not set. Connect to the internet and try again."
+            )
+        if reason == "cancelled":
+            return f"{name} update cancelled."
+        if reason.startswith("network") or git_is_network_error(reason):
+            return (
+                f"{name}: no connection to the update server. "
+                "Check the network and try again."
+            )
+        return (
+            f"{name} could not be updated. Try again, or contact support@blockstec.com."
+        )
 
     def _show_disk_full(self, reason: str) -> None:
         """Open one popup that stays until tapped; the daemon sends it once per component."""
@@ -712,19 +769,24 @@ class UpdatePage(QtWidgets.QWidget):
         self._overlay_shown = False
         self.show_loading(False)
         self.call_load_panel.emit(False, "", False)
-        self._show_toast("Another update is already in progress")
+        self._show_toast("Another update is already in progress.")
 
     def handle_rollback_done(self, name: str, success: bool) -> None:
         """Show a success or failure toast after an automatic rollback completes."""
         self._show_toast(
-            f"{name}: {'rolled back' if success else 'rollback failed'}",
+            f"{name} update failed; the previous version was restored."
+            if success
+            else f"{name} could not be restored. Contact support@blockstec.com.",
             success=success,
         )
 
     def handle_recover_done(self, name: str, success: bool) -> None:
         """Show a success or failure toast after a manual recovery action completes."""
         self._show_toast(
-            f"{name}: recovery {'complete' if success else 'failed'}", success=success
+            f"{name} repaired."
+            if success
+            else f"{name} could not be repaired. Contact support@blockstec.com.",
+            success=success,
         )
 
     @QtCore.pyqtSlot(name="handle-daemon-unavailable")
@@ -738,7 +800,7 @@ class UpdatePage(QtWidgets.QWidget):
         self._cancel_btn.hide()
         self.show_loading(False)
         self._show_toast(
-            "Updater unavailable, retrying ...",
+            "Update service not responding. Retrying...",
             success=False,
         )
         self.update_all_btn.setEnabled(False)
@@ -882,6 +944,15 @@ class UpdatePage(QtWidgets.QWidget):
         )
         content.addWidget(self.update_all_btn, 0, QtCore.Qt.AlignmentFlag.AlignCenter)
         self.update_all_btn.hide()
+
+        self.reboot_btn = BlocksCustomButton(self)
+        self.reboot_btn.setMinimumSize(QtCore.QSize(240, 70))
+        self.reboot_btn.setMaximumSize(QtCore.QSize(360, 70))
+        self.reboot_btn.setFont(QtGui.QFont(self._font_family, 22))
+        self.reboot_btn.setText("Reboot")
+        self.reboot_btn.setPixmap(QtGui.QPixmap(":/system/media/btn_icons/reboot.svg"))
+        content.addWidget(self.reboot_btn, 0, QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.reboot_btn.hide()
 
         self._toast = QtWidgets.QLabel(self)
         self._toast.setWordWrap(True)
