@@ -328,7 +328,7 @@ class TestPollIntervalUsage:
         from updater import dbus_service
 
         svc._svc.poll_interval = 86_400.0
-        svc._svc.has_fetch_failures = MagicMock(return_value=True)
+        svc._svc.fetch_retry_in = MagicMock(return_value=900.0)
         svc._svc.check_status = AsyncMock(return_value={})
 
         sleeps = await self._record_sleeps(svc)
@@ -336,10 +336,21 @@ class TestPollIntervalUsage:
         assert sleeps == [dbus_service._FETCH_RETRY_INTERVAL_S]
 
     @pytest.mark.asyncio
+    async def test_periodic_check_follows_short_fetch_backoff(self, svc):
+        """Boot before DHCP: the first 30 s breaker window sets the re-poll, not 300 s."""
+        svc._svc.poll_interval = 86_400.0
+        svc._svc.fetch_retry_in = MagicMock(return_value=30.0)
+        svc._svc.check_status = AsyncMock(return_value={})
+
+        sleeps = await self._record_sleeps(svc)
+
+        assert sleeps == [31.0]
+
+    @pytest.mark.asyncio
     async def test_periodic_check_keeps_full_interval_when_healthy(self, svc):
         """No fetch failures: the loop must sleep the configured poll interval."""
         svc._svc.poll_interval = 86_400.0
-        svc._svc.has_fetch_failures = MagicMock(return_value=False)
+        svc._svc.fetch_retry_in = MagicMock(return_value=None)
         svc._svc.check_status = AsyncMock(return_value={})
 
         sleeps = await self._record_sleeps(svc)
@@ -350,7 +361,7 @@ class TestPollIntervalUsage:
     async def test_periodic_check_never_lengthens_a_short_poll_interval(self, svc):
         """A poll interval below the retry interval wins: min(), not a blind override."""
         svc._svc.poll_interval = 42.0
-        svc._svc.has_fetch_failures = MagicMock(return_value=True)
+        svc._svc.fetch_retry_in = MagicMock(return_value=900.0)
         svc._svc.check_status = AsyncMock(return_value={})
 
         sleeps = await self._record_sleeps(svc)

@@ -161,6 +161,10 @@ def _apt_lists_refreshed_at() -> float:
     return now_mono - (now_wall - mtime)
 
 
+# Fraction of a breaker delay added as random jitter.
+_BACKOFF_JITTER = 0.1
+
+
 class _Backoff:
     """Per-dependency circuit breaker: skip work while cooling_down(); trip() on failure, reset() on success."""
 
@@ -176,6 +180,10 @@ class _Backoff:
         """Return True while the last failure's backoff window has not elapsed."""
         return time.monotonic() < self._until
 
+    def remaining(self) -> float:
+        """Seconds left in the current backoff window, 0 when closed."""
+        return max(0.0, self._until - time.monotonic())
+
     def trip(self, *, permanent: bool = False) -> None:
         """Open the breaker: permanent = fixed cooldown, else capped exponential delay + jitter."""
         if permanent and self._permanent:
@@ -183,7 +191,7 @@ class _Backoff:
         else:
             self._delay = min(max(self._delay * 2, self._base), self._cap)
             delay = self._delay
-        jitter = secrets.SystemRandom().uniform(0, delay * 0.1)
+        jitter = secrets.SystemRandom().uniform(0, delay * _BACKOFF_JITTER)
         self._until = time.monotonic() + delay + jitter
 
     def reset(self) -> None:
@@ -396,9 +404,14 @@ class UpdateService:
             name, _Backoff(_FETCH_BACKOFF_BASE_S, _FETCH_BACKOFF_MAX_S)
         ).trip()
 
-    def has_fetch_failures(self) -> bool:
-        """True while any component's git fetch is failing (entry is popped on success)."""
-        return bool(self._fetch_backoff)
+    def fetch_retry_in(self) -> float | None:
+        """Seconds until the soonest wave of failing git fetches may retry; None when none is failing."""
+        if not self._fetch_backoff:
+            return None
+        waits = [b.remaining() for b in self._fetch_backoff.values()]
+        # Breakers tripped in one poll differ only by jitter: one re-poll for the whole wave.
+        wave = min(waits) * (1 + _BACKOFF_JITTER) + 1.0
+        return max(w for w in waits if w <= wave)
 
     async def sync_moonraker(self) -> bool:
         """Make Moonraker re-read repos whose HEAD moved; False = retry later."""
