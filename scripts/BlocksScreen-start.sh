@@ -203,6 +203,8 @@ fi
 
 bs_sync_service_files "$SCRIPT_PATH" BlocksScreen-start
 
+command -v bs_fault_backoff >/dev/null && bs_fault_backoff "$_BOOT_DIR" 30
+
 if [ -f $SCRIPT_PATH/launch_BlocksScreen.sh ]; then
     echo "Running $SCRIPT_PATH/launch_BlocksScreen.sh"
     $SCRIPT_PATH/launch_BlocksScreen.sh

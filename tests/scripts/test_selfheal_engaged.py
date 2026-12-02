@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -113,3 +115,38 @@ def test_rollback_records_the_bad_commit(tmp_path: Path) -> None:
     entry = json.loads((boot / "update_history.jsonl").read_text())
     assert entry["event"] == "crashloop_rollback"
     assert (entry["bad"], entry["ok"]) == (bad[:12], True)
+
+
+def _backoff(boot: Path) -> subprocess.CompletedProcess[str]:
+    script = f'. "{_FN}"; bs_fault_backoff "{boot}" 0.3'
+    return subprocess.run(
+        ["bash", "-c", script], check=True, capture_output=True, text=True, timeout=20
+    )
+
+
+def test_backoff_waits_while_saturated(tmp_path: Path) -> None:
+    (tmp_path / "selfheal_fault.json").write_text("{}")
+    t0 = time.monotonic()
+    res = _backoff(tmp_path)
+    assert time.monotonic() - t0 >= 0.3
+    assert "saturated" in res.stdout
+
+
+def test_backoff_is_free_without_a_fault(tmp_path: Path) -> None:
+    t0 = time.monotonic()
+    res = _backoff(tmp_path)
+    assert time.monotonic() - t0 < 0.3
+    assert res.stdout == ""
+
+
+def test_start_script_backs_off_before_every_launch_path() -> None:
+    text = (_SCRIPTS / "BlocksScreen-start.sh").read_text()
+    call = text.index('bs_fault_backoff "$_BOOT_DIR" 30')
+    assert call < text.index("launch_BlocksScreen.sh ]") < text.index("_XCLIENT=")
+
+
+def test_unit_start_timeout_covers_the_backoff() -> None:
+    unit = (_SCRIPTS / "BlocksScreen.service").read_text()
+    m = re.search(r"^TimeoutStartSec=(\d+)$", unit, re.M)
+    # Lock wait 20 s + backoff 30 s + ~25 s Pi startup exceed the 90 s default margin.
+    assert m and int(m.group(1)) >= 120

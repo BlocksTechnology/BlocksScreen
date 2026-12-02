@@ -159,6 +159,23 @@ if ! _git ls-files >/dev/null 2>&1; then
     _git reset -q 2>/dev/null
 fi
 
+# Every in-tree unit entry point; updater/service.py _REQUIRED_TREE_PATHS keeps the same list (contract-tested).
+_REQUIRED_PATHS=(
+    updater/dbus_service.py
+    updater/__main__.py
+    scripts/BlocksScreen-start.sh
+    BlocksScreen/BlocksScreen.py
+    scripts/bs-xorg-init.sh
+    scripts/install-updater.sh
+)
+
+# True if commit-ish $1 exists and its tree holds every unit entry point.
+_tree_fit() {
+    local p
+    _git cat-file -e "$1^{tree}" 2>/dev/null || return 1
+    for p in "${_REQUIRED_PATHS[@]}"; do _git cat-file -e "$1:$p" 2>/dev/null || return 1; done
+}
+
 # Literal pathspecs: a tracked name with glob characters must not match other files.
 _restore() {
     _git --literal-pathspecs checkout HEAD --pathspec-from-file=- <<<"$1"
@@ -169,7 +186,7 @@ _reset_chain() {
     local good was=${_installed:0:8}
     find "$BS_PATH/.git/objects" -type f -empty -delete 2>/dev/null
     good=$(tr -d '[:space:]' 2>/dev/null <"$HOME_DIR/.cache/blockscreen/last_good_commit")
-    if [[ -n "$good" ]] && _git cat-file -e "$good^{tree}" 2>/dev/null && _git reset -q --hard "$good"; then
+    if [[ -n "$good" ]] && _tree_fit "$good" && _git reset -q --hard "$good"; then
         if [[ "$good" == "$_installed" ]]; then
             echo "$_tag reset to last good ${good:0:8}"
         else
@@ -179,13 +196,13 @@ _reset_chain() {
         return 0
     fi
     # Moonraker's soft recovery resets to the local remote ref without fetching; the network is rarely up yet.
-    if [[ -n "$_branch" ]] && _git cat-file -e "refs/remotes/origin/$_branch^{tree}" 2>/dev/null \
+    if [[ -n "$_branch" ]] && _tree_fit "refs/remotes/origin/$_branch" \
         && _git reset -q --hard "refs/remotes/origin/$_branch"; then
         echo "$_tag reset to local origin/$_branch"
         return 0
     fi
     if [[ -n "$_branch" ]] && _as_owner timeout 60 git -C "$BS_PATH" fetch -q origin "$_branch" 2>/dev/null \
-        && _git reset -q --hard "origin/$_branch"; then
+        && _tree_fit "origin/$_branch" && _git reset -q --hard "origin/$_branch"; then
         echo "$_tag reset to origin/$_branch"
         return 0
     fi
@@ -197,6 +214,10 @@ healed=0
 full=1
 if [[ "$_ref_lost" == 1 ]] || ! _git cat-file -e 'HEAD^{tree}' 2>/dev/null; then
     echo "$_tag HEAD unreadable, pruning empty objects"
+    _reset_chain && healed=1
+elif ! _tree_fit HEAD; then
+    # A rollback past the updater (e.g. an old main) leaves units with no entry point to run.
+    echo "$_tag HEAD lacks a unit entry point, resetting"
     _reset_chain && healed=1
 else
     _broken=$(_broken_paths "$BS_PATH" "$_owner")

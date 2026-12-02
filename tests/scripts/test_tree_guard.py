@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from updater.service import _REQUIRED_TREE_PATHS
+
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "bs-tree-guard.sh"
@@ -17,6 +19,7 @@ _FILES = {
     "BlocksScreen/__init__.py": "",
     "a[1].txt": "glob name\n",
     "a1.txt": "sibling\n",
+    **{p: "entry\n" for p in _REQUIRED_TREE_PATHS},
 }
 
 
@@ -240,7 +243,6 @@ def test_restores_emptied_files_in_component_trees(repo, tmp_path, env):
     home = tmp_path / "home"
     klipper = _component(home, "klipper", env)
     moonraker = _component(home, "moonraker", env)
-    (repo / "updater").mkdir()
     (repo / "updater/components.yaml").write_text(
         f"components:\n  - name: klipper\n    path: ~/klipper\n"
         f"  - name: bs\n    path: {repo}\n  - name: gone\n    path: ~/gone\n"
@@ -387,3 +389,53 @@ def test_emptied_head_with_two_branches_uses_the_one_at_the_last_tip(repo, tmp_p
     res = _run(repo, tmp_path / "home", env)
     assert res.returncode == 0, res.stderr
     assert _git(repo, "symbolic-ref", "--short", "HEAD").strip() == branch
+
+
+def _drop_entry(repo: Path, env: dict[str, str], path: str) -> str:
+    """Commit a tree without one unit entry point, like an old main; returns its hash."""
+    _git(repo, "rm", "-q", path)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "old"], check=True, env=env)
+    return _git(repo, "rev-parse", "HEAD").strip()
+
+
+@pytest.mark.parametrize("path", _REQUIRED_TREE_PATHS)
+def test_head_missing_an_entry_point_resets_to_last_good(repo, tmp_path, env, path):
+    good = _git(repo, "rev-parse", "HEAD").strip()
+    _drop_entry(repo, env, path)
+    _last_good(tmp_path / "home", good)
+    res = _run(repo, tmp_path / "home", env)
+    assert res.returncode == 0, res.stderr
+    assert "HEAD lacks a unit entry point" in res.stdout
+    assert _git(repo, "rev-parse", "HEAD").strip() == good
+    assert (repo / path).read_text() == "entry\n"
+    assert _flag(tmp_path / "home").exists()
+
+
+def test_unfit_last_good_falls_through_to_a_fit_remote_ref(repo, tmp_path, env):
+    fit = _git(repo, "rev-parse", "HEAD").strip()
+    branch = _git(repo, "symbolic-ref", "--short", "HEAD").strip()
+    _git(repo, "update-ref", f"refs/remotes/origin/{branch}", fit)
+    old = _drop_entry(repo, env, "updater/__main__.py")
+    _last_good(tmp_path / "home", old)  # the app blessed the old tree it ran
+    res = _run(repo, tmp_path / "home", env)
+    assert res.returncode == 0, res.stderr
+    assert f"reset to local origin/{branch}" in res.stdout
+    assert _git(repo, "rev-parse", "HEAD").strip() == fit
+
+
+def test_no_fit_target_leaves_the_tree_alone(repo, tmp_path, env):
+    old = _drop_entry(repo, env, "updater/dbus_service.py")
+    branch = _git(repo, "symbolic-ref", "--short", "HEAD").strip()
+    _git(repo, "update-ref", f"refs/remotes/origin/{branch}", old)
+    _last_good(tmp_path / "home", old)
+    res = _run(repo, tmp_path / "home", env)
+    assert res.returncode == 0, res.stderr
+    assert "cannot heal offline" in res.stdout
+    assert _git(repo, "rev-parse", "HEAD").strip() == old
+    assert not _flag(tmp_path / "home").exists()
+
+
+def test_required_paths_match_the_updater_list():
+    text = _SCRIPT.read_text()
+    block = text.split("_REQUIRED_PATHS=(", 1)[1].split(")", 1)[0]
+    assert tuple(block.split()) == _REQUIRED_TREE_PATHS
