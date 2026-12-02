@@ -63,6 +63,8 @@ _GIT_SYMREF_RE = re.compile(r"^origin/[a-zA-Z0-9._-]+$")
 _GIT_BRANCH_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._/-]*$")
 _GIT_TAG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._/-]*$")
 _PACKAGE_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9+\-.]*$")
+# dpkg's ${binary:Package}: Multi-Arch same packages carry ":<arch>".
+_QUALIFIED_PACKAGE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9+\-.]*(:[a-z0-9]+)?$")
 
 _HOOKS_DIR = Path(__file__).parent / "hooks"
 _STALE_LOCK_AGE_THRESHOLD_S = 10.0
@@ -1118,17 +1120,28 @@ def purge_pycache(root: Path) -> int:
     return len(dirs)
 
 
+async def _dpkg_installed() -> set[str] | None:
+    """Installed package names as dpkg prints them; None when dpkg-query fails."""
+    ok, out = await _run(
+        [DPKG_QUERY, "-W", "-f=${db:Status-Status} ${binary:Package}\n"], timeout=30.0
+    )
+    if not ok:
+        logger.warning("dpkg-query failed: %s", out.strip()[:200])
+        return None
+    rows = (line.split() for line in out.splitlines())
+    return {r[1] for r in rows if len(r) == 2 and r[0] == "installed"}
+
+
 async def _apt_snapshot_packages() -> tuple[bool, Path | None]:
-    """Snapshot package state via dpkg --get-selections to a temp file (no sudo)."""
+    """Save the installed package names to a temp file (no sudo)."""
     snapshot_path = (
         Path.home() / ".cache" / "blockscreen" / "apt_pre_upgrade_snapshot.txt"
     )
     tmp: Path | None = None
     try:
         snapshot_path.parent.mkdir(parents=True, mode=0o0700, exist_ok=True)
-        ok, output = await _run([DPKG, "--get-selections"], timeout=15.0)
-        if not ok:
-            logger.warning("dpkg --get-selections failed: %s", output)
+        installed = await _dpkg_installed()
+        if installed is None:
             return False, None
         with tempfile.NamedTemporaryFile(
             mode="w",
@@ -1136,7 +1149,7 @@ async def _apt_snapshot_packages() -> tuple[bool, Path | None]:
             delete=False,
             prefix=".apt_snapshot_",
         ) as f:
-            f.write(output)
+            f.write("".join(f"{p}\n" for p in sorted(installed)))
             tmp = Path(f.name)
         tmp.chmod(0o600)
         tmp.replace(snapshot_path)
@@ -1256,37 +1269,23 @@ async def _apt_get_fix_broken() -> tuple[bool, str]:
 
 
 async def _apt_restore_packages(snapshot_path: Path) -> tuple[bool, str]:
-    """Restore dpkg selections from the pre-upgrade snapshot, then dselect-upgrade."""
+    """Reinstall what the failed upgrade removed; installed packages are left as is."""
+    # No dpkg rollback and mirrors keep only the newest version; dselect-upgrade upgraded all.
     try:
-        stdin_data = snapshot_path.read_bytes()
+        before = set(snapshot_path.read_text().split())
     except OSError as e:
         logger.error("apt restore: cannot read snapshot %s: %s", snapshot_path, e)
         return False, str(e)
-    proc = await asyncio.create_subprocess_exec(
-        SUDO,
-        str(APT_HELPER),
-        "set-selections",
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-        env=_make_clean_env(),
+    now = await _dpkg_installed()
+    if now is None:
+        return False, "dpkg-query failed"
+    missing = sorted(p for p in before - now if _QUALIFIED_PACKAGE_RE.match(p))
+    if not missing:
+        return True, "no package was removed"
+    logger.warning("apt restore: reinstalling %s", " ".join(missing))
+    return await _run(
+        _apt_cmd("install-missing", missing), timeout=None, env=_apt_env()
     )
-    try:
-        _, stderr = await asyncio.wait_for(
-            proc.communicate(input=stdin_data), timeout=60.0
-        )
-    except TimeoutError:
-        await _reap(proc, signal.SIGKILL, 5.0)
-        return False, "dpkg --set-selections timed out"
-    except asyncio.CancelledError:
-        await _reap(proc, signal.SIGKILL, 2.0)
-        raise
-    if proc.returncode != 0:
-        msg = stderr.decode(errors="replace")
-        logger.error("dpkg --set-selections failed: %s", msg)
-        return False, msg
-    return await _run(_apt_cmd("dselect-upgrade"), timeout=None, env=_apt_env())
 
 
 def classify_apt_error(err: str) -> str:

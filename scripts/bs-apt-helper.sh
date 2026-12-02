@@ -13,15 +13,15 @@ BYSRC=(-o APT::Get::Upgrade-By-Source-Package=false)
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
 
 usage() {
-    echo "usage: bs-apt-helper {update|download <pkg...>|upgrade <pkg...>|hold <pkg...>|autoremove|autoclean|clean|clear-lists|configure|fix-broken|dselect-upgrade|set-selections}" >&2
+    echo "usage: bs-apt-helper {update|download <pkg...>|upgrade <pkg...>|hold <pkg...>|autoremove|install-missing <pkg...>|autoclean|clean|clear-lists|configure|fix-broken}" >&2
     exit 2
 }
 
 check_names() {
     [ $# -ge 1 ] || usage
     for p in "$@"; do
-        # Debian name shape; first char alnum so '-options' can't pass.
-        [[ "$p" =~ ^[a-zA-Z0-9][a-zA-Z0-9+.-]*$ ]] || {
+        # Debian name shape, optional :arch; first char alnum so '-options' can't pass.
+        [[ "$p" =~ ^[a-zA-Z0-9][a-zA-Z0-9+.-]*(:[a-z0-9]+)?$ ]] || {
             echo "bs-apt-helper: invalid package name: $p" >&2
             exit 2
         }
@@ -72,13 +72,10 @@ case "$verb" in
         [ $# -eq 0 ] || usage
         exec "$APT_GET" "${LOCK[@]}" "${CONF[@]}" "${BYSRC[@]}" -f install -y
         ;;
-    dselect-upgrade)
-        [ $# -eq 0 ] || usage
-        exec "$APT_GET" "${LOCK[@]}" "${CONF[@]}" dselect-upgrade -y
-        ;;
-    set-selections)
-        [ $# -eq 0 ] || usage
-        exec "$DPKG" --set-selections
+    install-missing)
+        check_names "$@"
+        # --no-upgrade: installs only absent packages, never upgrades present ones.
+        exec "$APT_GET" "${LOCK[@]}" "${CONF[@]}" "${BYSRC[@]}" install --no-upgrade -y "$@"
         ;;
     *)
         usage

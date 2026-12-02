@@ -61,6 +61,8 @@ from updater.executor import (
     foreign_apt_sources,
     heal_dpkg,
     hold_kernel_firmware,
+    _apt_restore_packages,
+    _apt_snapshot_packages,
     _clock_heal,
     clock_verified,
     explain_fetch_error,
@@ -1408,6 +1410,57 @@ class TestAptPreflight:
         assert hold.await_count == held
         # A foreign suite is a refusal, so the press reports it without a dpkg repair.
         assert why.startswith(APT_REFUSED) is bool(foreign)
+
+
+class TestAptRestore:
+    _QUERY = (
+        "installed bash\ninstalled gcc-12-base:arm64\nconfig-files firmware-brcm80211\n"
+    )
+
+    @pytest.mark.asyncio
+    async def test_snapshot_lists_installed_names(self, tmp_path):
+        run = AsyncMock(return_value=(True, self._QUERY))
+        with (
+            patch("updater.executor.Path.home", return_value=tmp_path),
+            patch("updater.executor._run", run),
+        ):
+            ok, path = await _apt_snapshot_packages()
+        assert ok is True
+        assert path.read_text() == "bash\ngcc-12-base:arm64\n"
+
+    @pytest.mark.parametrize(
+        ("snapshot", "argv"),
+        [
+            ("bash\ngcc-12-base:arm64\n", None),
+            (
+                "bash\ngcc-12-base:arm64\nlibfoo1:arm64\nnano\n",
+                ["install-missing", "libfoo1:arm64", "nano"],
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_reinstalls_only_removed_packages(self, tmp_path, snapshot, argv):
+        # Present packages are never passed to apt, so nothing gets upgraded.
+        snap = tmp_path / "snap.txt"
+        snap.write_text(snapshot)
+        run = AsyncMock(side_effect=[(True, self._QUERY), (True, "")])
+        with patch("updater.executor._run", run):
+            ok, _ = await _apt_restore_packages(snap)
+        assert ok is True
+        if argv is None:
+            assert run.await_count == 1
+        else:
+            assert run.call_args.args[0][2:] == argv
+
+    @pytest.mark.asyncio
+    async def test_query_failure_installs_nothing(self, tmp_path):
+        snap = tmp_path / "snap.txt"
+        snap.write_text("nano\n")
+        run = AsyncMock(return_value=(False, "dpkg-query: error"))
+        with patch("updater.executor._run", run):
+            ok, _ = await _apt_restore_packages(snap)
+        assert ok is False
+        assert run.await_count == 1
 
 
 class TestRestartService:

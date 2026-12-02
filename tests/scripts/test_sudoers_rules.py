@@ -46,7 +46,7 @@ def _daemon_apt_argvs() -> list[list[str]]:
         _apt_cmd("clear-lists"),
         _apt_cmd("configure"),
         _apt_cmd("fix-broken"),
-        _apt_cmd("dselect-upgrade"),
+        _apt_cmd("install-missing", ["vim", "gcc-12-base:arm64"]),
         _apt_cmd("clean"),
     ]
 
@@ -146,7 +146,10 @@ class TestWrapperValidation:
             ["clean", "extra"],
             ["clear-lists", "extra"],
             ["configure", "extra"],
-            ["set-selections", "extra"],
+            ["install-missing"],
+            ["install-missing", "vim:-o"],
+            ["dselect-upgrade"],  # removed: it upgraded every package
+            ["set-selections"],
         ],
     )
     def test_rejects(self, args):
@@ -154,7 +157,7 @@ class TestWrapperValidation:
 
     def test_valid_package_names_pass_validation(self):
         # Passes validation, then fails at apt (no root): anything but exit 2.
-        res = self._run("upgrade", "libstdc++6", "python3.11-dev")
+        res = self._run("upgrade", "libstdc++6", "python3.11-dev", "gcc-12-base:arm64")
         assert res.returncode != 2
 
 
