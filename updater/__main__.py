@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import logging.handlers
 import os
 import signal
 import socket
@@ -9,7 +10,7 @@ import sys
 from collections.abc import Iterator
 
 from updater.locking import code_hash, code_hash_path, process_lock
-from updater.models import ComponentStatus
+from updater.models import ComponentStatus, log_dir
 from updater.service import LoggingCallback, UpdateService
 
 
@@ -180,12 +181,33 @@ def _print_component_status(s: ComponentStatus, verbose: bool) -> None:
         )
 
 
+DAEMON_LOG_NAME = "BlocksScreen-updater.log"
+
+
+def _add_daemon_file_log() -> None:
+    """Mirror daemon logs to a rotating file Mainsail can list; the journal stays primary."""
+    path = log_dir() / DAEMON_LOG_NAME
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handler = logging.handlers.RotatingFileHandler(
+            path, maxBytes=1024 * 1024, backupCount=3, encoding="utf-8"
+        )
+    except OSError as exc:
+        logging.getLogger(__name__).warning("daemon file log disabled: %s", exc)
+        return
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    )
+    logging.getLogger().addHandler(handler)
+
+
 async def main() -> None:
     """Parse CLI args and dispatch to the appropriate UpdateService method."""
     args = build_parser().parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO)
     match args.command:
         case "daemon":
+            _add_daemon_file_log()
             await _run_daemon()
             return
         case _:

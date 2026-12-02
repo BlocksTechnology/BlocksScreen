@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+import os
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 # Shared with the UI process: imports nothing beyond the stdlib.
@@ -14,6 +16,8 @@ DEPLOY_UNITS = ("BlocksScreen-deploy.path", "BlocksScreen-deploy.service")
 DEPLOY_LIVE_STATES = frozenset({"active", "activating", "deactivating", "reloading"})
 # error() reason for a run refused while Klipper is printing or not answering.
 PRINTER_BUSY = "printer is busy"
+# error() prefix for a system update refused while the apt breaker is open.
+APT_COOLING_DOWN = "apt cooling down"
 # Error prefix for a TLS failure while the clock is unverified.
 CLOCK_UNSYNCED = "system clock not synchronized"
 # Error prefix for an update refused because reclaiming caches left too little space.
@@ -44,6 +48,10 @@ class ComponentConfig:
     health_url: str | None = None
 
 
+# Added after field UIs that reject unknown keys shipped: omitted while falsy.
+_OPTIONAL_WIRE_FIELDS = ("reboot_required",)
+
+
 @dataclass(frozen=True)
 class ComponentStatus:
     """Point-in-time update status of one component."""
@@ -61,6 +69,21 @@ class ComponentStatus:
     needs_install: bool = False
     branch_mismatch: bool = False
     current_branch: str = ""
+    # apt only: a core package changed since boot and runs on old code until reboot.
+    reboot_required: bool = False
+
+    @classmethod
+    def from_wire(cls, data: dict) -> ComponentStatus:
+        """Build from a status_ready entry, ignoring fields a newer daemon added."""
+        return cls(**{f.name: data[f.name] for f in fields(cls) if f.name in data})
+
+    def to_wire(self) -> dict:
+        """Status_ready entry; fields an older UI rejects are sent only when set."""
+        wire = asdict(self)
+        for name in _OPTIONAL_WIRE_FIELDS:
+            if not wire[name]:
+                del wire[name]
+        return wire
 
     @property
     def needs_update(self) -> bool:
@@ -73,3 +96,44 @@ class ComponentStatus:
             or self.branch_mismatch
             or (self.error is not None and self.kind != "apt")
         )
+
+
+# Written when self-heal saturates on a blessed build, cleared by the next bless.
+FAULT_MARKER = Path.home() / ".cache" / "blockscreen" / "selfheal_fault.json"
+
+
+def read_fault_marker(
+    path: Path = FAULT_MARKER,
+) -> dict[str, str | float | None] | None:
+    """Return the self-heal fault marker, or None when absent; a garbled one still counts."""
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raw = ""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        data = {}
+    reason, sha, ts = data.get("reason"), data.get("sha"), data.get("ts")
+    return {
+        "reason": reason if isinstance(reason, str) else "",
+        "sha": sha if isinstance(sha, str) else "",
+        "ts": float(ts)
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool)
+        else None,
+    }
+
+
+def log_dir() -> Path:
+    """Same resolution as BlocksScreen/logger.log_dir; kept here so the daemon imports no UI code."""
+    override = os.environ.get("BS_LOG_DIR")
+    if override:
+        return Path(override)
+    root = Path.home() / "printer_data" / "logs"
+    if root.is_dir() and os.access(root, os.W_OK):
+        return root
+    return Path("logs")

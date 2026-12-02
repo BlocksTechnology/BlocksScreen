@@ -15,7 +15,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from configfile import get_configparser
 from lib.klipper_message_filter import Severity  # noqa: E402
 from lib.panels.mainWindow import MainWindow  # noqa: E402
-from logger import CrashHandler, LogManager, install_crash_handler, setup_logging
+from logger import (
+    APP_LOG_PATH,
+    CrashHandler,
+    LogManager,
+    install_crash_handler,
+    setup_logging,
+)
 from PyQt6 import QtCore, QtGui, QtWidgets  # noqa: E402
 from tools.configuration_manager import DeviceConfigManager, DeviceConfigWatcher
 
@@ -42,17 +48,7 @@ _LOGO: Path | None = next(
 
 
 class BlocksScreenApp(QtWidgets.QApplication):
-    """QApplication subclass that routes unhandled slot exceptions to CrashHandler."""
-
-    def notify(self, a0: QtCore.QObject, a1: QtCore.QEvent) -> bool:  # type: ignore[override]
-        try:
-            return super().notify(a0, a1)
-        except Exception:
-            exc_type, exc_value, exc_tb = sys.exc_info()
-            handler = CrashHandler._instance
-            if handler is not None and exc_type is not None and exc_value is not None:
-                handler._exception_hook(exc_type, exc_value, exc_tb)
-            return False
+    """Application object; PyQt hands slot and event exceptions to CrashHandler's excepthook."""
 
 
 QtGui.QGuiApplication.setAttribute(
@@ -250,6 +246,9 @@ def _record_boot_success() -> None:
     BlocksScreen-start.sh reads theses to auto-roll-back a crash-looping update.
     """
     log = logging.getLogger(__name__)
+    if CrashHandler.bless_withheld():
+        log.warning("record_boot_success: run degraded by repeated faults, not blessed")
+        return
     try:
         _git = shutil.which("git") or "/usr/bin/git"
         head = subprocess.run(  # nosec B603
@@ -327,7 +326,7 @@ class _FirstPaintRefresh(QtCore.QObject):
 
 if __name__ == "__main__":
     setup_logging(
-        filename="logs/BlocksScreen.log",
+        filename=APP_LOG_PATH,
         level=logging.INFO,
         console_output=True,
         console_level=logging.INFO,
@@ -372,6 +371,7 @@ if __name__ == "__main__":
             BlocksScreen.aboutToQuit.connect(device_watcher.stop)
         except Exception as e:  # noqa: BLE001
             _logger.error("Device hotplug disabled: %s", e, exc_info=True)
+    main_window.notify_selfheal_fault()
     BlocksScreen.processEvents()
     BlocksScreen.aboutToQuit.connect(on_quit)
     _setup_sigterm(BlocksScreen)
@@ -380,6 +380,7 @@ if __name__ == "__main__":
     # main_window so it lives as long as the window).
     _FirstPaintRefresh(main_window)
     main_window.show()
+    CrashHandler.mark_window_up()
     _splash.finish(main_window)
     _sd_notify("READY=1")
     _setup_watchdog()
