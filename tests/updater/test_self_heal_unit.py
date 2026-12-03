@@ -205,6 +205,23 @@ class TestBlessHealthy:
 
         asyncio.run(run_test())
 
+    def test_crash_after_a_reboot_restarts_the_golden_streak(self, tmp_path: Path):
+        async def run_test():
+            svc = UpdateService()
+            svc._state_path = tmp_path / "state.json"
+            svc._write_state({"BlocksScreen": {"golden": "c" * 40}})
+            goldens = []
+            # 3 -> 1 is a reboot followed by one crash.
+            for nrestarts in [3, 3, 1, 1, 1]:
+                with patch(
+                    "updater.service.get_service_nrestarts", return_value=nrestarts
+                ):
+                    await svc.bless_healthy("BlocksScreen", "a" * 40)
+                goldens.append(svc._read_state()["BlocksScreen"]["golden"][0])
+            assert goldens == ["c", "c", "c", "c", "a"]
+
+        asyncio.run(run_test())
+
     def test_bless_forgets_only_its_own_bad_commit(self, tmp_path: Path):
         async def run_test():
             svc = UpdateService()
@@ -815,7 +832,9 @@ class TestForwardHeal:
     def _svc(self, tmp_path: Path, **comp: object) -> UpdateService:
         svc = UpdateService()
         svc._state_path = tmp_path / "state.json"
-        svc._write_state({"BlocksScreen": {"fast_attempt": 3, "last_good": "a" * 40} | comp})
+        svc._write_state(
+            {"BlocksScreen": {"fast_attempt": 3, "last_good": "a" * 40} | comp}
+        )
         return svc
 
     def _target(self, svc: UpdateService, tip: str = "c" * 40) -> str:
@@ -857,6 +876,7 @@ class TestForwardHeal:
     @pytest.mark.parametrize("ok", [True, False])
     def test_heal_runs_the_update_path(self, tmp_path, ok):
         svc = self._svc(tmp_path)
+        svc._fault_marker_path.write_text("{}")
         seen: list[bool] = []
 
         async def update(_name: str) -> bool:
@@ -870,8 +890,10 @@ class TestForwardHeal:
             assert asyncio.run(svc.forward_heal("c" * 40)) is ok
         after = svc._read_state()["BlocksScreen"]
         assert seen == [True] and not svc._forward_healing
-        assert after["last_failed_remote"] == "c" * 40
+        # A failed update moved nothing: keep the fault pacing, retry the tip later.
+        assert after.get("last_failed_remote") == ("c" * 40 if ok else None)
         assert after["fast_attempt"] == (0 if ok else 3)
+        assert svc._fault_marker_path.exists() is not ok
 
     def test_heal_skipped_once_blessed(self, tmp_path):
         svc = self._svc(tmp_path, fast_attempt=0)
@@ -1250,7 +1272,9 @@ class TestBlessedHeadSaturates:
 class TestHealTipFastForwardOnly:
     """BUG-22: a heal never lands on a rewound, diverged or equal tip."""
 
-    async def _target(self, svc: UpdateService, tip: str = _TIP, head: str = _BAD) -> str:
+    async def _target(
+        self, svc: UpdateService, tip: str = _TIP, head: str = _BAD
+    ) -> str:
         with (
             patch("updater.service.git_fetch", AsyncMock(return_value=(True, ""))),
             patch("updater.service.git_ref_hash", AsyncMock(return_value=tip)),
@@ -1307,7 +1331,9 @@ class TestTreeMovesNeedAFitTree:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("rung", [1, 3])
-    async def test_rollback_rung_refuses_a_missing_commit(self, tmp_path, fit_tree, rung):
+    async def test_rollback_rung_refuses_a_missing_commit(
+        self, tmp_path, fit_tree, rung
+    ):
         fit_tree.exists.return_value = False
         svc = _ladder_svc(tmp_path, fast_attempt=rung - 1)
         reset = AsyncMock(return_value=(True, ""))

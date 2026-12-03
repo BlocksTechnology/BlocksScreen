@@ -1630,7 +1630,8 @@ class UpdateService:
         prev = comp.get("bless_count")
         prev_baseline = comp.get("nrestarts_baseline")
         # systemd auto-restarted the UI since the last bless: it crashed, so the streak restarts.
-        crashed = isinstance(prev_baseline, int) and baseline > prev_baseline
+        # NRestarts restarts at 0 each boot, so a lower nonzero count is a crash too.
+        crashed = isinstance(prev_baseline, int) and 0 < baseline != prev_baseline
         if (
             not isinstance(prev, int)
             or isinstance(prev, bool)
@@ -1953,6 +1954,9 @@ class UpdateService:
             ok = await self.update_component(_UI_COMPONENT)
         finally:
             self._forward_healing = False
+        if ok:
+            # The tree moved, so start.sh must stop pacing it as unmovable.
+            await asyncio.to_thread(self._clear_fault_marker)
         await self._mutate_state(functools.partial(self._apply_forward_heal, tip, ok))
         self._rebaseline_samples(
             _UI_COMPONENT, await get_service_nrestarts(_UI_SERVICE)
@@ -1962,10 +1966,10 @@ class UpdateService:
 
     @staticmethod
     def _apply_forward_heal(tip: str, ok: bool, state: dict) -> None:
-        """Record the attempted tip; reset the attempt counter only if the update landed."""
-        comp = _ensure_comp(state, _UI_COMPONENT)
-        comp["last_failed_remote"] = tip
+        """Record a tip that landed so it is never retried; a failed fetch or deps install retries."""
         if ok:
+            comp = _ensure_comp(state, _UI_COMPONENT)
+            comp["last_failed_remote"] = tip
             comp["fast_attempt"] = 0
 
     @property
@@ -2051,6 +2055,9 @@ class UpdateService:
             # A CLI batch holds the lock and owns its live marker.
             if not acquired or await klipper_printing(unanswered=True):
                 return True
+            if await asyncio.to_thread(self._inflight_is_spent):
+                self._clear_inflight()
+                return False
             # The UI started on the mixed tree, unlike at boot where it waits on us.
             reverted = await self._revert_inflight(include_ui=True)
             await self._restart_reverted(reverted)
@@ -3138,6 +3145,14 @@ class UpdateService:
         """Return the in-flight batch marker as a name->prev_hash dict."""
         data = self._load_json_object(self._inflight_path)
         return {k: v for k, v in data.items() if isinstance(k, str) and _is_sha(v)}
+
+    def _inflight_is_spent(self) -> bool:
+        """True if the marker parses as a JSON object but holds no valid entry."""
+        try:
+            data = json.loads(self._inflight_path.read_bytes())
+        except (OSError, ValueError):
+            return False
+        return isinstance(data, dict) and not self._read_inflight()
 
     def _write_inflight(self, mapping: dict[str, str]) -> bool:
         """Atomically record the in-flight batch's name->prev_hash map (fsync'd)."""

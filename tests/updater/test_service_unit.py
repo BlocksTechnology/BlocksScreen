@@ -4004,6 +4004,20 @@ class TestInflightRollback:
         mock_reset.assert_not_called()
         assert svc._read_inflight() == {"BlocksScreen": "a" * 40}
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("raw", "kept"), [('{"BlocksScreen": "zz"}', False), ("{trunc", True)]
+    )
+    async def test_marker_without_valid_entries_is_cleared(
+        self, tmp_path, printing, raw, kept
+    ):
+        svc = self._owed(tmp_path)
+        svc._inflight_path.write_text(raw)
+        printing.return_value = False
+        with patch("updater.service.process_lock", lambda: nullcontext(True)):
+            assert await svc.retry_owed_revert() is kept
+        assert svc._inflight_path.exists() is kept
+
 
 class TestPingWhile:
     @pytest.mark.asyncio

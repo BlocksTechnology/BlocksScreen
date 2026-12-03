@@ -514,6 +514,7 @@ class UpdaterInterface(
         work: Callable[[], Awaitable[object]],
         label: str,
         target: str,
+        quiet: bool = False,
     ) -> bool:
         """Run work() under the cross-process lock, then clear busy; True if the lock was held."""
         ran = False
@@ -523,7 +524,9 @@ class UpdaterInterface(
                 with process_lock() as acquired:
                     if not acquired:
                         _log.warning("%s: a CLI run holds the lock; skipping", label)
-                        self.error.emit((target, "another update is running"))
+                        # Background passes retry later; only a press needs the toast.
+                        if not quiet:
+                            self.error.emit((target, "another update is running"))
                         return False
                     # The UI checks too, but a print can start while its popup is open.
                     # Fail closed: a Klippy too loaded to answer may be mid-print.
@@ -566,7 +569,10 @@ class UpdaterInterface(
             return
         self._set_busy(busy=True)
         await self._run_with_lock(
-            partial(self._svc.forward_heal, tip), "forward_heal", _UI_COMPONENT
+            partial(self._svc.forward_heal, tip),
+            "forward_heal",
+            _UI_COMPONENT,
+            quiet=True,
         )
 
     async def _owed_revert_loop(self) -> None:
@@ -588,6 +594,9 @@ class UpdaterInterface(
         # A live update leaves the marker too; only busy + the process lock keep us off it.
         # Checked before busy: an overlay over a live print hides Pause.
         if self._busy or self._provisioning or await klipper_printing(unanswered=True):
+            return False
+        # An update may have started during the await; its busy flag is not ours to clear.
+        if self._busy or self._provisioning:
             return False
         self._set_busy(busy=True)
         try:

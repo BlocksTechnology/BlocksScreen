@@ -1059,6 +1059,14 @@ class TestLockHeldSurfacesError:
         svc._svc.recover.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_forward_heal_lock_held_is_quiet(self, svc):
+        svc._svc.forward_heal_target = AsyncMock(return_value="c" * 40)
+        with patch("updater.dbus_service.process_lock", self._held_lock()):
+            await svc._forward_heal_pass()
+        svc.error.emit.assert_not_called()
+        assert svc._busy is False
+
+    @pytest.mark.asyncio
     async def test_lock_miss_keeps_busy_owned_by_install(self, svc):
         """A user task losing the lock to an install must not drop its overlay."""
         svc._provision_busy(True)
@@ -1302,6 +1310,20 @@ class TestOwedRevertPass:
             assert await svc._owed_revert_pass() is False
         svc._svc.retry_owed_revert.assert_not_awaited()
         svc.busy_changed.emit.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_update_started_during_the_print_check_keeps_busy(self, svc):
+        svc._svc.revert_owed = MagicMock(return_value=True)
+        svc._svc.retry_owed_revert = AsyncMock()
+
+        async def printing(**_kw: object) -> bool:
+            svc._busy = True
+            return False
+
+        with patch("updater.dbus_service.klipper_printing", printing):
+            assert await svc._owed_revert_pass() is False
+        assert svc._busy is True
+        svc._svc.retry_owed_revert.assert_not_awaited()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("still_owed", [True, False])
