@@ -313,6 +313,13 @@ bs_purge_pycache() {
     find "$@" -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
 }
 
+# Saturated self-heal (BUG-25): pace the RestartSec=1 loop of a tree the updater can no longer move. $1 = boot dir, $2 = seconds.
+bs_fault_backoff() {
+    [ -f "$1/selfheal_fault.json" ] || return 0
+    echo "[BlocksScreen-start] self-heal saturated, waiting ${2}s before launch"
+    sleep "$2"
+}
+
 # True while a live updater daemon runs its UI recovery ladder (fast_attempt > 0, not saturated). $1 = state file, $2 = python.
 bs_selfheal_engaged() {
     local state="$1" py="$2"
