@@ -434,6 +434,21 @@ class TestBlocksScreenHook:
         self._run(tmp_path, ui_repo, mid, last)
         assert followup.read_text().split() == [first]
 
+    @pytest.mark.parametrize(
+        "unit",
+        [
+            "BlocksScreen.service",
+            "BlocksScreen-xorg.service",
+            "BlocksScreen-splash-holder.service",
+        ],
+    )
+    def test_ui_unit_change_defers_to_install_updater(self, tmp_path, ui_repo, unit):
+        # BUG-24: the hook never writes /etc itself; install-updater renders the unit atomically.
+        prev = _commit(ui_repo, {f"scripts/{unit}": "[Unit]\n"})
+        new = _commit(ui_repo, {f"scripts/{unit}": "[Unit]\nDescription=x\n"})
+        sentinel, _ = self._run(tmp_path, ui_repo, prev, new)
+        assert sentinel.read_text().split() == ["install"]
+
     def test_outside_updater_no_restart_sentinel(self, tmp_path, ui_repo):
         # CLI/manual runs: nothing defers the restart, so none is requested.
         prev = _commit(ui_repo, {"updater/components.yaml": "a: 1\n"})
