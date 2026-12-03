@@ -18,8 +18,7 @@ PAMName=login
 Environment=XDG_SESSION_TYPE=x11
 TTYPath=/dev/tty7
 StandardInput=tty
-UtmpIdentifier=tty7
-UtmpMode=user
+# No utmp record: logind writes its reboot/poweroff broadcast to every utmp tty, i.e. this screen.
 WorkingDirectory=/home/blocks/BlocksScreen
 ExecStartPre=+/usr/bin/chvt 7
 ExecStartPre=-/usr/bin/rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
