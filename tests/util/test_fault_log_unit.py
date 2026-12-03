@@ -22,6 +22,19 @@ _CHILD = textwrap.dedent(
 )
 
 
+_CHILD_FSYNC_FAILS = textwrap.dedent(
+    """
+    import faulthandler, os, sys
+    from BlocksScreen.logger import CrashHandler
+    def fail(_fd):
+        raise OSError("EIO")
+    os.fsync = fail
+    CrashHandler.install(crash_log_path=sys.argv[1] + ".crash", fault_log_path=sys.argv[1])
+    faulthandler._sigsegv()
+    """
+)
+
+
 def _crash_after_uninstall(tmp_path: Path) -> tuple[str, str]:
     fault, other = tmp_path / "fault.log", tmp_path / "other.log"
     fault.write_text("previous run\n")
@@ -45,3 +58,16 @@ def test_segv_after_uninstall_goes_to_fault_log(tmp_path):
 def test_fault_log_keeps_previous_runs_and_marks_each_start(tmp_path):
     fault, _ = _crash_after_uninstall(tmp_path)
     assert fault.startswith("previous run\n--- run started ")
+
+
+def test_fsync_error_still_installs_the_fault_handler(tmp_path):
+    fault = tmp_path / "fault.log"
+    proc = subprocess.run(
+        [sys.executable, "-c", _CHILD_FSYNC_FAILS, str(fault)],
+        cwd=_REPO,
+        capture_output=True,
+        timeout=20,
+        check=False,
+    )
+    assert proc.returncode != 0
+    assert "Segmentation fault" in fault.read_text()
