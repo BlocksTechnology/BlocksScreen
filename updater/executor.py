@@ -165,6 +165,7 @@ async def _run(
     timeout: float | None,
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
+    keep_stderr: bool = False,
 ) -> tuple[bool, str]:
     """Run a subprocess -> (success, stdout_or_stderr); timeout SIGTERM/5s/SIGKILL/5s, cancel SIGTERM/2s/SIGKILL/2s then re-raise."""
     proc = await asyncio.create_subprocess_exec(
@@ -179,7 +180,9 @@ async def _run(
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         if proc.returncode == 0:
-            return True, stdout.decode(errors="replace")
+            # keep_stderr: apt prints per-source fetch failures to stderr and still exits 0.
+            out = stdout + stderr if keep_stderr else stdout
+            return True, out.decode(errors="replace")
         return False, stderr.decode(errors="replace")
     except TimeoutError:
         if not await _reap(proc, signal.SIGTERM, 5.0):
@@ -1467,7 +1470,9 @@ def _apt_lock_busy(out: str) -> bool:
 async def _apt_update_attempt() -> tuple[bool, str]:
     """apt-get update, retried once after a clock heal on a Release date error."""
     return await _retry_after_clock_heal(
-        functools.partial(_run, _apt_cmd("update"), timeout=120.0, env=_apt_env()),
+        functools.partial(
+            _run, _apt_cmd("update"), timeout=120.0, env=_apt_env(), keep_stderr=True
+        ),
         _APT_CLOCK_SIGNATURES,
     )
 
@@ -1518,6 +1523,12 @@ async def apt_update() -> tuple[bool, str]:
     ):
         logger.warning("apt update: skipping failed sources: %s", out.strip()[:300])
         return True, out
+    unreachable = [ln for ln in out.splitlines() if ln.startswith("W: Failed to fetch")]
+    if ok and unreachable:
+        logger.warning(
+            "apt update: sources unreachable, using their cached lists: %s",
+            " | ".join(unreachable)[:300],
+        )
     return ok, out
 
 

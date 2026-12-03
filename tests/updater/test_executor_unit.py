@@ -1177,6 +1177,28 @@ class TestAptUpdate:
         assert "network error" in out
 
     @pytest.mark.asyncio
+    async def test_unreachable_source_on_exit_0_is_warned(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        monkeypatch.setattr(
+            importlib.import_module("updater.executor"), "_APT_LISTS", tmp_path
+        )
+        proc = _make_proc(
+            0,
+            b"Hit:1 http://archive bookworm InRelease\n",
+            b"W: Failed to fetch https://invalid.invalid/dists/bookworm/InRelease"
+            b"  Could not resolve 'invalid.invalid'\n"
+            b"W: Some index files failed to download.\n",
+        )
+        with patch(
+            "asyncio.create_subprocess_exec", new_callable=AsyncMock, return_value=proc
+        ):
+            ok, _ = await apt_update()
+        assert ok is True
+        assert "sources unreachable" in caplog.text
+        assert "invalid.invalid" in caplog.text
+
+    @pytest.mark.asyncio
     async def test_corrupt_lists_cleared_and_refetched(self):
         run = AsyncMock(
             side_effect=[
