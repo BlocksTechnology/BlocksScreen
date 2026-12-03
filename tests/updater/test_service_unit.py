@@ -960,6 +960,7 @@ class TestAptUpdate:
         [
             (f"{APT_REFUSED}upgrade would install excluded linux-image-rpi-v8", False),
             (f"{APT_NOT_RUN}download failed: E: Failed to fetch", False),
+            ("E: Could not get lock /var/lib/dpkg/lock-frontend", False),
             ("E: Sub-process /usr/bin/dpkg returned an error code (1)", True),
         ],
     )

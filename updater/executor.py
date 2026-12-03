@@ -611,6 +611,7 @@ _APT_LOCK_BUSY = (
     "unable to lock directory",
     "unable to acquire the dpkg frontend lock",
     "unable to lock the administration directory",
+    "was locked by another process",
 )
 _APT_LOCK_RETRIES = 3
 _APT_LOCK_WAIT_S = 20.0

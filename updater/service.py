@@ -2870,7 +2870,11 @@ class UpdateService:
                 self._log.error("apt_upgrade failed: %s", err)
                 self._apt_failed(err)
                 _apt_cache.unlink(missing_ok=True)
-                if err.startswith((APT_REFUSED, APT_NOT_RUN)):
+                # A lock refusal installed nothing, so there is nothing to repair.
+                if (
+                    err.startswith((APT_REFUSED, APT_NOT_RUN))
+                    or classify_apt_error(err) == "busy"
+                ):
                     return self._cb_error_done(component.name, "upgrade")
                 rollback_ok, rollback_err = await _apt_get_fix_broken()
                 if rollback_ok:

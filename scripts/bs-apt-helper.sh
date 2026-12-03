@@ -20,8 +20,8 @@ usage() {
 check_names() {
     [ $# -ge 1 ] || usage
     for p in "$@"; do
-        # Debian name shape, optional :arch; first char alnum so '-options' can't pass.
-        [[ "$p" =~ ^[a-zA-Z0-9][a-zA-Z0-9+.-]*(:[a-z0-9]+)?$ ]] || {
+        # Debian name shape, optional :arch; no leading '-' (option) or trailing '-' (apt: remove).
+        [[ "$p" =~ ^[a-zA-Z0-9]([a-zA-Z0-9+.-]*[a-zA-Z0-9+.])?(:[a-z0-9]+)?$ ]] || {
             echo "bs-apt-helper: invalid package name: $p" >&2
             exit 2
         }

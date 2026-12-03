@@ -2223,6 +2223,7 @@ class TestClassifyAptError:
             "E: Unable to lock directory /var/lib/apt/lists/",
             "E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend)",
             "E: Unable to lock the administration directory (/var/lib/dpkg/)",
+            "dpkg: error: dpkg frontend lock was locked by another process with pid 7",
         ],
     )
     def test_busy(self, err):
