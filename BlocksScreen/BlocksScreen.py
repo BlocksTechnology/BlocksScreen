@@ -1,3 +1,4 @@
+raise RuntimeError("boxtest 5.4 bad commit")
 import logging
 import os
 import shlex
