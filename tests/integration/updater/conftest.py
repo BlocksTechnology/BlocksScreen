@@ -503,6 +503,8 @@ def harness(tmp_path, monkeypatch, mock_sdbus, closed_port) -> Harness:
         _DEPLOY_POLL_S=0.05,
         _SHUTDOWN_DRAIN_S=5.0,
     )
+    # The boot dpkg heal runs real dpkg via sudo: out of scope here.
+    monkeypatch.setattr(dbus_mod.UpdateService, "heal_dpkg_at_boot", AsyncMock())
     # Self-heal supervisors poll systemd on minute timers: out of scope here.
     for method in ("supervise_ui", "forward_heal_ui", "background_prime_nrestarts"):
         monkeypatch.setattr(dbus_mod.UpdateService, method, AsyncMock())

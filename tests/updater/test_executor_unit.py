@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import importlib
 import json
 import os
 import shutil
@@ -18,7 +20,10 @@ import pytest
 
 from updater.models import CLOCK_UNSYNCED
 from updater.executor import (
+    APT_NOT_RUN,
+    APT_REFUSED,
     GIT,
+    apt_preflight,
     _moonraker_call,
     moonraker_refresh_repo,
     moonraker_repo_hashes,
@@ -54,6 +59,12 @@ from updater.executor import (
     git_prune_extra_remotes,
     git_untracked_paths,
     enable_service,
+    foreign_apt_sources,
+    heal_dpkg,
+    stale_apt_lists,
+    hold_kernel_firmware,
+    _apt_restore_packages,
+    _apt_snapshot_packages,
     _clock_heal,
     clock_verified,
     explain_fetch_error,
@@ -286,6 +297,19 @@ class TestRun:
         )
         assert ok is False
         assert "timed out" in msg
+
+    @pytest.mark.asyncio
+    async def test_uncapped_step_logs_while_running_and_stops_after(
+        self, tmp_path, caplog
+    ):
+        with patch("updater.executor._UNCAPPED_LOG_S", 0.1):
+            ok, _ = await _run(["/bin/sleep", "0.35"], timeout=None, cwd=tmp_path)
+            logged = caplog.text.count("still running")
+            await asyncio.sleep(0.3)
+        assert ok is True
+        assert logged >= 2
+        # The watcher is cancelled with the step, so nothing logs after it ends.
+        assert caplog.text.count("still running") == logged
 
 
 class TestGitClone:
@@ -1116,6 +1140,22 @@ class TestGitCheckout:
         assert argv[:3] == ["/usr/bin/git", "checkout", "-f"]
 
 
+_LOCKED = "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 7\n"
+
+
+def _write_release(lists: Path, name: str, files: dict[str, bytes]) -> None:
+    """Write a minimal InRelease whose SHA256 section names the given list files."""
+    rows = "".join(
+        f" {hashlib.sha256(b).hexdigest()} {len(b)} {rel}\n" for rel, b in files.items()
+    )
+    md5 = "".join(f" {'0' * 32} {len(b)} {rel}\n" for rel, b in files.items())
+    (lists / name).write_text(
+        "-----BEGIN PGP SIGNED MESSAGE-----\nCodename: bookworm\n"
+        f"MD5Sum:\n{md5}SHA256:\n{rows}"
+        "-----BEGIN PGP SIGNATURE-----\n"
+    )
+
+
 class TestAptUpdate:
     @pytest.mark.asyncio
     async def test_success(self):
@@ -1135,6 +1175,166 @@ class TestAptUpdate:
             ok, out = await apt_update()
         assert ok is False
         assert "network error" in out
+
+    @pytest.mark.asyncio
+    async def test_unreachable_source_on_exit_0_is_warned(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        monkeypatch.setattr(
+            importlib.import_module("updater.executor"), "_APT_LISTS", tmp_path
+        )
+        proc = _make_proc(
+            0,
+            b"Hit:1 http://archive bookworm InRelease\n",
+            b"W: Failed to fetch https://invalid.invalid/dists/bookworm/InRelease"
+            b"  Could not resolve 'invalid.invalid'\n"
+            b"W: Some index files failed to download.\n",
+        )
+        with patch(
+            "asyncio.create_subprocess_exec", new_callable=AsyncMock, return_value=proc
+        ):
+            ok, _ = await apt_update()
+        assert ok is True
+        assert "sources unreachable" in caplog.text
+        assert "invalid.invalid" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_corrupt_lists_cleared_and_refetched(self):
+        run = AsyncMock(
+            side_effect=[
+                (False, "E: Problem with MergeList /var/lib/apt/lists/x_Packages\n"),
+                (True, ""),
+                (True, "Hit:1 http://archive\n"),
+            ]
+        )
+        with patch("updater.executor._run", run):
+            ok, _ = await apt_update()
+        assert ok is True
+        assert [c.args[0][2] for c in run.call_args_list] == [
+            "update",
+            "clear-lists",
+            "update",
+        ]
+
+    @pytest.mark.parametrize(
+        ("err", "want"),
+        [
+            ("E: The repository 'https://x bookworm Release' is not signed.\n", True),
+            (
+                "E: The repository 'https://x Release' does not have a Release file.\n",
+                True,
+            ),
+            (
+                "E: The repository 'https://x Release' is not signed.\nE: dpkg lock\n",
+                False,
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_only_per_source_errors_are_tolerated(self, err, want):
+        with patch("updater.executor._run", AsyncMock(return_value=(False, err))):
+            ok, _ = await apt_update()
+        assert ok is want
+
+    @pytest.mark.parametrize(
+        ("results", "ok", "calls"),
+        [
+            ([(False, _LOCKED), (True, "Hit:1\n")], True, 2),
+            ([(False, _LOCKED)] * 4, False, 4),
+            ([(False, "E: Failed to fetch x\n")], False, 1),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_lock_held_by_other_apt_is_waited_out(
+        self, monkeypatch, results, ok, calls
+    ):
+        monkeypatch.setattr(
+            importlib.import_module("updater.executor"), "_APT_LOCK_WAIT_S", 0.0
+        )
+        run = AsyncMock(side_effect=results)
+        with patch("updater.executor._run", run):
+            got, _ = await apt_update()
+        assert got is ok
+        assert run.await_count == calls
+
+    @pytest.mark.parametrize(
+        ("dropped", "verbs"),
+        [
+            (True, ["update", "drop-lists", "update"]),
+            (False, ["update", "drop-lists", "clear-lists", "update"]),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_truncated_list_is_refetched(
+        self, tmp_path, monkeypatch, dropped, verbs
+    ):
+        lists = tmp_path / "lists"
+        lists.mkdir()
+        good = b"Package: a\n\n"
+        _write_release(
+            lists, "m_dists_b_InRelease", {"main/binary-arm64/Packages": good}
+        )
+        (lists / "m_dists_b_main_binary-arm64_Packages").write_bytes(good[:4])
+        monkeypatch.setattr(
+            importlib.import_module("updater.executor"), "_APT_LISTS", lists
+        )
+        results = [(True, "Hit:1\n"), (dropped, "")]
+        results += [] if dropped else [(True, "")]
+        run = AsyncMock(side_effect=[*results, (True, "Get:1\n")])
+        with patch("updater.executor._run", run):
+            ok, _ = await apt_update()
+        assert ok is True
+        assert [c.args[0][2] for c in run.call_args_list] == verbs
+        assert run.call_args_list[1].args[0][3:] == [
+            "m_dists_b_main_binary-arm64_Packages"
+        ]
+
+
+class TestStaleAptLists:
+    @pytest.fixture
+    def lists(self, tmp_path, monkeypatch):
+        lists = tmp_path / "lists"
+        lists.mkdir()
+        monkeypatch.setattr(
+            importlib.import_module("updater.executor"), "_APT_LISTS", lists
+        )
+        return lists
+
+    def test_matching_missing_and_compressed_lists_are_not_stale(self, lists):
+        body = b"Package: a\n\n"
+        _write_release(
+            lists,
+            "m_dists_b_InRelease",
+            {
+                "main/binary-arm64/Packages": body,
+                "main/binary-arm64/Packages.xz": b"xz",
+                "contrib/binary-arm64/Packages": b"never fetched",
+            },
+        )
+        (lists / "m_dists_b_main_binary-arm64_Packages").write_bytes(body)
+        assert stale_apt_lists() == []
+
+    @pytest.mark.parametrize(
+        "on_disk",
+        [b"Pack", b"Package: b\n\n", b"\0" * 12],
+        ids=["truncated", "same-size-other-bytes", "nul-padded"],
+    )
+    def test_size_or_hash_mismatch_is_stale(self, lists, on_disk):
+        _write_release(
+            lists,
+            "m_dists_b_InRelease",
+            {"main/binary-arm64/Packages": b"Package: a\n\n"},
+        )
+        (lists / "m_dists_b_main_binary-arm64_Packages").write_bytes(on_disk)
+        assert stale_apt_lists() == ["m_dists_b_main_binary-arm64_Packages"]
+
+    def test_unreadable_lists_dir_is_not_stale(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            importlib.import_module("updater.executor"),
+            "_APT_LISTS",
+            tmp_path / "missing",
+        )
+        assert stale_apt_lists() == []
 
 
 class TestAptUpgrade:
@@ -1168,22 +1368,40 @@ class TestAptUpgrade:
         assert "dpkg error" in out
 
     @pytest.mark.asyncio
-    async def test_unattended_hardening_options_present(self):
-        # The hardening options moved into the root-owned wrapper: assert the
-        # argv routes through it and the wrapper still carries the options.
-        proc = _make_proc(0, b"", b"")
-        exec_mock = AsyncMock(return_value=proc)
+    async def test_simulates_then_downloads_then_installs_uncapped(self):
+        sim = "Inst pkg1 [1.0] (1.1 Debian:12.13/oldstable [arm64])\n"
+        run = AsyncMock(side_effect=[(True, sim), (True, ""), (True, "")])
         with (
             patch(
                 "updater.executor._list_upgradable_packages",
                 return_value=(True, ["pkg1"]),
             ),
-            patch("asyncio.create_subprocess_exec", exec_mock),
+            patch("updater.executor._run", run),
         ):
-            await apt_upgrade()
-        argv = [str(a) for a in exec_mock.call_args[0]]
-        assert argv[1] == "/usr/local/sbin/bs-apt-helper"
-        assert argv[2:] == ["upgrade", "pkg1"]
+            ok, _ = await apt_upgrade(exclude=("^linux-",))
+        assert ok is True
+        simulate, download, install = run.call_args_list
+        # Unprivileged dry run with the same by-source opt the wrapper sets.
+        assert simulate.args[0] == [
+            "/usr/bin/apt-get",
+            "-s",
+            "-o",
+            "APT::Get::Upgrade-By-Source-Package=false",
+            "install",
+            "--only-upgrade",
+            "pkg1",
+        ]
+        assert download.args[0][1:] == [
+            "/usr/local/sbin/bs-apt-helper",
+            "download",
+            "pkg1",
+        ]
+        assert install.args[0][1:] == [
+            "/usr/local/sbin/bs-apt-helper",
+            "upgrade",
+            "pkg1",
+        ]
+        assert install.kwargs["timeout"] is None  # a killed dpkg breaks the db
         wrapper = (
             Path(__file__).resolve().parents[2] / "scripts" / "bs-apt-helper.sh"
         ).read_text()
@@ -1191,6 +1409,34 @@ class TestAptUpgrade:
         assert "--force-confold" in wrapper  # no conffile prompt
         assert "DEBIAN_FRONTEND=noninteractive" in wrapper
         assert "NEEDRESTART_MODE=a" in wrapper
+        assert "APT::Get::Upgrade-By-Source-Package=false" in wrapper
+
+    @pytest.mark.parametrize(
+        ("results", "prefix", "calls"),
+        [
+            # libc-dev upgrade dragging in the kernel meta (BUG-14).
+            (
+                [(True, "Inst linux-image-rpi-v8 [1] (2 RPi:stable [arm64])\n")],
+                APT_REFUSED,
+                1,
+            ),
+            ([(True, ""), (False, "E: Failed to fetch")], APT_NOT_RUN, 2),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_stops_before_install(self, results, prefix, calls):
+        run = AsyncMock(side_effect=results)
+        with (
+            patch(
+                "updater.executor._list_upgradable_packages",
+                return_value=(True, ["linux-libc-dev"]),
+            ),
+            patch("updater.executor._run", run),
+        ):
+            ok, out = await apt_upgrade(exclude=("^linux-image",))
+        assert ok is False
+        assert out.startswith(prefix)
+        assert run.await_count == calls
 
     @pytest.mark.asyncio
     async def test_list_failure(self):
@@ -1209,6 +1455,223 @@ class TestAptUpgrade:
             ok, out = await apt_upgrade()
         assert ok is True
         assert "no packages" in out
+
+
+class TestAptPreflight:
+    def test_foreign_codename_listed(self, tmp_path, monkeypatch):
+        lists = tmp_path / "lists"
+        lists.mkdir()
+        for name, body in {
+            "deb_InRelease": "-----BEGIN PGP SIGNED MESSAGE-----\n\nCodename: bookworm\n",
+            "sec_InRelease": "Codename: bookworm-security\n",
+            "flat_Release": "Origin: flat\n",
+            "new_Release": "Codename: trixie\n",
+            "new-sec_InRelease": "Codename: trixie-security\n",
+            "vendor_InRelease": "Codename: stable\n",
+            "new_Packages": "Codename: trixie\n",
+        }.items():
+            (lists / name).write_text(body)
+        monkeypatch.setattr(
+            importlib.import_module("updater.executor"), "_APT_LISTS", lists
+        )
+        assert foreign_apt_sources() == [
+            "new-sec_InRelease (trixie-security)",
+            "new_Release (trixie)",
+        ]
+
+    @pytest.mark.parametrize(
+        ("pending", "audit", "healed"),
+        [
+            (True, (True, ""), True),
+            (False, (True, "pkg half-configured\n"), True),
+            (False, (True, ""), False),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_heal_dpkg_configures_only_when_interrupted(
+        self, tmp_path, monkeypatch, pending, audit, healed
+    ):
+        updates = tmp_path / "updates"
+        updates.mkdir()
+        if pending:
+            (updates / "0001").write_text("")
+        monkeypatch.setattr(
+            importlib.import_module("updater.executor"), "_DPKG_UPDATES", updates
+        )
+        run = AsyncMock(side_effect=[audit, (True, ""), (True, "")])
+        with patch("updater.executor._run", run):
+            ok, _ = await heal_dpkg()
+        assert ok is True
+        argvs = [c.args[0] for c in run.call_args_list]
+        assert (
+            ["/usr/local/sbin/bs-apt-helper", "configure"] in [a[1:] for a in argvs]
+        ) is healed
+
+    @pytest.mark.parametrize(
+        ("query", "ok", "reinstalled"),
+        [
+            ((True, "ii  bash\niHR vim-runtime\nhHR libc6:arm64\n"), True, True),
+            ((True, "ii  bash\nhi  raspi-firmware\n"), True, False),
+            ((False, "dpkg-query: error"), False, False),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_heal_dpkg_reinstalls_half_unpacked_packages(
+        self, tmp_path, monkeypatch, query, ok, reinstalled
+    ):
+        updates = tmp_path / "updates"
+        updates.mkdir()
+        (updates / "0001").write_text("")
+        monkeypatch.setattr(
+            importlib.import_module("updater.executor"), "_DPKG_UPDATES", updates
+        )
+        run = AsyncMock(side_effect=[(True, ""), query, (True, "")])
+        with patch("updater.executor._run", run):
+            got, _ = await heal_dpkg()
+        assert got is ok
+        argvs = [c.args[0] for c in run.call_args_list]
+        assert (
+            argvs[-1][1:]
+            == [
+                "/usr/local/sbin/bs-apt-helper",
+                "reinstall",
+                "vim-runtime",
+                "libc6:arm64",
+            ]
+        ) is reinstalled
+
+    @pytest.mark.parametrize(
+        ("query", "steps", "ok"),
+        [
+            (
+                (True, "iHR vim-runtime\n"),
+                ["configure", "reinstall", "configure"],
+                True,
+            ),
+            ((True, "ii  bash\n"), ["configure"], False),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_heal_dpkg_reinstalls_after_failed_configure(
+        self, tmp_path, monkeypatch, query, steps, ok
+    ):
+        """A failed configure -a must still reinstall half-unpacked packages, then rerun."""
+        updates = tmp_path / "updates"
+        updates.mkdir()
+        (updates / "0001").write_text("")
+        monkeypatch.setattr(
+            importlib.import_module("updater.executor"), "_DPKG_UPDATES", updates
+        )
+        run = AsyncMock(
+            side_effect=[
+                (False, "very bad inconsistent state"),
+                query,
+                (True, ""),
+                (True, ""),
+            ]
+        )
+        with patch("updater.executor._run", run):
+            got, _ = await heal_dpkg()
+        assert got is ok
+        helper = [
+            c.args[0][2] for c in run.call_args_list if "bs-apt-helper" in c.args[0][1]
+        ]
+        assert helper == steps
+
+    @pytest.mark.asyncio
+    async def test_holds_only_unheld_installed_kernel_firmware(self):
+        query = (
+            "install installed linux-image-rpi-v8\n"
+            "hold installed linux-headers-rpi-v8\n"
+            "install installed bash\n"
+            "deinstall config-files firmware-brcm80211\n"
+            "install installed raspi-firmware\n"
+            "install installed raspberrypi-archive-keyring\n"
+        )
+        run = AsyncMock(side_effect=[(True, query), (True, "")])
+        with patch("updater.executor._run", run):
+            await hold_kernel_firmware()
+        assert run.call_args.args[0][1:] == [
+            "/usr/local/sbin/bs-apt-helper",
+            "hold",
+            "linux-image-rpi-v8",
+            "raspi-firmware",
+        ]
+
+    @pytest.mark.parametrize(
+        ("healed", "foreign", "ok", "held"),
+        [
+            ((False, "E: lock"), [], False, False),
+            ((True, ""), ["new_Release (trixie)"], False, True),
+            ((True, ""), [], True, True),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_preflight_heals_then_holds_then_refuses_foreign(
+        self, healed, foreign, ok, held
+    ):
+        hold = AsyncMock()
+        with (
+            patch("updater.executor.heal_dpkg", AsyncMock(return_value=healed)),
+            patch("updater.executor.hold_kernel_firmware", hold),
+            patch("updater.executor.foreign_apt_sources", return_value=foreign),
+        ):
+            got, why = await apt_preflight()
+        assert got is ok
+        assert hold.await_count == held
+        # A foreign suite is a refusal, so the press reports it without a dpkg repair.
+        assert why.startswith(APT_REFUSED) is bool(foreign)
+
+
+class TestAptRestore:
+    _QUERY = (
+        "installed bash\ninstalled gcc-12-base:arm64\nconfig-files firmware-brcm80211\n"
+    )
+
+    @pytest.mark.asyncio
+    async def test_snapshot_lists_installed_names(self, tmp_path):
+        run = AsyncMock(return_value=(True, self._QUERY))
+        with (
+            patch("updater.executor.Path.home", return_value=tmp_path),
+            patch("updater.executor._run", run),
+        ):
+            ok, path = await _apt_snapshot_packages()
+        assert ok is True
+        assert path.read_text() == "bash\ngcc-12-base:arm64\n"
+
+    @pytest.mark.parametrize(
+        ("snapshot", "argv"),
+        [
+            ("bash\ngcc-12-base:arm64\n", None),
+            (
+                "bash\ngcc-12-base:arm64\nlibfoo1:arm64\nnano\n",
+                ["install-missing", "libfoo1:arm64", "nano"],
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_reinstalls_only_removed_packages(self, tmp_path, snapshot, argv):
+        # Present packages are never passed to apt, so nothing gets upgraded.
+        snap = tmp_path / "snap.txt"
+        snap.write_text(snapshot)
+        run = AsyncMock(side_effect=[(True, self._QUERY), (True, "")])
+        with patch("updater.executor._run", run):
+            ok, _ = await _apt_restore_packages(snap)
+        assert ok is True
+        if argv is None:
+            assert run.await_count == 1
+        else:
+            assert run.call_args.args[0][2:] == argv
+
+    @pytest.mark.asyncio
+    async def test_query_failure_installs_nothing(self, tmp_path):
+        snap = tmp_path / "snap.txt"
+        snap.write_text("nano\n")
+        run = AsyncMock(return_value=(False, "dpkg-query: error"))
+        with patch("updater.executor._run", run):
+            ok, _ = await _apt_restore_packages(snap)
+        assert ok is False
+        assert run.await_count == 1
 
 
 class TestRestartService:
@@ -1770,6 +2233,7 @@ class TestClassifyAptError:
             "sudo: a password is required",
             "Permission denied",
             "user is not allowed to execute",
+            f"{APT_REFUSED}upgrade would install excluded linux-image-rpi-v8",
         ],
     )
     def test_permanent(self, err):
@@ -1789,6 +2253,19 @@ class TestClassifyAptError:
     )
     def test_transient(self, err):
         assert classify_apt_error(err) == "transient"
+
+    @pytest.mark.parametrize(
+        "err",
+        [
+            "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 7",
+            "E: Unable to lock directory /var/lib/apt/lists/",
+            "E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend)",
+            "E: Unable to lock the administration directory (/var/lib/dpkg/)",
+            "dpkg: error: dpkg frontend lock was locked by another process with pid 7",
+        ],
+    )
+    def test_busy(self, err):
+        assert classify_apt_error(err) == "busy"
 
 
 class TestStaleIndexLockHandling:

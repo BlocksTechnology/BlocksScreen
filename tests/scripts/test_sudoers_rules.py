@@ -38,10 +38,17 @@ def _daemon_apt_argvs() -> list[list[str]]:
     """The sudo apt argvs the daemon builds (mirrors executor call sites)."""
     return [
         _apt_cmd("update"),
+        _apt_cmd("download", ["vim", "curl"]),
         _apt_cmd("upgrade", ["vim", "curl"]),
+        _apt_cmd("hold", ["linux-image-rpi-v8"]),
         _apt_cmd("autoremove"),
+        _apt_cmd("autoclean"),
+        _apt_cmd("clear-lists"),
+        _apt_cmd("drop-lists", ["deb.debian.org_debian_dists_bookworm_InRelease"]),
+        _apt_cmd("configure"),
         _apt_cmd("fix-broken"),
-        _apt_cmd("dselect-upgrade"),
+        _apt_cmd("install-missing", ["vim", "gcc-12-base:arm64"]),
+        _apt_cmd("reinstall", ["vim-runtime", "libc6:arm64"]),
         _apt_cmd("clean"),
     ]
 
@@ -133,10 +140,26 @@ class TestWrapperValidation:
             ["upgrade", "--reinstall"],
             ["upgrade", "vim;rm"],  # shell metachars
             ["upgrade", "vim", "-oAPT::Update::Pre-Invoke::=x"],
+            ["download"],
+            ["hold", "-x"],
             ["update", "extra"],  # fixed verbs take no args
             ["autoremove", "extra"],
+            ["autoclean", "extra"],
             ["clean", "extra"],
-            ["set-selections", "extra"],
+            ["clear-lists", "extra"],
+            ["drop-lists"],
+            ["drop-lists", "../../etc/passwd"],
+            ["drop-lists", "-rf"],
+            ["drop-lists", ".."],
+            ["drop-lists", "lock"],
+            ["drop-lists", "a/b"],
+            ["configure", "extra"],
+            ["install-missing"],
+            ["install-missing", "vim:-o"],
+            ["reinstall"],
+            ["reinstall", "-y"],
+            ["dselect-upgrade"],  # removed: it upgraded every package
+            ["set-selections"],
         ],
     )
     def test_rejects(self, args):
@@ -144,7 +167,7 @@ class TestWrapperValidation:
 
     def test_valid_package_names_pass_validation(self):
         # Passes validation, then fails at apt (no root): anything but exit 2.
-        res = self._run("upgrade", "libstdc++6", "python3.11-dev")
+        res = self._run("upgrade", "libstdc++6", "python3.11-dev", "gcc-12-base:arm64")
         assert res.returncode != 2
 
 
