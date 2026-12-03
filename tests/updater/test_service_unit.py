@@ -95,6 +95,18 @@ class TestBackoff:
         assert isinstance(svc._apt_backoff, updater_service._Backoff)
         assert svc._fetch_backoff == {}
 
+    @pytest.mark.parametrize(
+        ("err", "cooling"),
+        [
+            ("E: Could not get lock /var/lib/apt/lists/lock. It is held by 42", False),
+            ("E: Failed to fetch http://deb.debian.org Temporary failure", True),
+        ],
+    )
+    def test_apt_lock_contention_does_not_open_breaker(self, err, cooling):
+        svc = UpdateService()
+        svc._apt_failed(err)
+        assert svc._apt_backoff.cooling_down() is cooling
+
     def test_fetch_retry_in_waits_for_the_soonest_wave(self):
         """None when healthy, else the end of the soonest jittered wave, never a later one."""
         svc = UpdateService()

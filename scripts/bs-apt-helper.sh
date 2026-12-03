@@ -13,7 +13,7 @@ BYSRC=(-o APT::Get::Upgrade-By-Source-Package=false)
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
 
 usage() {
-    echo "usage: bs-apt-helper {update|download <pkg...>|upgrade <pkg...>|hold <pkg...>|autoremove|install-missing <pkg...>|autoclean|clean|clear-lists|configure|fix-broken}" >&2
+    echo "usage: bs-apt-helper {update|download <pkg...>|upgrade <pkg...>|hold <pkg...>|autoremove|install-missing <pkg...>|autoclean|clean|clear-lists|drop-lists <file...>|configure|fix-broken|reinstall <pkg...>}" >&2
     exit 2
 }
 
@@ -60,6 +60,18 @@ case "$verb" in
         # Corrupt lists fail every update; apt refetches them all.
         exec /usr/bin/find "$LISTS" -maxdepth 1 -type f ! -name lock -delete
         ;;
+    drop-lists)
+        [ $# -ge 1 ] || usage
+        for f in "$@"; do
+            # A bare file name in $LISTS: no '/', no leading '-' or '.'.
+            [[ "$f" =~ ^[A-Za-z0-9][A-Za-z0-9._~%:+-]*$ && "$f" != lock ]] || {
+                echo "bs-apt-helper: invalid list file: $f" >&2
+                exit 2
+            }
+        done
+        cd "$LISTS"
+        exec /usr/bin/rm -f -- "$@"
+        ;;
     configure)
         [ $# -eq 0 ] || usage
         exec "$DPKG" --force-confdef --force-confold --configure -a
@@ -71,6 +83,10 @@ case "$verb" in
     fix-broken)
         [ $# -eq 0 ] || usage
         exec "$APT_GET" "${LOCK[@]}" "${CONF[@]}" "${BYSRC[@]}" -f install -y
+        ;;
+    reinstall)
+        check_names "$@"
+        exec "$APT_GET" "${LOCK[@]}" "${CONF[@]}" "${BYSRC[@]}" install --reinstall -y "$@"
         ;;
     install-missing)
         check_names "$@"

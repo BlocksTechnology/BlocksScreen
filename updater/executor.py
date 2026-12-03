@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import ctypes
 import functools
+import hashlib
 import http.client
 import json
 import logging
@@ -602,6 +603,14 @@ _APT_SOURCE_ERRORS = (
     "expkeysig",
     "does not have a release file",
 )
+_APT_LOCK_BUSY = (
+    "could not get lock",
+    "unable to lock directory",
+    "unable to acquire the dpkg frontend lock",
+    "unable to lock the administration directory",
+)
+_APT_LOCK_RETRIES = 3
+_APT_LOCK_WAIT_S = 20.0
 _APT_BYSRC = ("-o", "APT::Get::Upgrade-By-Source-Package=false")
 _APT_INST_RE = re.compile(r"^Inst (\S+)", re.MULTILINE)
 # Matches MIN_STEP_S in bs-clock-sync.sh (test_step_threshold_matches_marker_jump).
@@ -1230,13 +1239,42 @@ async def dpkg_interrupted() -> bool:
     return not ok or bool(out.strip())
 
 
+async def _reinst_required() -> list[str] | None:
+    """Packages dpkg flags reinst-required (a cut mid-unpack), or None if the query fails."""
+    ok, out = await _run(
+        [DPKG_QUERY, "-W", "-f=${db:Status-Abbrev} ${binary:Package}\n"], timeout=30.0
+    )
+    if not ok:
+        logger.warning("dpkg-query failed: %s", out.strip()[:200])
+        return None
+    rows = (line.split() for line in out.splitlines())
+    return [
+        r[1]
+        for r in rows
+        if len(r) == 2
+        and len(r[0]) == 3
+        and r[0][2] == "R"
+        and _QUALIFIED_PACKAGE_RE.match(r[1])
+    ]
+
+
 async def heal_dpkg() -> tuple[bool, str]:
     """Finish an interrupted dpkg run; a no-op when the package db is clean."""
     if not await dpkg_interrupted():
         return True, "dpkg clean"
     logger.warning("dpkg was interrupted; running dpkg --configure -a")
     # dpkg runs as root, so a timeout kill would only orphan it (EPERM).
-    return await _run(_apt_cmd("configure"), timeout=None, env=_apt_env())
+    ok, out = await _run(_apt_cmd("configure"), timeout=None, env=_apt_env())
+    if not ok:
+        return ok, out
+    # configure -a exits 0 yet leaves half-unpacked files; only a reinstall restores them.
+    broken = await _reinst_required()
+    if broken is None:
+        return False, "dpkg-query failed"
+    if not broken:
+        return ok, out
+    logger.warning("reinstalling half-unpacked packages: %s", " ".join(broken))
+    return await _run(_apt_cmd("reinstall", broken), timeout=None, env=_apt_env())
 
 
 async def hold_kernel_firmware() -> None:
@@ -1301,6 +1339,55 @@ def foreign_apt_sources() -> list[str]:
     return foreign
 
 
+def _release_sha256(path: Path) -> dict[str, tuple[int, str]]:
+    """SHA256 section of a Release/InRelease file as {relative path: (size, digest)}."""
+    entries: dict[str, tuple[int, str]] = {}
+    in_section = False
+    try:
+        with path.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if not line.startswith(" "):
+                    in_section = line.rstrip() == "SHA256:"
+                    continue
+                parts = line.split()
+                if in_section and len(parts) == 3 and parts[1].isdigit():
+                    entries[parts[2]] = (int(parts[1]), parts[0].lower())
+    except OSError:
+        pass
+    return entries
+
+
+def _list_matches(path: Path, size: int, digest: str) -> bool:
+    """False only for a list file whose size or SHA256 differs from its Release entry."""
+    try:
+        if path.stat().st_size != size:
+            return False
+        with path.open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest() == digest
+    except OSError:
+        return True
+
+
+def stale_apt_lists() -> list[str]:
+    """List files that differ from their Release entry, e.g. truncated by a power cut."""
+    try:
+        releases = sorted(
+            p
+            for p in _APT_LISTS.iterdir()
+            if p.name.endswith(("_Release", "_InRelease"))
+        )
+    except OSError:
+        return []
+    stale: set[str] = set()
+    for release in releases:
+        prefix = release.name[: release.name.rindex("_") + 1]
+        for rel, (size, digest) in _release_sha256(release).items():
+            path = _APT_LISTS / (prefix + rel.replace("/", "_"))
+            if not _list_matches(path, size, digest):
+                stale.add(path.name)
+    return sorted(stale)
+
+
 async def apt_preflight() -> tuple[bool, str]:
     """Heal dpkg, hold kernel/firmware, refuse foreign suites; runs before the snapshot."""
     ok, out = await heal_dpkg()
@@ -1345,7 +1432,7 @@ async def _apt_restore_packages(snapshot_path: Path) -> tuple[bool, str]:
 
 
 def classify_apt_error(err: str) -> str:
-    """Classify an apt failure: 'permanent' won't clear by retrying, 'transient' might."""
+    """Classify an apt failure: 'permanent' won't clear, 'transient' might, 'busy' = lock held."""
     lowered = err.lower()
     # Missing helper: bootstrap installs it, so retry instead of a 1h cooldown.
     if str(APT_HELPER).lower() in lowered and (
@@ -1354,6 +1441,8 @@ def classify_apt_error(err: str) -> str:
         return "transient"
     if err.startswith(APT_REFUSED):
         return "permanent"
+    if _apt_lock_busy(err):
+        return "busy"
     permanent = (
         "command not found",
         "no such file or directory",
@@ -1369,7 +1458,13 @@ def _apt_errors(out: str) -> list[str]:
     return [ln.lower() for ln in out.splitlines() if ln.startswith("E:")]
 
 
-async def _apt_update_once() -> tuple[bool, str]:
+def _apt_lock_busy(out: str) -> bool:
+    """True when apt failed only because another apt process holds its lock."""
+    lowered = out.lower()
+    return any(k in lowered for k in _APT_LOCK_BUSY)
+
+
+async def _apt_update_attempt() -> tuple[bool, str]:
     """apt-get update, retried once after a clock heal on a Release date error."""
     return await _retry_after_clock_heal(
         functools.partial(_run, _apt_cmd("update"), timeout=120.0, env=_apt_env()),
@@ -1377,15 +1472,43 @@ async def _apt_update_once() -> tuple[bool, str]:
     )
 
 
+async def _apt_update_once() -> tuple[bool, str]:
+    """apt-get update, waiting out another apt that holds the lists lock."""
+    # DPkg::Lock::Timeout covers only the dpkg frontend lock, not the lists lock.
+    ok, out = await _apt_update_attempt()
+    for _ in range(_APT_LOCK_RETRIES):
+        if ok or not _apt_lock_busy(out):
+            break
+        logger.info(
+            "apt lock held by another apt; retrying in %.0f s", _APT_LOCK_WAIT_S
+        )
+        await asyncio.sleep(_APT_LOCK_WAIT_S)
+        ok, out = await _apt_update_attempt()
+    return ok, out
+
+
+async def _refetch_apt_lists(names: Sequence[str] = ()) -> tuple[bool, str]:
+    """Delete the named list files, or all if none are named or that fails, then refetch."""
+    if names:
+        dropped, _ = await _run(_apt_cmd("drop-lists", names), timeout=60.0)
+        if dropped:
+            return await _apt_update_once()
+    cleared, why = await _run(_apt_cmd("clear-lists"), timeout=60.0)
+    if not cleared:
+        return False, why
+    return await _apt_update_once()
+
+
 async def apt_update() -> tuple[bool, str]:
     """Refresh package lists; rebuild corrupt lists once and tolerate per-source failures."""
     ok, out = await _apt_update_once()
     if not ok and any(k in out.lower() for k in _APT_CORRUPT_LISTS):
         logger.warning("apt lists corrupt; clearing and refetching")
-        cleared, why = await _run(_apt_cmd("clear-lists"), timeout=60.0)
-        if not cleared:
-            return False, why
-        ok, out = await _apt_update_once()
+        ok, out = await _refetch_apt_lists()
+    elif ok and (stale := await asyncio.to_thread(stale_apt_lists)):
+        # apt re-reads a list only when its Release changes, so a truncated one stays.
+        logger.warning("apt lists differ from their Release: %s", ", ".join(stale[:5]))
+        ok, out = await _refetch_apt_lists(stale)
     errors = _apt_errors(out)
     # One broken third-party repo must not block every other source's upgrades.
     if (

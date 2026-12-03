@@ -2816,7 +2816,11 @@ class UpdateService:
 
     def _apt_failed(self, err: str) -> None:
         """Open the apt breaker, classifying the failure as permanent or transient."""
-        self._apt_backoff.trip(permanent=classify_apt_error(err) == "permanent")
+        kind = classify_apt_error(err)
+        if kind == "busy":
+            self._log.info("apt busy (lock held by another apt); no cooldown")
+            return
+        self._apt_backoff.trip(permanent=kind == "permanent")
 
     async def _run_apt_update(self, component: ComponentConfig) -> bool:
         """Refresh + upgrade apt packages under the apt lock (system component update path)."""
