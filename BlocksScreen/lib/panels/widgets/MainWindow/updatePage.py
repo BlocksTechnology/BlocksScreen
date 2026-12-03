@@ -29,6 +29,15 @@ from updater.models import (
 )
 
 _log = logging.getLogger(__name__)
+ToastLevel = typing.Literal["success", "warning", "error"]
+# Material green 800 / amber 600 / red 700: each text pairing passes WCAG AA (4.5:1).
+_TOAST_COLORS: typing.Final[MappingProxyType[str, tuple[str, str]]] = MappingProxyType(
+    {
+        "success": ("#2e7d32", "#ffffff"),
+        "warning": ("#ffb300", "#212121"),
+        "error": ("#d32f2f", "#ffffff"),
+    }
+)
 _DESCRIBE_SUFFIX = re.compile(r"-(\d+)-g[0-9a-f]+$")
 
 
@@ -152,7 +161,7 @@ class UpdatePage(QtWidgets.QWidget):
             self._printing_state = value
 
     def set_heater_target(self, name: str, prop: str, value: float) -> None:
-        """Track heater targets; update is blocked if any heater is above 40 °C."""
+        """Track heater targets; update is blocked while any target is above 40 °C."""
         if prop == "target":
             self._heaters[name] = value
 
@@ -172,7 +181,8 @@ class UpdatePage(QtWidgets.QWidget):
             self.show_loading(False)
             self.call_load_panel.emit(False, "", False)
             self._show_toast(
-                "The update is still running.\nTap refresh to check its progress."
+                "The update is still running.\nTap refresh to check its progress.",
+                level="warning",
             )
 
     def showEvent(self, a0: QtGui.QShowEvent | None) -> None:
@@ -568,7 +578,7 @@ class UpdatePage(QtWidgets.QWidget):
         """install-updater waits the print out; an overlay over it would hide Pause."""
         _log.info("deploy waits for the print - releasing the overlay")
         self._capped_deploy = stamp
-        self._show_toast("Finishing update after the print", success=True)
+        self._show_toast("Finishing update after the print", level="success")
         if not self._deploy_hold:
             return
         self._deploy_hold = False
@@ -611,7 +621,7 @@ class UpdatePage(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(name="on-update-all-clicked")
     def on_update_all_clicked(self) -> None:
-        """Confirm an update unless a print or hot heaters block it."""
+        """Confirm an update unless a print or a heater target blocks it."""
         if self._idle_or_toast(
             "Updates are not available during a print. Try again when it ends."
         ):
@@ -630,13 +640,13 @@ class UpdatePage(QtWidgets.QWidget):
             )
 
     def _idle_or_toast(self, during_print: str) -> bool:
-        """True if no print runs and the heaters are cool; otherwise toast why not."""
+        """True if no print runs and no heater target is set; otherwise toast why not."""
         if self._printing_state not in self._IDLE_STATES:
-            self._show_toast(during_print)
+            self._show_toast(during_print, level="warning")
             return False
         if any(t > 40.0 for t in self._heaters.values()):
             self._show_toast(
-                "The heaters are still hot. Let them cool, then try again."
+                "A heater is on. Turn the heaters off, then try again.", level="warning"
             )
             return False
         return True
@@ -699,10 +709,12 @@ class UpdatePage(QtWidgets.QWidget):
         self._progress_label.setText(f"Step {step}/{total}")
         self.call_load_panel.emit(True, overlay_msg, False)
 
-    def _show_toast(self, message: str, *, success: bool = False) -> None:
-        color = "#4caf50" if success else "#ef5350"
+    def _show_toast(self, message: str, *, level: ToastLevel = "error") -> None:
+        """Show a timed toast coloured by level: success, warning or error."""
+        background, text = _TOAST_COLORS[level]
         self._toast.setStyleSheet(
-            f"background: {color}; color: #fff; padding: 4px 12px; border-radius: 8px;"
+            f"background: {background}; color: {text}; padding: 4px 12px;"
+            " border-radius: 8px;"
         )
         self._toast.setText(message)
         self._toast.show()
@@ -712,7 +724,9 @@ class UpdatePage(QtWidgets.QWidget):
     def handle_error_occurred(self, name: str, reason: str) -> None:
         """Show a toast with the error reason and prompt the user to refresh."""
         if reason == PRINTER_BUSY:
-            self._show_toast("Printer is busy or not responding. Try again later.")
+            self._show_toast(
+                "Printer is busy or not responding. Try again later.", level="warning"
+            )
             return
         if reason.startswith(DISK_FULL):
             self._show_disk_full(reason)
@@ -721,11 +735,15 @@ class UpdatePage(QtWidgets.QWidget):
             wait = reason.partition(":")[2].strip()
             self._show_toast(
                 "System updates paused after a failure. "
-                + (f"Try again in {wait}." if wait else "Try again later.")
+                + (f"Try again in {wait}." if wait else "Try again later."),
+                level="warning",
             )
             return
         _log.warning("update error: %s: %s", name, reason)
-        self._show_toast(self._error_text(name, reason))
+        self._show_toast(
+            self._error_text(name, reason),
+            level="warning" if reason == "cancelled" else "error",
+        )
 
     @staticmethod
     def _error_text(name: str, reason: str) -> str:
@@ -769,7 +787,7 @@ class UpdatePage(QtWidgets.QWidget):
         self._overlay_shown = False
         self.show_loading(False)
         self.call_load_panel.emit(False, "", False)
-        self._show_toast("Another update is already in progress.")
+        self._show_toast("Another update is already in progress.", level="warning")
 
     def handle_rollback_done(self, name: str, success: bool) -> None:
         """Show a success or failure toast after an automatic rollback completes."""
@@ -777,7 +795,7 @@ class UpdatePage(QtWidgets.QWidget):
             f"{name} update failed; the previous version was restored."
             if success
             else f"{name} could not be restored. Contact support@blockstec.com.",
-            success=success,
+            level="warning" if success else "error",
         )
 
     def handle_recover_done(self, name: str, success: bool) -> None:
@@ -786,7 +804,7 @@ class UpdatePage(QtWidgets.QWidget):
             f"{name} repaired."
             if success
             else f"{name} could not be repaired. Contact support@blockstec.com.",
-            success=success,
+            level="success" if success else "error",
         )
 
     @QtCore.pyqtSlot(name="handle-daemon-unavailable")
@@ -799,10 +817,7 @@ class UpdatePage(QtWidgets.QWidget):
         self._progress_label.hide()
         self._cancel_btn.hide()
         self.show_loading(False)
-        self._show_toast(
-            "Update service not responding. Retrying...",
-            success=False,
-        )
+        self._show_toast("Update service not responding. Retrying...")
         self.update_all_btn.setEnabled(False)
         self.reload_btn.setEnabled(True)
         # MainWindow just dropped the overlay; re-lock if this exit is the deploy's restart.
