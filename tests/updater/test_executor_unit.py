@@ -1540,6 +1540,44 @@ class TestAptPreflight:
             ]
         ) is reinstalled
 
+    @pytest.mark.parametrize(
+        ("query", "steps", "ok"),
+        [
+            (
+                (True, "iHR vim-runtime\n"),
+                ["configure", "reinstall", "configure"],
+                True,
+            ),
+            ((True, "ii  bash\n"), ["configure"], False),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_heal_dpkg_reinstalls_after_failed_configure(
+        self, tmp_path, monkeypatch, query, steps, ok
+    ):
+        """A failed configure -a must still reinstall half-unpacked packages, then rerun."""
+        updates = tmp_path / "updates"
+        updates.mkdir()
+        (updates / "0001").write_text("")
+        monkeypatch.setattr(
+            importlib.import_module("updater.executor"), "_DPKG_UPDATES", updates
+        )
+        run = AsyncMock(
+            side_effect=[
+                (False, "very bad inconsistent state"),
+                query,
+                (True, ""),
+                (True, ""),
+            ]
+        )
+        with patch("updater.executor._run", run):
+            got, _ = await heal_dpkg()
+        assert got is ok
+        helper = [
+            c.args[0][2] for c in run.call_args_list if "bs-apt-helper" in c.args[0][1]
+        ]
+        assert helper == steps
+
     @pytest.mark.asyncio
     async def test_holds_only_unheld_installed_kernel_firmware(self):
         query = (

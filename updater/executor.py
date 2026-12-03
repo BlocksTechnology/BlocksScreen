@@ -1268,17 +1268,21 @@ async def heal_dpkg() -> tuple[bool, str]:
         return True, "dpkg clean"
     logger.warning("dpkg was interrupted; running dpkg --configure -a")
     # dpkg runs as root, so a timeout kill would only orphan it (EPERM).
-    ok, out = await _run(_apt_cmd("configure"), timeout=None, env=_apt_env())
-    if not ok:
-        return ok, out
-    # configure -a exits 0 yet leaves half-unpacked files; only a reinstall restores them.
+    configured, out = await _run(_apt_cmd("configure"), timeout=None, env=_apt_env())
+    if not configured:
+        logger.warning("dpkg --configure -a failed: %s", out.strip()[-200:])
+    # A cut mid-unpack leaves reinst-required packages; configure -a may pass or fail.
     broken = await _reinst_required()
     if broken is None:
         return False, "dpkg-query failed"
     if not broken:
-        return ok, out
+        return configured, out
     logger.warning("reinstalling half-unpacked packages: %s", " ".join(broken))
-    return await _run(_apt_cmd("reinstall", broken), timeout=None, env=_apt_env())
+    ok, out = await _run(_apt_cmd("reinstall", broken), timeout=None, env=_apt_env())
+    if not ok or configured:
+        return ok, out
+    # The failed configure -a skipped packages that depend on the broken ones.
+    return await _run(_apt_cmd("configure"), timeout=None, env=_apt_env())
 
 
 async def hold_kernel_firmware() -> None:
