@@ -1326,6 +1326,16 @@ async def git_remote_url(path: Path) -> str:
     return output.strip() if ok else ""
 
 
+async def git_config_origin_url(path: Path) -> str:
+    """Origin URL from the repo's own .git/config; unlike get-url it never reads a parent repo."""
+    ok, output = await _run(
+        [GIT, "config", "--file", str(path / ".git" / "config"), "remote.origin.url"],
+        cwd=path,
+        timeout=10.0,
+    )
+    return output.strip() if ok else ""
+
+
 async def _assert_https_remote(path: Path | None) -> tuple[bool, str]:
     """Reject non-https origin remotes to guard against supply-chain attacks."""
     if path is None:
