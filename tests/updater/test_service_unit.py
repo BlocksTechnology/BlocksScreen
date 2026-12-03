@@ -4996,7 +4996,7 @@ class TestGitSelfHeal:
         if has_git:
             (comp.path / ".git").mkdir()
         with patch(
-            "updater.service.git_remote_url", AsyncMock(return_value=origin)
+            "updater.service.git_config_origin_url", AsyncMock(return_value=origin)
         ) as get_url:
             source = await UpdateService._reclone_source(comp)
         assert (source.url, source.path) == (expected, comp.path)
@@ -5009,7 +5009,9 @@ class TestGitSelfHeal:
         svc = self._svc(tmp_path, comp)
         fork = "https://github.com/fork/klipper"
         with (
-            patch("updater.service.git_remote_url", AsyncMock(return_value=fork)),
+            patch(
+                "updater.service.git_config_origin_url", AsyncMock(return_value=fork)
+            ),
             patch("updater.service.git_export_stash_backup", AsyncMock()),
             patch.object(svc, "_reclone_into_tmp", AsyncMock(return_value=True)) as rc,
             patch.object(svc, "_reclone_swap", AsyncMock(return_value=True)),

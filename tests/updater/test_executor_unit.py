@@ -58,6 +58,7 @@ from updater.executor import (
     git_is_network_error,
     git_pull,
     git_remote_reachable,
+    git_config_origin_url,
     git_remote_url,
     git_repair,
     git_reset_to_hash,
@@ -487,6 +488,41 @@ class TestGitRemoteUrl:
             "asyncio.create_subprocess_exec", new_callable=AsyncMock, return_value=proc
         ):
             assert await git_remote_url(tmp_path) == ""
+
+
+class TestGitConfigOriginUrl:
+    """A broken .git must yield its own origin, never a parent repo's (get-url walks up)."""
+
+    @staticmethod
+    def _repo(path: Path, url: str) -> None:
+        path.mkdir(parents=True, exist_ok=True)
+        for args in (["init", "-q"], ["remote", "add", "origin", url]):
+            subprocess.run(["git", *args], cwd=path, check=True, capture_output=True)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "damage", ["none", "garbage_head", "no_head", "no_objects"]
+    )
+    async def test_reads_own_config_through_damage(self, tmp_path, monkeypatch, damage):
+        monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+        outer, inner = tmp_path / "outer", tmp_path / "outer" / "inner"
+        self._repo(outer, "https://example.com/outer")
+        self._repo(inner, "https://example.com/inner")
+        git_dir = inner / ".git"
+        if damage == "garbage_head":
+            (git_dir / "HEAD").write_bytes(b"\0garbage")
+        elif damage == "no_head":
+            (git_dir / "HEAD").unlink()
+        elif damage == "no_objects":
+            shutil.rmtree(git_dir / "objects")
+        assert await git_config_origin_url(inner) == "https://example.com/inner"
+        walked = "https://example.com/" + ("inner" if damage == "none" else "outer")
+        assert await git_remote_url(inner) == walked
+
+    @pytest.mark.asyncio
+    async def test_missing_config_returns_empty(self, tmp_path):
+        (tmp_path / ".git").mkdir()
+        assert await git_config_origin_url(tmp_path) == ""
 
 
 class TestGitDescribe:
