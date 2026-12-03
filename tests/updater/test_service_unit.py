@@ -4932,7 +4932,7 @@ class TestGitSelfHeal:
         assert self._events(svc) == [("repair", "index.lock")]
 
     @pytest.mark.asyncio
-    async def test_boot_revert_repairs_metadata_before_reading_head(self, tmp_path):
+    async def test_boot_revert_resets_the_tree_after_a_ref_repair(self, tmp_path):
         comp = self._comp(tmp_path)
         svc = self._svc(tmp_path, comp)
         svc._inflight_path = tmp_path / "inflight.json"
@@ -4940,11 +4940,13 @@ class TestGitSelfHeal:
         with (
             patch("updater.service.repair_git_files", return_value=["ref"]) as fix,
             patch("updater.service.git_get_hash", AsyncMock(return_value="a" * 40)),
-            patch("updater.service.git_reset_to_hash", AsyncMock()) as rs,
+            patch(
+                "updater.service.git_reset_to_hash", AsyncMock(return_value=(True, ""))
+            ) as rs,
         ):
-            assert await svc._revert_inflight() == set()
+            await svc._revert_inflight()
         fix.assert_called_once_with(comp.path, "master")
-        rs.assert_not_awaited()
+        rs.assert_awaited_once_with(comp.path, "a" * 40)
         assert svc._read_inflight() == {}
 
     @pytest.mark.asyncio

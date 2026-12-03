@@ -25,6 +25,7 @@ from updater.executor import (
     _clear_named_git_locks,
     _git_running_in,
     clear_boot_git_locks,
+    git_export_stash_backup,
     _git_repair_after_quarantine,
     _git_locked_write,
     _prune_stash_backups,
@@ -2387,6 +2388,9 @@ class TestOfflineGitMetadataRepair:
             # An existing branch, or a configured one that is not local, stays as is.
             ("ref: refs/heads/main\n", "dev", "ref: refs/heads/main\n"),
             ("ref: refs/heads/mai", "dev", "ref: refs/heads/mai"),
+            # Shorter tears no longer pass as parseable.
+            ("ref: refs/heads/", None, "ref: refs/heads/main\n"),
+            ("ref: refs/he", None, "ref: refs/heads/main\n"),
         ],
     )
     def test_head_naming_a_missing_branch(self, tmp_path, head, branch, expected):
@@ -2406,6 +2410,42 @@ class TestOfflineGitMetadataRepair:
         )
         assert repair_git_files(tmp_path) == ["ref"]
         assert (git_dir / "refs" / "heads" / "main").read_text() == f"{_SHA_B}\n"
+
+    def test_torn_reflog_tail_leaves_the_ref_to_git_repair(self, tmp_path):
+        git_dir = _bare_git_dir(tmp_path)
+        (git_dir / "refs" / "heads" / "main").write_text("")
+        log = git_dir / "logs" / "refs" / "heads" / "main"
+        log.parent.mkdir(parents=True)
+        log.write_bytes(
+            f"{'0' * 40} {_SHA_A} n <e> 1 +0\tclone\n".encode() + b"\0" * 64
+        )
+        assert repair_git_files(tmp_path) == []
+        assert (git_dir / "refs" / "heads" / "main").read_text() == ""
+
+    def test_boot_sweep_does_not_report_a_lock_git_released(self, tmp_path):
+        lock = _bare_git_dir(tmp_path) / "index.lock"
+        lock.touch()
+        _age(lock, 60)
+        with (
+            patch("updater.executor._git_running_in", return_value=False),
+            patch("updater.executor._remove_lock", return_value=False),
+        ):
+            assert clear_boot_git_locks(tmp_path) == []
+
+    @pytest.mark.asyncio
+    async def test_backup_stash_is_exported_as_a_patch(self, tmp_path):
+        repo = tmp_path / "repo"
+        subprocess.run([GIT, "init", "-q", "-b", "main", str(repo)], check=True)
+        (repo / "f.txt").write_text("one\n")
+        ident = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run([GIT, "-C", str(repo), "add", "f.txt"], check=True)
+        subprocess.run([GIT, "-C", str(repo), *ident, "commit", "-qm", "c"], check=True)
+        dest = tmp_path / "cache" / "repo-backup.patch"
+        assert await git_export_stash_backup(repo, dest) is False
+        (repo / "f.txt").write_text("two\n")
+        assert await git_stash_backup(repo)
+        assert await git_export_stash_backup(repo, dest) is True
+        assert "+two" in dest.read_text()
 
     def test_real_git_reads_the_repaired_repo(self, tmp_path):
         repo = tmp_path / "repo"
@@ -2463,13 +2503,13 @@ class TestHintedRepair:
         assert run.await_args.args[0][:3] == [GIT, "fetch", "--refetch"]
         assert all(c.kwargs["timeout"] == 600.0 for c in run.await_args_list)
 
-    def test_refetch_needs_min_free_plus_the_pack_size(self, tmp_path):
+    def test_refetch_needs_min_free_plus_twice_the_pack_size(self, tmp_path):
         pack_dir = tmp_path / ".git" / "objects" / "pack"
         pack_dir.mkdir(parents=True)
         (pack_dir / "p.pack").write_bytes(b"\0" * 1_048_576 * 2)
-        with patch("updater.executor.free_disk_mb", return_value=201.0):
-            assert _room_for_refetch(tmp_path) is False
         with patch("updater.executor.free_disk_mb", return_value=203.0):
+            assert _room_for_refetch(tmp_path) is False
+        with patch("updater.executor.free_disk_mb", return_value=205.0):
             assert _room_for_refetch(tmp_path) is True
 
     @pytest.mark.asyncio

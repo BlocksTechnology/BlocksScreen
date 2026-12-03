@@ -472,7 +472,7 @@ bs_disable_overlapping_update_managers() {
 bs_install_unit() {
     local src="$1" name="$2" bs_dir="${3:-}" home="${4:-}" venv="${5:-}"
     local dir="${BS_UNIT_DIR:-/etc/systemd/system}" text want
-    local dst="$dir/$name" tmp="$dir/.$name.new"
+    local dst="$dir/$name" tmp="$dir/.$name.new.$$"
     # An empty template is a torn checkout: installing it would mask the unit.
     [ -s "$src" ] || return 1
     text=$(<"$src")

@@ -72,9 +72,11 @@ def _lock_is_stale(lock: Path) -> bool:
 
 
 def _remove_lock(lock: Path) -> bool:
-    """Unlink a lock already judged stranded; True if it is gone."""
+    """Unlink a lock already judged stranded; True only if this call removed it."""
     try:
-        lock.unlink(missing_ok=True)
+        lock.unlink()
+    except FileNotFoundError:
+        return False
     except OSError as exc:
         logger.warning("could not remove %s: %s", lock, exc)
         return False
@@ -99,18 +101,23 @@ def _git_running_in(repo: Path) -> bool:
     return False
 
 
-def _clear_stranded_locks(repo: Path, locks: Iterable[Path]) -> bool:
-    """Remove locks no live git holds; True if every one of them is gone."""
-    locks = list(locks)
+def _remove_stranded_locks(repo: Path, locks: list[Path]) -> list[Path]:
+    """Remove locks no live git holds; returns the ones this call removed."""
     stale = [lock for lock in locks if _lock_is_stale(lock)]
     # The /proc scan only runs once some lock is old enough to be a cut's leftover.
     if not stale:
-        return False
+        return []
     if _git_running_in(repo.resolve()):
         logger.warning("git is running in %s, its locks are kept", repo)
-        return False
-    removed = [_remove_lock(lock) for lock in stale]
-    return all(removed) and len(stale) == len(locks)
+        return []
+    return [lock for lock in stale if _remove_lock(lock)]
+
+
+def _clear_stranded_locks(repo: Path, locks: Iterable[Path]) -> bool:
+    """Remove locks no live git holds; True if every one of them is gone."""
+    locks = list(locks)
+    _remove_stranded_locks(repo, locks)
+    return not any(lock.exists() for lock in locks)
 
 
 def _clear_named_git_locks(path: Path, err: str) -> bool:
@@ -132,9 +139,8 @@ def clear_boot_git_locks(path: Path | None) -> list[str]:
         locks = [*git_dir.glob("*.lock"), *(git_dir / "refs").rglob("*.lock")]
     except OSError:
         return []
-    if locks:
-        _clear_stranded_locks(path, locks)
-    return [str(lock.relative_to(git_dir)) for lock in locks if not lock.exists()]
+    removed = _remove_stranded_locks(path, locks) if locks else []
+    return [str(lock.relative_to(git_dir)) for lock in removed]
 
 
 # A cut mid `fetch --atomic` strands one lock per ref, but git names one per failure.
@@ -231,7 +237,7 @@ def _repair_packed_refs(git_dir: Path) -> bool:
     return True
 
 
-_HEAD_OK_RE = re.compile(r"(ref: refs/\S+|[0-9a-f]{40}|[0-9a-f]{64})\n?")
+_HEAD_OK_RE = re.compile(r"(ref: refs/heads/\S+|[0-9a-f]{40}|[0-9a-f]{64})\n?")
 _REFLOG_CHECKOUT_RE = re.compile(r"checkout: moving from \S+ to (\S+)$")
 
 
@@ -277,7 +283,8 @@ def _packed_ref_names(git_dir: Path) -> set[str]:
 
 def _restore_head_ref(git_dir: Path) -> bool:
     """Rewrite HEAD's branch ref from its reflog when a cut emptied or dropped it."""
-    with contextlib.suppress(OSError, UnicodeDecodeError):
+    # IndexError: a torn reflog tail with no space; git_repair and reclone take over.
+    with contextlib.suppress(OSError, UnicodeDecodeError, IndexError):
         target = (git_dir / "HEAD").read_bytes().decode("ascii").strip()
         ref = target.removeprefix("ref: ")
         if ref == target or not ref.startswith("refs/heads/"):
@@ -868,18 +875,39 @@ async def git_stash_backup(path: Path | None) -> str:
         return ""
 
 
-async def _prune_stash_backups(path: Path) -> None:
-    """Drop all but the newest _STASH_KEEP updater backups; user stashes are never touched."""
+async def _updater_stash_refs(path: Path) -> list[str] | None:
+    """Updater backup stash refs, newest first; None if git cannot list them."""
     ok, out = await _run(
         [GIT, "stash", "list", "--format=%gd %gs"], cwd=path, timeout=30.0
     )
     if not ok:
-        return
-    ours = [
+        return None
+    return [
         ref
         for ref, _, subject in (ln.partition(" ") for ln in out.splitlines())
         if subject.startswith(_STASH_LABEL)
     ]
+
+
+async def git_export_stash_backup(path: Path, dest: Path) -> bool:
+    """Write the newest updater backup stash as a patch to dest; raises OSError."""
+    refs = await _updater_stash_refs(path)
+    if not refs:
+        return False
+    ok, patch = await _run(
+        [GIT, "stash", "show", "-p", refs[0]], cwd=path, timeout=60.0
+    )
+    if not ok or not patch.strip():
+        return False
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(patch.rstrip("\n") + "\n")
+    logger.warning("saved local-edit backup of %s to %s", path, dest)
+    return True
+
+
+async def _prune_stash_backups(path: Path) -> None:
+    """Drop all but the newest _STASH_KEEP updater backups; user stashes are never touched."""
+    ours = await _updater_stash_refs(path) or []
     # Highest index first: a drop renumbers every entry above it.
     for ref in reversed(ours[_STASH_KEEP:]):
         ok, err = await _run([GIT, "stash", "drop", "-q", ref], cwd=path, timeout=30.0)
@@ -1156,13 +1184,14 @@ async def _git_repair_cleanup_fetch(path: Path) -> tuple[bool, str, int]:
 
 
 def _room_for_refetch(path: Path) -> bool:
-    """True if the disk keeps MIN_FREE_MB after a refetch writes a second copy of the packs."""
+    """True if the disk keeps MIN_FREE_MB through a refetch and its repack."""
     packs = 0
     with contextlib.suppress(OSError):
         packs = sum(
             f.stat().st_size for f in (path / ".git/objects/pack").glob("*.pack")
         )
-    need_mb = MIN_FREE_MB + packs / 1_048_576
+    # --refetch auto-repacks, which briefly holds a third copy of the packs.
+    need_mb = MIN_FREE_MB + 2 * packs / 1_048_576
     free_mb = free_disk_mb(path)
     if free_mb >= need_mb:
         return True

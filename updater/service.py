@@ -44,6 +44,7 @@ from updater.executor import (
     free_disk_mb,
     git_checkout,
     git_clone,
+    git_export_stash_backup,
     git_fetch,
     git_get_current_branch,
     git_get_hash,
@@ -1909,8 +1910,9 @@ class UpdateService:
                 self._log.error("reconcile: %s in-flight prev_hash invalid", name)
                 continue
             async with self._git_lock:
-                await self._repair_git_files(comp)
-                if await git_get_hash(comp.path) == prev_hash:
+                # A repaired ref may point at prev_hash over a half-written tree.
+                repaired = await self._repair_git_files(comp)
+                if not repaired and await git_get_hash(comp.path) == prev_hash:
                     continue
                 rok, _ = await git_reset_to_hash(comp.path, prev_hash)
                 self._history("boot_rollback", name, ok=rok, reverted_to=prev_hash[:12])
@@ -2506,6 +2508,11 @@ class UpdateService:
             await asyncio.to_thread(shutil.rmtree, stale, ignore_errors=True)
         if not await self._reclone_into_tmp(component, tmp):
             return False
+        # The swap deletes the old .git and the updater backup stash in it.
+        with contextlib.suppress(OSError):
+            await git_export_stash_backup(
+                path, _STATE_PATH.parent / f"{component.name}-backup.patch"
+            )
         if not await self._reclone_swap(component, path, tmp, old):
             return False
         self._component_pip_cache.pop(str(path), None)

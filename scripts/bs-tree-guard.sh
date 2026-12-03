@@ -232,7 +232,7 @@ if [[ "$full" == 0 ]]; then
     echo "$_tag healed"
     exit 0
 fi
-# Units symlinked into the tree were loaded empty at boot and skipped.
+# Units whose tree scripts were empty at boot failed or were skipped: start them again.
 systemctl daemon-reload
 for _unit in BlocksScreen.service BlocksScreen-clock.timer; do
     systemctl is-enabled --quiet "$_unit" 2>/dev/null && systemctl --no-block start "$_unit"
