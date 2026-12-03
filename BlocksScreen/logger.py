@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import atexit
+import contextlib
 import copy
 import faulthandler
 import json
@@ -449,6 +450,9 @@ class CrashHandler:
                 f"--- run started {datetime.now().isoformat()} pid {os.getpid()} ---\n"
             )
             self._fault_file.flush()
+            # A header lost to a power cut makes the next fold miscount the runs.
+            with contextlib.suppress(OSError):
+                os.fsync(self._fault_file.fileno())
             faulthandler.enable(file=self._fault_file, all_threads=True)
 
             # Also dump traceback on SIGUSR1 (useful for debugging hangs)

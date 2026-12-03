@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import ctypes
 import functools
+import hashlib
 import http.client
 import json
 import logging
@@ -14,12 +15,13 @@ import signal
 import sys
 import tempfile
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
+from updater.components import _KERNEL_FIRMWARE_EXCLUDES
 from updater.locking import restart_sentinel_path
-from updater.models import CLOCK_UNSYNCED, ComponentStatus
+from updater.models import CLOCK_UNSYNCED, DISK_FULL, MIN_FREE_MB, ComponentStatus
 
 logger = logging.getLogger(__name__)
 
@@ -31,12 +33,26 @@ HOOK_TIMEOUT = 600.0
 GIT = "/usr/bin/git"
 PIP = "/usr/bin/pip3"
 APT = "/usr/bin/apt"
+APT_GET = "/usr/bin/apt-get"
 APT_MARK = "/usr/bin/apt-mark"
 SUDO = "/usr/bin/sudo"
 SYSTEMCTL = "/usr/bin/systemctl"
 DPKG = "/usr/bin/dpkg"
+DPKG_QUERY = "/usr/bin/dpkg-query"
 # Root-owned fixed-argv apt wrapper (owns the -o opts); installed pre-restart.
 APT_HELPER = Path("/usr/local/sbin/bs-apt-helper")
+# Error prefixes for an upgrade that installed nothing, so repair and rollback are skipped.
+APT_REFUSED = "refused: "  # a guard tripped; retrying cannot help
+APT_NOT_RUN = "not run: "  # simulate or download failed; may clear on retry
+# Uncapped dpkg steps log this often, so a hung one shows in the journal.
+_UNCAPPED_LOG_S = 600.0
+# Fleet stays on bookworm; third-party repos may use any codename (e.g. "stable").
+_DEBIAN_CODENAMES = frozenset(
+    {"stretch", "buster", "bullseye", "trixie", "forky", "duke", "sid"}
+)
+_APT_LISTS = Path("/var/lib/apt/lists")
+# Non-empty after dpkg was killed mid-run; apt refuses to run until configure -a.
+_DPKG_UPDATES = Path("/var/lib/dpkg/updates")
 KLIPPY_SOCK = Path("~/printer_data/comms/klippy.sock").expanduser()
 # print_stats states that count as a running print; updatePage._PRINT_ACTIVE must match.
 PRINT_ACTIVE_STATES = frozenset({"printing", "paused"})
@@ -48,6 +64,8 @@ _GIT_SYMREF_RE = re.compile(r"^origin/[a-zA-Z0-9._-]+$")
 _GIT_BRANCH_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._/-]*$")
 _GIT_TAG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._/-]*$")
 _PACKAGE_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9+\-.]*$")
+# dpkg's ${binary:Package}: Multi-Arch same packages carry ":<arch>".
+_QUALIFIED_PACKAGE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9+\-.]*(:[a-z0-9]+)?$")
 
 _HOOKS_DIR = Path(__file__).parent / "hooks"
 _STALE_LOCK_AGE_THRESHOLD_S = 10.0
@@ -55,27 +73,325 @@ _STALE_LOCK_AGE_THRESHOLD_S = 10.0
 _FUTURE_LOCK_AGE_S = -60.0
 
 
-def _clear_stale_git_index_lock(path: Path) -> bool:
-    """Remove .git/index.lock only if stale (mtime age >= threshold)."""
-    lock_path = path / ".git" / "index.lock"
-    if not lock_path.exists():
-        return True
+_PROC = Path("/proc")
+_GIT_LOCK_ERR_RE = re.compile(r"Unable to create '([^']+\.lock)': File exists")
+
+
+def _lock_is_stale(lock: Path) -> bool:
+    """True if lock is gone, older than the threshold, or dated past a clock step back."""
     try:
-        age_s = time.time() - lock_path.stat().st_mtime
-        if age_s >= _STALE_LOCK_AGE_THRESHOLD_S or age_s < _FUTURE_LOCK_AGE_S:
-            logger.warning("clearing stale index.lock (age %.1fs) from %s", age_s, path)
-            lock_path.unlink()
-            return True
-        logger.debug(
-            "index.lock is fresh (age %.1fs < %.1fs threshold), not removing to avoid "
-            "corrupting concurrent git op",
-            age_s,
-            _STALE_LOCK_AGE_THRESHOLD_S,
-        )
+        age_s = time.time() - lock.stat().st_mtime
+    except FileNotFoundError:
+        return True
+    except OSError as exc:
+        logger.warning("could not age-check %s: %s", lock, exc)
+        return False
+    return age_s >= _STALE_LOCK_AGE_THRESHOLD_S or age_s < _FUTURE_LOCK_AGE_S
+
+
+def _remove_lock(lock: Path) -> bool:
+    """Unlink a lock already judged stranded; True only if this call removed it."""
+    try:
+        lock.unlink()
+    except FileNotFoundError:
         return False
     except OSError as exc:
-        logger.warning("could not age-check index.lock at %s: %s", lock_path, exc)
+        logger.warning("could not remove %s: %s", lock, exc)
         return False
+    logger.warning("cleared stranded %s", lock)
+    return True
+
+
+def _git_running_in(repo: Path) -> bool:
+    """True if a live git process may work inside repo (Moonraker runs git there too)."""
+    for proc in _PROC.glob("[0-9]*"):
+        try:
+            if not (proc / "comm").read_text().startswith("git"):
+                continue
+            cwd = Path(os.readlink(proc / "cwd"))
+        except PermissionError:
+            # Another user's git (a root `sudo git`) hides its cwd: assume it is in repo.
+            return True
+        except OSError:
+            continue
+        if cwd.is_relative_to(repo):
+            return True
+    return False
+
+
+def _remove_stranded_locks(repo: Path, locks: list[Path]) -> list[Path]:
+    """Remove locks no live git holds; returns the ones this call removed."""
+    stale = [lock for lock in locks if _lock_is_stale(lock)]
+    # The /proc scan only runs once some lock is old enough to be a cut's leftover.
+    if not stale:
+        return []
+    if _git_running_in(repo.resolve()):
+        logger.warning("git is running in %s, its locks are kept", repo)
+        return []
+    return [lock for lock in stale if _remove_lock(lock)]
+
+
+def _clear_stranded_locks(repo: Path, locks: Iterable[Path]) -> bool:
+    """Remove locks no live git holds; True if every one of them is gone."""
+    locks = list(locks)
+    _remove_stranded_locks(repo, locks)
+    return not any(lock.exists() for lock in locks)
+
+
+def _clear_named_git_locks(path: Path, err: str) -> bool:
+    """Remove the stranded locks git named in err; True if it named one and all are gone."""
+    git_dir = (path / ".git").resolve()
+    locks = {
+        lock
+        for raw in _GIT_LOCK_ERR_RE.findall(err)
+        if (lock := (path / raw).resolve()).is_relative_to(git_dir)
+    }
+    return bool(locks) and _clear_stranded_locks(path, locks)
+
+
+def clear_boot_git_locks(path: Path | None) -> list[str]:
+    """Remove locks a power cut stranded in path/.git; returns the cleared names."""
+    if path is None or not (git_dir := path / ".git").is_dir():
+        return []
+    try:
+        locks = [*git_dir.glob("*.lock"), *(git_dir / "refs").rglob("*.lock")]
+    except OSError:
+        return []
+    removed = _remove_stranded_locks(path, locks) if locks else []
+    return [str(lock.relative_to(git_dir)) for lock in removed]
+
+
+# A cut mid `fetch --atomic` strands one lock per ref, but git names one per failure.
+_GIT_LOCK_RETRIES = 4
+
+
+async def _retry_past_stale_locks(
+    run: Callable[..., Awaitable[tuple[bool, str]]],
+    cmd: list[str],
+    path: Path,
+    timeout: float,
+) -> tuple[bool, str]:
+    """Run cmd, retrying while each failure names a stale lock that could be cleared."""
+    ok, out = await run(cmd, cwd=path, timeout=timeout)
+    for _ in range(_GIT_LOCK_RETRIES):
+        if ok or not await asyncio.to_thread(_clear_named_git_locks, path, out):
+            break
+        ok, out = await run(cmd, cwd=path, timeout=timeout)
+    return ok, out
+
+
+def _open_git_lock(git_dir: Path, lock: Path) -> int | None:
+    """Create lock exclusively, taking over one a cut stranded; None while git holds it."""
+    try:
+        return os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    except FileExistsError:
+        if not _clear_stranded_locks(git_dir.parent, [lock]):
+            logger.warning("%s is held by a git process, repair skipped", lock)
+            return None
+    try:
+        return os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    except FileExistsError:
+        return None
+
+
+def _git_locked_write(git_dir: Path, path: Path, data: bytes) -> bool:
+    """Replace a git file through git's own <file>.lock; False if git holds the lock."""
+    lock = path.with_name(f"{path.name}.lock")
+    fd = _open_git_lock(git_dir, lock)
+    if fd is None:
+        return False
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        lock.replace(path)
+    except BaseException:
+        lock.unlink(missing_ok=True)
+        raise
+    return True
+
+
+_PACKED_REF_LINE_RE = re.compile(
+    r"# pack-refs with:.*|[0-9a-f]{40} refs/\S+|\^[0-9a-f]{40}"
+)
+
+
+def _repair_packed_refs(git_dir: Path) -> bool:
+    """Drop malformed or truncated packed-refs lines git refuses to parse; True if fixed."""
+    packed = git_dir / "packed-refs"
+    try:
+        text = packed.read_bytes().decode("utf-8", "replace")
+    except FileNotFoundError:
+        return False
+    lines = text.split("\n")
+    # A final line without its newline was truncated by the cut.
+    complete, partial = lines[:-1], lines[-1]
+    kept: list[str] = []
+    kept_prev = False
+    for ln in complete:
+        ok = bool(_PACKED_REF_LINE_RE.fullmatch(ln))
+        if ok and ln.startswith("^"):
+            # A peel line is only valid right after the tag ref it peels.
+            ok = kept_prev
+        kept_prev = ok and ln[0] not in "#^"
+        if ok:
+            kept.append(ln)
+    if len(kept) == len(complete) and not partial:
+        return False
+    backup = git_dir / f"packed-refs.corrupt-{int(time.time())}"
+    shutil.copy2(packed, backup)
+    if not _git_locked_write(
+        git_dir, packed, "".join(f"{ln}\n" for ln in kept).encode()
+    ):
+        backup.unlink(missing_ok=True)
+        return False
+    logger.warning(
+        "repaired packed-refs in %s: dropped %d line(s), original kept as %s",
+        git_dir,
+        len(complete) - len(kept) + bool(partial),
+        backup.name,
+    )
+    return True
+
+
+_HEAD_OK_RE = re.compile(r"(ref: refs/heads/\S+|[0-9a-f]{40}|[0-9a-f]{64})\n?")
+_REFLOG_CHECKOUT_RE = re.compile(r"checkout: moving from \S+ to (\S+)$")
+
+
+def _local_branches(git_dir: Path) -> set[str]:
+    """Local branch names from loose refs/heads and packed-refs."""
+    heads = git_dir / "refs" / "heads"
+    names: set[str] = set()
+    with contextlib.suppress(OSError):
+        names |= {
+            f.relative_to(heads).as_posix()
+            for f in heads.rglob("*")
+            if f.is_file() and not f.name.endswith(".lock")
+        }
+    packed = _packed_ref_names(git_dir)
+    return names | {
+        r.removeprefix("refs/heads/") for r in packed if r.startswith("refs/heads/")
+    }
+
+
+def _lost_head_branch(git_dir: Path, branch: str | None) -> str:
+    """Branch HEAD should name: configured, else last reflog checkout, else the only one."""
+    if branch and _GIT_BRANCH_RE.match(branch):
+        return branch
+    local = _local_branches(git_dir)
+    with contextlib.suppress(OSError):
+        reflog = (git_dir / "logs" / "HEAD").read_text("utf-8", "replace")
+        for ln in reversed(reflog.splitlines()):
+            m = _REFLOG_CHECKOUT_RE.search(ln)
+            if m:
+                if m.group(1) in local:
+                    return m.group(1)
+                break
+    return next(iter(local)) if len(local) == 1 else ""
+
+
+def _packed_ref_names(git_dir: Path) -> set[str]:
+    """Ref names listed in packed-refs."""
+    with contextlib.suppress(OSError):
+        text = (git_dir / "packed-refs").read_text("utf-8", "replace")
+        return {ln.split(" ", 1)[1] for ln in text.splitlines() if " refs/" in ln}
+    return set()
+
+
+def _restore_head_ref(git_dir: Path) -> bool:
+    """Rewrite HEAD's branch ref from its reflog when a cut emptied or dropped it."""
+    # IndexError: a torn reflog tail with no space; git_repair and reclone take over.
+    with contextlib.suppress(OSError, UnicodeDecodeError, IndexError):
+        target = (git_dir / "HEAD").read_bytes().decode("ascii").strip()
+        ref = target.removeprefix("ref: ")
+        if ref == target or not ref.startswith("refs/heads/"):
+            return False
+        loose = git_dir / ref
+        if loose.is_file():
+            if _GIT_SHA_RE.fullmatch(loose.read_text("ascii").strip()):
+                return False
+        elif ref in _packed_ref_names(git_dir):
+            return False
+        lines = (git_dir / "logs" / ref).read_text("utf-8", "replace").splitlines()
+        sha = lines[-1].split(" ", 2)[1] if lines else ""
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            return False
+        loose.parent.mkdir(parents=True, exist_ok=True)
+        if not _git_locked_write(git_dir, loose, f"{sha}\n".encode()):
+            return False
+        logger.warning("restored %s in %s from its reflog (%s)", ref, git_dir, sha[:12])
+        return True
+    return False
+
+
+def _head_names_missing_branch(git_dir: Path, text: str) -> bool:
+    """True if HEAD names a branch with no ref and no reflog, like a cut `refs/heads/mas`."""
+    ref = text.strip().removeprefix("ref: ")
+    if not ref.startswith("refs/heads/"):
+        return False
+    name = ref.removeprefix("refs/heads/")
+    return (
+        name not in _local_branches(git_dir) and not (git_dir / "logs" / ref).exists()
+    )
+
+
+def _repair_head_file(git_dir: Path, branch: str | None = None) -> bool:
+    """Rewrite a missing, garbage or dangling .git/HEAD; True if rewritten."""
+    head = git_dir / "HEAD"
+    try:
+        text = head.read_bytes().decode("ascii")
+    except FileNotFoundError:
+        text = ""
+    except (OSError, UnicodeDecodeError):
+        text = "\0"
+    parseable = bool(_HEAD_OK_RE.fullmatch(text))
+    if parseable and not _head_names_missing_branch(git_dir, text):
+        return False
+    target = _lost_head_branch(git_dir, branch)
+    # A parseable HEAD is only moved to a branch that exists, never to another unborn one.
+    if not target or (parseable and target not in _local_branches(git_dir)):
+        logger.error("HEAD unreadable in %s and no branch to point it at", git_dir)
+        return False
+    if not _git_locked_write(git_dir, head, f"ref: refs/heads/{target}\n".encode()):
+        return False
+    logger.warning("rewrote unreadable HEAD in %s to %s", git_dir, target)
+    return True
+
+
+def repair_git_files(path: Path | None, branch: str | None = None) -> list[str]:
+    """Offline fix of packed-refs, HEAD and its branch ref after a power cut; returns fixed names."""
+    if path is None:
+        return []
+    git_dir = path / ".git"
+    if not git_dir.is_dir():
+        return []
+    # Locks are not cleared here: this runs on every status poll, boot sweeps them.
+    fixed: list[str] = []
+    try:
+        if _repair_packed_refs(git_dir):
+            fixed.append("packed-refs")
+        if _repair_head_file(git_dir, branch):
+            fixed.append("HEAD")
+        if _restore_head_ref(git_dir):
+            fixed.append("ref")
+    except OSError as exc:
+        logger.warning("repair_git_files: %s: %s", path, exc)
+    return fixed
+
+
+async def _rebuild_unreadable_index(path: Path) -> bool:
+    """Rebuild a truncated .git/index from HEAD (worktree untouched); True if rebuilt."""
+    ok, out = await _run([GIT, "ls-files"], cwd=path, timeout=30.0)
+    # Any other failure (garbage HEAD, not a repo) is not the index's fault.
+    if ok or "index" not in out:
+        return False
+    with contextlib.suppress(FileNotFoundError):
+        (path / ".git" / "index").unlink()
+    ok, out = await _run_durable([GIT, "reset", "-q"], cwd=path, timeout=60.0)
+    if not ok:
+        logger.warning("index rebuild failed in %s: %s", path, out)
+    return ok
 
 
 def _kill_proc_group(proc, sig):
@@ -100,6 +416,8 @@ async def _reap(proc, sig: int, grace: float) -> bool:
 # Bytes/s and seconds, as Moonraker's GIT_ENV_VARS (git_deploy.py), whose TIME key has a stray space.
 _GIT_LOW_SPEED_LIMIT = "1000"
 _GIT_LOW_SPEED_TIME = "30"
+# A full-history refetch is tens of MB on Pi Wi-Fi; the low-speed abort still ends a stall.
+_GIT_REFETCH_TIMEOUT_S = 600.0
 
 
 def _make_clean_env() -> dict[str, str]:
@@ -131,12 +449,23 @@ def _make_clean_env() -> dict[str, str]:
     return env
 
 
+async def _log_while_running(cmd: Sequence[str | Path]) -> None:
+    """Warn every _UNCAPPED_LOG_S while an uncapped step runs; cancelled when it ends."""
+    what = " ".join(str(c) for c in cmd[1:3])  # helper + verb
+    started = time.monotonic()
+    while True:
+        await asyncio.sleep(_UNCAPPED_LOG_S)
+        mins = (time.monotonic() - started) / 60
+        logger.warning("%s still running after %.0f min", what, mins)
+
+
 async def _run(
     cmd: Sequence[str | Path],
     *,
-    timeout: float,
+    timeout: float | None,
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
+    keep_stderr: bool = False,
 ) -> tuple[bool, str]:
     """Run a subprocess -> (success, stdout_or_stderr); timeout SIGTERM/5s/SIGKILL/5s, cancel SIGTERM/2s/SIGKILL/2s then re-raise."""
     proc = await asyncio.create_subprocess_exec(
@@ -147,10 +476,13 @@ async def _run(
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
     )
+    watch = asyncio.ensure_future(_log_while_running(cmd)) if timeout is None else None
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         if proc.returncode == 0:
-            return True, stdout.decode(errors="replace")
+            # keep_stderr: apt prints per-source fetch failures to stderr and still exits 0.
+            out = stdout + stderr if keep_stderr else stdout
+            return True, out.decode(errors="replace")
         return False, stderr.decode(errors="replace")
     except TimeoutError:
         if not await _reap(proc, signal.SIGTERM, 5.0):
@@ -166,6 +498,9 @@ async def _run(
             if proc.returncode is None:
                 _kill_proc_group(proc, signal.SIGKILL)
         raise
+    finally:
+        if watch is not None:
+            watch.cancel()
 
 
 def _sync_fs(path: Path) -> None:
@@ -287,7 +622,12 @@ async def _git_status_preflight(
     name: str, path: Path, skip_fetch: bool
 ) -> tuple[str, ComponentStatus | None]:
     """Fetch (unless skipped) + read current hash; return (hash, None) or ('', error)."""
+    await asyncio.to_thread(repair_git_files, path)
     if not skip_fetch:
+        https_ok, url_msg = await _assert_https_remote(path)
+        if not https_ok:
+            logger.error("Refusing status fetch for %s: %s", name, url_msg)
+            return "", ComponentStatus(name=name, error=url_msg)
         result, output = await git_fetch(path, prune_remotes=False)
         if not result:
             logger.error("Failed at git_fetch operation, %s", output)
@@ -465,17 +805,19 @@ async def _prune_broken_refs(path: Path, output: str) -> bool:
 
 
 async def git_fetch(
-    path: Path | None, *, prune_remotes: bool = True
+    path: Path | None, *, prune_remotes: bool = True, refetch: bool = False
 ) -> tuple[bool, str]:
     """Fetch the repo at path; retry once after a clock heal on a clock-caused TLS failure."""
     return await _retry_after_clock_heal(
-        functools.partial(_git_fetch_once, path, prune_remotes=prune_remotes),
+        functools.partial(
+            _git_fetch_once, path, prune_remotes=prune_remotes, refetch=refetch
+        ),
         _GIT_TLS_SIGNATURES,
     )
 
 
 async def _git_fetch_once(
-    path: Path | None, *, prune_remotes: bool = True
+    path: Path | None, *, prune_remotes: bool = True, refetch: bool = False
 ) -> tuple[bool, str]:
     """Fetch origin for the repo at path (the only remote updates read)."""
     if path is None:
@@ -484,12 +826,17 @@ async def _git_fetch_once(
         await git_prune_extra_remotes(path)
     # Not --all: with an extra remote --atomic refuses to run, failing every status fetch.
     cmd = [GIT, "fetch", "--atomic", "--prune", "origin"]
-    ok, out = await _run(cmd, cwd=path, timeout=60.0)
+    timeout = 60.0
+    if refetch:
+        # Re-downloads every object, replacing ones fsck cannot see as corrupt (git 2.36+).
+        cmd.insert(2, "--refetch")
+        timeout = _GIT_REFETCH_TIMEOUT_S
+    ok, out = await _retry_past_stale_locks(_run, cmd, path, timeout)
     if ok or "reference broken" not in out:
         return (ok, out)
     if not await _prune_broken_refs(path, out):
         return (ok, out)
-    return await _run(cmd, cwd=path, timeout=60.0)
+    return await _run(cmd, cwd=path, timeout=timeout)
 
 
 async def git_pull(path: Path | None) -> tuple[bool, str]:
@@ -502,21 +849,131 @@ async def git_pull(path: Path | None) -> tuple[bool, str]:
 _GIT_URL_RE = re.compile(r"^https://[a-zA-Z0-9._~:/?#\[\]@!$&'()*+,;=%-]+$")
 
 
+_GIT_FILTER_RE = re.compile(r"^(blob:none|blob:limit=\d+[kmg]?|tree:\d+)$")
+
+
 async def git_clone(
-    url: str, path: Path | None, branch: str | None = None
+    url: str, path: Path | None, branch: str | None = None, filter_spec: str = ""
 ) -> tuple[bool, str]:
-    """Clone url into path (https-only), optionally at branch. Returns (ok, message)."""
+    """Clone url into path (https-only), optionally at branch and partial filter."""
     if not path:
         return (False, "path error")
     if not _GIT_URL_RE.match(url):
         return (False, f"invalid or non-https clone url: {url!r}")
     if branch is not None and not _GIT_BRANCH_RE.match(branch):
         return (False, f"invalid branch name: {branch!r}")
+    if filter_spec and not _GIT_FILTER_RE.match(filter_spec):
+        return (False, f"invalid clone filter: {filter_spec!r}")
     cmd = [GIT, "clone"]
     if branch:
         cmd += ["--branch", branch]
+    if filter_spec:
+        cmd.append(f"--filter={filter_spec}")
     cmd += [url, str(path)]
     return await _run_durable(cmd, timeout=300.0, sync_path=path)
+
+
+async def git_partial_filter(path: Path | None) -> str:
+    """The partial-clone filter the repo was cloned with, read straight from its config."""
+    if path is None:
+        return ""
+    # --file works even when HEAD or the index is too broken for git to open the repo.
+    ok, out = await _run(
+        [
+            GIT,
+            "config",
+            "--file",
+            str(path / ".git" / "config"),
+            "--get",
+            "remote.origin.partialclonefilter",
+        ],
+        timeout=10.0,
+    )
+    return out.strip() if ok else ""
+
+
+_STASH_LABEL = "updater backup"
+_STASH_KEEP = 5
+
+
+async def git_stash_backup(path: Path | None) -> str:
+    """Save tracked local edits as a stash entry before a hard reset; return its sha."""
+    if path is None:
+        return ""
+    try:
+        sha = await _stash_backup(path, f"{_STASH_LABEL} {time.strftime('%F %T')}")
+        if sha:
+            await _prune_stash_backups(path)
+        return sha
+    except OSError as exc:  # Best effort: a failed backup must never block the update.
+        logger.warning("could not back up local edits in %s: %s", path, exc)
+        return ""
+
+
+async def _updater_stash_refs(path: Path) -> list[str] | None:
+    """Updater backup stash refs, newest first; None if git cannot list them."""
+    ok, out = await _run(
+        [GIT, "stash", "list", "--format=%gd %gs"], cwd=path, timeout=30.0
+    )
+    if not ok:
+        return None
+    return [
+        ref
+        for ref, _, subject in (ln.partition(" ") for ln in out.splitlines())
+        if subject.startswith(_STASH_LABEL)
+    ]
+
+
+async def git_export_stash_backup(path: Path, dest: Path) -> bool:
+    """Write the newest updater backup stash as a patch to dest; raises OSError."""
+    refs = await _updater_stash_refs(path)
+    if not refs:
+        return False
+    ok, patch = await _run(
+        [GIT, "stash", "show", "-p", refs[0]], cwd=path, timeout=60.0
+    )
+    if not ok or not patch.strip():
+        return False
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(patch.rstrip("\n") + "\n")
+    logger.warning("saved local-edit backup of %s to %s", path, dest)
+    return True
+
+
+async def _prune_stash_backups(path: Path) -> None:
+    """Drop all but the newest _STASH_KEEP updater backups; user stashes are never touched."""
+    ours = await _updater_stash_refs(path) or []
+    # Highest index first: a drop renumbers every entry above it.
+    for ref in reversed(ours[_STASH_KEEP:]):
+        ok, err = await _run([GIT, "stash", "drop", "-q", ref], cwd=path, timeout=30.0)
+        if not ok:
+            logger.warning("could not drop old backup %s in %s: %s", ref, path, err)
+            return
+
+
+async def _stash_backup(path: Path, label: str) -> str:
+    """Create and store the stash entry; raises OSError if the tree is unreachable."""
+    if not await git_is_dirty(path):
+        return ""
+    ident = [
+        "-c",
+        "user.name=BlocksScreen-updater",
+        "-c",
+        "user.email=updater@localhost",
+    ]
+    ok, sha = await _run([GIT, *ident, "stash", "create"], cwd=path, timeout=60.0)
+    sha = sha.strip()
+    if not ok or not _GIT_SHA_RE.match(sha):
+        logger.warning("could not back up local edits in %s: %s", path, sha)
+        return ""
+    ok, out = await _run(
+        [GIT, *ident, "stash", "store", "-m", label, sha], cwd=path, timeout=30.0
+    )
+    if not ok:
+        logger.warning("could not store local-edit backup in %s: %s", path, out)
+        return ""
+    logger.warning("backed up local edits in %s as stash %s", path, sha[:12])
+    return sha
 
 
 async def git_remote_reachable(url: str, timeout: float = 15.0) -> bool:
@@ -536,12 +993,7 @@ async def git_reset_to_hash(path: Path | None, prev_hash: str = "") -> tuple[boo
     if not _validate_git_ref(prev_hash):
         return (False, f"invalid git ref: {prev_hash!r}")
     reset = [GIT, "reset", "--hard", prev_hash]
-    ok, err = await _run_durable(reset, cwd=path, timeout=60.0)
-    if ok:
-        return (ok, err)
-    if "index.lock" in err and _clear_stale_git_index_lock(path):
-        return await _run_durable(reset, cwd=path, timeout=60.0)
-    return (ok, err)
+    return await _retry_past_stale_locks(_run_durable, reset, path, 60.0)
 
 
 # Written by scripts/bs-clock-sync.sh as "<wall s> <boot s>".
@@ -558,6 +1010,30 @@ _clock_heal = {"last": float("-inf"), "healed": 0}
 # gnutls (Debian git) reports a bad certificate date as a generic verify failure.
 _GIT_TLS_SIGNATURES = ("certificate verification failed", "ssl certificate problem")
 _APT_CLOCK_SIGNATURES = ("is expired", "is not valid yet")
+_APT_CORRUPT_LISTS = (
+    "problem with mergelist",
+    "unable to parse package file",
+    "package cache file is corrupted",
+    "could not be parsed or opened",
+)
+# Failures scoped to one source; apt still refreshed the rest.
+_APT_SOURCE_ERRORS = (
+    "is not signed",
+    "no_pubkey",
+    "expkeysig",
+    "does not have a release file",
+)
+_APT_LOCK_BUSY = (
+    "could not get lock",
+    "unable to lock directory",
+    "unable to acquire the dpkg frontend lock",
+    "unable to lock the administration directory",
+    "was locked by another process",
+)
+_APT_LOCK_RETRIES = 3
+_APT_LOCK_WAIT_S = 20.0
+_APT_BYSRC = ("-o", "APT::Get::Upgrade-By-Source-Package=false")
+_APT_INST_RE = re.compile(r"^Inst (\S+)", re.MULTILINE)
 # Matches MIN_STEP_S in bs-clock-sync.sh (test_step_threshold_matches_marker_jump).
 _CLOCK_MARKER_JUMP_S = 120
 
@@ -714,15 +1190,17 @@ def _prune_empty_loose_objects(objects: Path) -> int:
     return removed
 
 
-async def _quarantine_corrupt_objects(path: Path) -> int:
-    """Move loose objects that `git fsck --full` flags as corrupt out of the way."""
+async def _quarantine_corrupt_objects(path: Path, hint: str = "") -> int:
+    """Move loose objects that `git fsck --full` or the failing op's error flags as corrupt."""
     ok, out = await _run(
         [GIT, "fsck", "--full", "--no-dangling", "--no-progress"],
         cwd=path,
         timeout=120.0,
     )
-    if ok:
+    if ok and not hint:
         return 0
+    # fsck can pass on a corrupt blob the failing checkout already named.
+    out = f"{hint}\n{out}" if hint else out
     objects = path / ".git" / "objects"
     quarantine = objects / _QUARANTINE_DIRNAME
     candidates: set[Path] = set()
@@ -752,30 +1230,47 @@ async def _quarantine_corrupt_objects(path: Path) -> int:
 
 
 async def _git_repair_cleanup_fetch(path: Path) -> tuple[bool, str, int]:
-    """Clear locks, prune empty loose objects, fetch (retrying past a stale index.lock)."""
-    _clear_stale_git_index_lock(path)
+    """Prune empty loose objects, then fetch."""
     objects = path / ".git" / "objects"
     if not objects.is_dir():
         return (False, "no .git/objects directory", 0)
     removed = _prune_empty_loose_objects(objects)
     logger.warning("git_repair: removed %d empty object(s) from %s", removed, path)
     ok, out = await git_fetch(path, prune_remotes=False)
-    if not ok and "index.lock" in out:
-        _clear_stale_git_index_lock(path)
-        ok, out = await git_fetch(path, prune_remotes=False)
     if not ok:
         return (False, f"fetch after cleanup failed: {out}", removed)
     return (True, "", removed)
 
 
+def _room_for_refetch(path: Path) -> bool:
+    """True if the disk keeps MIN_FREE_MB through a refetch and its repack."""
+    packs = 0
+    with contextlib.suppress(OSError):
+        packs = sum(
+            f.stat().st_size for f in (path / ".git/objects/pack").glob("*.pack")
+        )
+    # --refetch auto-repacks, which briefly holds a third copy of the packs.
+    need_mb = MIN_FREE_MB + 2 * packs / 1_048_576
+    free_mb = free_disk_mb(path)
+    if free_mb >= need_mb:
+        return True
+    logger.warning(
+        "refetch of %s skipped: %.0f MB free, %.0f MB needed", path, free_mb, need_mb
+    )
+    return False
+
+
 async def _git_repair_after_quarantine(
-    path: Path, branch: str | None, removed: int
+    path: Path, branch: str | None, removed: int, hint: str = ""
 ) -> tuple[bool, str]:
     """Quarantine corrupt objects, re-fetch, re-verify HEAD when object cleanup wasn't enough."""
-    quarantined = await _quarantine_corrupt_objects(path)
-    if quarantined == 0:
+    quarantined = await _quarantine_corrupt_objects(path, hint)
+    # A bad packed object needs no quarantine: git skips it once refetch adds a good copy.
+    if quarantined == 0 and not hint:
         return (False, "still corrupt after fetch (no quarantinable objects found)")
-    ok, out = await git_fetch(path, prune_remotes=False)
+    if not await asyncio.to_thread(_room_for_refetch, path):
+        return (False, f"{DISK_FULL}: no room to re-download the history")
+    ok, out = await git_fetch(path, prune_remotes=False, refetch=True)
     if not ok:
         return (False, f"fetch after quarantine failed: {out}")
     if await git_has_corruption(path):
@@ -788,16 +1283,22 @@ async def _git_repair_after_quarantine(
     )
 
 
-async def git_repair(path: Path, branch: str | None = None) -> tuple[bool, str]:
-    """Prune 0-byte loose objects, re-fetch, re-verify. Mirrors start.sh recovery."""
+async def git_repair(
+    path: Path, branch: str | None = None, hint: str = ""
+) -> tuple[bool, str]:
+    """Fix metadata, prune 0-byte objects, re-fetch, re-verify; hint is the failing op's error."""
+    await asyncio.to_thread(_clear_named_git_locks, path, hint)
+    await asyncio.to_thread(repair_git_files, path, branch)
+    await _rebuild_unreadable_index(path)
     ok, msg, removed = await _git_repair_cleanup_fetch(path)
     if not ok:
         return (False, msg)
-    if not await git_has_corruption(path):
+    hinted = any(k in hint for k in _GIT_CORRUPT_SIGNATURES)
+    if not hinted and not await git_has_corruption(path):
         if not await _repair_corrupt_head(path, branch):
             return (False, "repaired objects but HEAD still unreadable")
         return (True, f"repaired ({removed} empty objects removed)")
-    return await _git_repair_after_quarantine(path, branch, removed)
+    return await _git_repair_after_quarantine(path, branch, removed, hint)
 
 
 async def git_get_hash(path: Path | None) -> str:
@@ -817,6 +1318,10 @@ async def _is_head_readable(path: Path) -> bool:
 async def _repair_corrupt_head(path: Path, branch: str | None = None) -> bool:
     """Try to repair a corrupt HEAD by rewriting it to a valid symbolic ref."""
     if await _is_head_readable(path):
+        return True
+    # Garbage HEAD makes git refuse the repo, so symbolic-ref below cannot run.
+    fixed = await asyncio.to_thread(repair_git_files, path, branch)
+    if fixed and await _is_head_readable(path):
         return True
     branch = branch or await git_default_branch(path)
     ok, _msg = await _run(
@@ -912,6 +1417,16 @@ async def git_remote_url(path: Path) -> str:
     return output.strip() if ok else ""
 
 
+async def git_config_origin_url(path: Path) -> str:
+    """Origin URL from the repo's own .git/config; unlike get-url it never reads a parent repo."""
+    ok, output = await _run(
+        [GIT, "config", "--file", str(path / ".git" / "config"), "remote.origin.url"],
+        cwd=path,
+        timeout=10.0,
+    )
+    return output.strip() if ok else ""
+
+
 async def _assert_https_remote(path: Path | None) -> tuple[bool, str]:
     """Reject non-https origin remotes to guard against supply-chain attacks."""
     if path is None:
@@ -976,7 +1491,7 @@ async def git_checkout(
 
     cmd = [GIT, "checkout", "-f", branch] if force else [GIT, "checkout", branch]
     # A timeout SIGTERM half-writes the tree: be generous on slow SD.
-    return await _run_durable(cmd, cwd=path, timeout=60.0)
+    return await _retry_past_stale_locks(_run_durable, cmd, path, 60.0)
 
 
 def _read_apt_cache(
@@ -1168,17 +1683,28 @@ def purge_pycache(root: Path) -> int:
     return len(dirs)
 
 
+async def _dpkg_installed() -> set[str] | None:
+    """Installed package names as dpkg prints them; None when dpkg-query fails."""
+    ok, out = await _run(
+        [DPKG_QUERY, "-W", "-f=${db:Status-Status} ${binary:Package}\n"], timeout=30.0
+    )
+    if not ok:
+        logger.warning("dpkg-query failed: %s", out.strip()[:200])
+        return None
+    rows = (line.split() for line in out.splitlines())
+    return {r[1] for r in rows if len(r) == 2 and r[0] == "installed"}
+
+
 async def _apt_snapshot_packages() -> tuple[bool, Path | None]:
-    """Snapshot package state via dpkg --get-selections to a temp file (no sudo)."""
+    """Save the installed package names to a temp file (no sudo)."""
     snapshot_path = (
         Path.home() / ".cache" / "blockscreen" / "apt_pre_upgrade_snapshot.txt"
     )
     tmp: Path | None = None
     try:
         snapshot_path.parent.mkdir(parents=True, mode=0o0700, exist_ok=True)
-        ok, output = await _run([DPKG, "--get-selections"], timeout=15.0)
-        if not ok:
-            logger.warning("dpkg --get-selections failed: %s", output)
+        installed = await _dpkg_installed()
+        if installed is None:
             return False, None
         with tempfile.NamedTemporaryFile(
             mode="w",
@@ -1186,7 +1712,7 @@ async def _apt_snapshot_packages() -> tuple[bool, Path | None]:
             delete=False,
             prefix=".apt_snapshot_",
         ) as f:
-            f.write(output)
+            f.write("".join(f"{p}\n" for p in sorted(installed)))
             tmp = Path(f.name)
         tmp.chmod(0o600)
         tmp.replace(snapshot_path)
@@ -1200,53 +1726,225 @@ async def _apt_snapshot_packages() -> tuple[bool, Path | None]:
         return False, None
 
 
+async def dpkg_interrupted() -> bool:
+    """True when dpkg was killed mid-run or audit reports half-configured packages."""
+    try:
+        if any(_DPKG_UPDATES.iterdir()):
+            return True
+    except OSError:
+        pass
+    ok, out = await _run([DPKG, "--audit"], timeout=30.0)
+    return not ok or bool(out.strip())
+
+
+async def _reinst_required() -> list[str] | None:
+    """Packages dpkg flags reinst-required (a cut mid-unpack), or None if the query fails."""
+    ok, out = await _run(
+        [DPKG_QUERY, "-W", "-f=${db:Status-Abbrev} ${binary:Package}\n"], timeout=30.0
+    )
+    if not ok:
+        logger.warning("dpkg-query failed: %s", out.strip()[:200])
+        return None
+    rows = (line.split() for line in out.splitlines())
+    return [
+        r[1]
+        for r in rows
+        if len(r) == 2
+        and len(r[0]) == 3
+        and r[0][2] == "R"
+        and _QUALIFIED_PACKAGE_RE.match(r[1])
+    ]
+
+
+async def heal_dpkg() -> tuple[bool, str]:
+    """Finish an interrupted dpkg run; a no-op when the package db is clean."""
+    if not await dpkg_interrupted():
+        return True, "dpkg clean"
+    logger.warning("dpkg was interrupted; running dpkg --configure -a")
+    # dpkg runs as root, so a timeout kill would only orphan it (EPERM).
+    configured, out = await _run(_apt_cmd("configure"), timeout=None, env=_apt_env())
+    if not configured:
+        logger.warning("dpkg --configure -a failed: %s", out.strip()[-200:])
+    # A cut mid-unpack leaves reinst-required packages; configure -a may pass or fail.
+    broken = await _reinst_required()
+    if broken is None:
+        return False, "dpkg-query failed"
+    if not broken:
+        return configured, out
+    logger.warning("reinstalling half-unpacked packages: %s", " ".join(broken))
+    ok, out = await _run(_apt_cmd("reinstall", broken), timeout=None, env=_apt_env())
+    if not ok or configured:
+        return ok, out
+    # The failed configure -a skipped packages that depend on the broken ones.
+    return await _run(_apt_cmd("configure"), timeout=None, env=_apt_env())
+
+
+async def hold_kernel_firmware() -> None:
+    """apt-mark hold installed kernel/firmware packages so no apt path can upgrade them."""
+    ok, out = await _run(
+        [DPKG_QUERY, "-W", "-f=${db:Status-Want} ${db:Status-Status} ${Package}\n"],
+        timeout=30.0,
+    )
+    if not ok:
+        logger.warning("hold: dpkg-query failed: %s", out.strip()[:200])
+        return
+    rows = (line.split() for line in out.splitlines())
+    installed = [
+        r[2]
+        for r in rows
+        if len(r) == 3
+        and r[:2] == ["install", "installed"]
+        and _PACKAGE_NAME_RE.match(r[2])
+    ]
+    kept = set(_apply_exclude_patterns(installed, _KERNEL_FIRMWARE_EXCLUDES))
+    pkgs = [p for p in installed if p not in kept]
+    if not pkgs:
+        return
+    ok, out = await _run(_apt_cmd("hold", pkgs), timeout=60.0, env=_apt_env())
+    if ok:
+        logger.info(
+            "held %d kernel/firmware packages (undo one: sudo apt-mark unhold <pkg>)",
+            len(pkgs),
+        )
+    else:
+        logger.warning("hold failed: %s", out.strip()[:200])
+
+
+def _release_codename(path: Path) -> str:
+    """Codename field of a Release/InRelease file, or '' when absent or unreadable."""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("Codename:"):
+                    return line.partition(":")[2].strip()
+    except OSError:
+        pass
+    return ""
+
+
+def foreign_apt_sources() -> list[str]:
+    """List files whose codename is a Debian release other than the fleet's."""
+    try:
+        files = sorted(
+            p
+            for p in _APT_LISTS.iterdir()
+            if p.name.endswith(("_Release", "_InRelease"))
+        )
+    except OSError:
+        return []
+    foreign = []
+    for path in files:
+        code = _release_codename(path)
+        # trixie-security counts as trixie; flat repos carry no codename.
+        if code.partition("-")[0] in _DEBIAN_CODENAMES:
+            foreign.append(f"{path.name} ({code})")
+    return foreign
+
+
+def _release_sha256(path: Path) -> dict[str, tuple[int, str]]:
+    """SHA256 section of a Release/InRelease file as {relative path: (size, digest)}."""
+    entries: dict[str, tuple[int, str]] = {}
+    in_section = False
+    try:
+        with path.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if not line.startswith(" "):
+                    in_section = line.rstrip() == "SHA256:"
+                    continue
+                parts = line.split()
+                if in_section and len(parts) == 3 and parts[1].isdigit():
+                    entries[parts[2]] = (int(parts[1]), parts[0].lower())
+    except OSError:
+        pass
+    return entries
+
+
+def _list_matches(path: Path, size: int, digest: str) -> bool:
+    """False only for a list file whose size or SHA256 differs from its Release entry."""
+    try:
+        if path.stat().st_size != size:
+            return False
+        with path.open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest() == digest
+    except OSError:
+        return True
+
+
+def stale_apt_lists() -> list[str]:
+    """List files that differ from their Release entry, e.g. truncated by a power cut."""
+    try:
+        releases = sorted(
+            p
+            for p in _APT_LISTS.iterdir()
+            if p.name.endswith(("_Release", "_InRelease"))
+        )
+    except OSError:
+        return []
+    stale: set[str] = set()
+    for release in releases:
+        prefix = release.name[: release.name.rindex("_") + 1]
+        for rel, (size, digest) in _release_sha256(release).items():
+            path = _APT_LISTS / (prefix + rel.replace("/", "_"))
+            if not _list_matches(path, size, digest):
+                stale.add(path.name)
+    return sorted(stale)
+
+
+async def apt_preflight() -> tuple[bool, str]:
+    """Heal dpkg, hold kernel/firmware, refuse foreign suites; runs before the snapshot."""
+    ok, out = await heal_dpkg()
+    if not ok:
+        return False, f"dpkg --configure -a failed: {out}"
+    await hold_kernel_firmware()
+    foreign = await asyncio.to_thread(foreign_apt_sources)
+    if foreign:
+        return (
+            False,
+            f"{APT_REFUSED}non-bookworm Debian sources: {', '.join(foreign)}",
+        )
+    return True, ""
+
+
 async def _apt_get_fix_broken() -> tuple[bool, str]:
-    """Run apt-get -f install -y to unbreak package state."""
-    return await _run(_apt_cmd("fix-broken"), timeout=120.0, env=_apt_env())
+    """Finish any interrupted dpkg run, then apt-get -f install -y."""
+    ok, out = await heal_dpkg()
+    if not ok:
+        logger.warning("dpkg --configure -a failed: %s", out.strip()[:200])
+    return await _run(_apt_cmd("fix-broken"), timeout=None, env=_apt_env())
 
 
 async def _apt_restore_packages(snapshot_path: Path) -> tuple[bool, str]:
-    """Restore dpkg selections from the pre-upgrade snapshot, then dselect-upgrade."""
+    """Reinstall what the failed upgrade removed; installed packages are left as is."""
+    # No dpkg rollback and mirrors keep only the newest version; dselect-upgrade upgraded all.
     try:
-        stdin_data = snapshot_path.read_bytes()
+        before = set(snapshot_path.read_text().split())
     except OSError as e:
         logger.error("apt restore: cannot read snapshot %s: %s", snapshot_path, e)
         return False, str(e)
-    proc = await asyncio.create_subprocess_exec(
-        SUDO,
-        str(APT_HELPER),
-        "set-selections",
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-        env=_make_clean_env(),
+    now = await _dpkg_installed()
+    if now is None:
+        return False, "dpkg-query failed"
+    missing = sorted(p for p in before - now if _QUALIFIED_PACKAGE_RE.match(p))
+    if not missing:
+        return True, "no package was removed"
+    logger.warning("apt restore: reinstalling %s", " ".join(missing))
+    return await _run(
+        _apt_cmd("install-missing", missing), timeout=None, env=_apt_env()
     )
-    try:
-        _, stderr = await asyncio.wait_for(
-            proc.communicate(input=stdin_data), timeout=60.0
-        )
-    except TimeoutError:
-        await _reap(proc, signal.SIGKILL, 5.0)
-        return False, "dpkg --set-selections timed out"
-    except asyncio.CancelledError:
-        await _reap(proc, signal.SIGKILL, 2.0)
-        raise
-    if proc.returncode != 0:
-        msg = stderr.decode(errors="replace")
-        logger.error("dpkg --set-selections failed: %s", msg)
-        return False, msg
-    return await _run(_apt_cmd("dselect-upgrade"), timeout=120.0, env=_apt_env())
 
 
 def classify_apt_error(err: str) -> str:
-    """Classify an apt failure: 'permanent' won't clear by retrying, 'transient' might."""
+    """Classify an apt failure: 'permanent' won't clear, 'transient' might, 'busy' = lock held."""
     lowered = err.lower()
     # Missing helper: bootstrap installs it, so retry instead of a 1h cooldown.
     if str(APT_HELPER).lower() in lowered and (
         "command not found" in lowered or "no such file" in lowered
     ):
         return "transient"
+    if err.startswith(APT_REFUSED):
+        return "permanent"
+    if _apt_lock_busy(err):
+        return "busy"
     permanent = (
         "command not found",
         "no such file or directory",
@@ -1257,31 +1955,126 @@ def classify_apt_error(err: str) -> str:
     return "permanent" if any(p in lowered for p in permanent) else "transient"
 
 
-async def apt_update() -> tuple[bool, str]:
-    """Refresh package lists; retry once after a clock heal on a Release date error."""
+def _apt_errors(out: str) -> list[str]:
+    """The E: lines of apt output, lowercased."""
+    return [ln.lower() for ln in out.splitlines() if ln.startswith("E:")]
+
+
+def _apt_lock_busy(out: str) -> bool:
+    """True when apt failed only because another apt process holds its lock."""
+    lowered = out.lower()
+    return any(k in lowered for k in _APT_LOCK_BUSY)
+
+
+async def _apt_update_attempt() -> tuple[bool, str]:
+    """apt-get update, retried once after a clock heal on a Release date error."""
     return await _retry_after_clock_heal(
-        functools.partial(_run, _apt_cmd("update"), timeout=120.0, env=_apt_env()),
+        functools.partial(
+            _run, _apt_cmd("update"), timeout=120.0, env=_apt_env(), keep_stderr=True
+        ),
         _APT_CLOCK_SIGNATURES,
     )
 
 
+async def _apt_update_once() -> tuple[bool, str]:
+    """apt-get update, waiting out another apt that holds the lists lock."""
+    # DPkg::Lock::Timeout covers only the dpkg frontend lock, not the lists lock.
+    ok, out = await _apt_update_attempt()
+    for _ in range(_APT_LOCK_RETRIES):
+        if ok or not _apt_lock_busy(out):
+            break
+        logger.info(
+            "apt lock held by another apt; retrying in %.0f s", _APT_LOCK_WAIT_S
+        )
+        await asyncio.sleep(_APT_LOCK_WAIT_S)
+        ok, out = await _apt_update_attempt()
+    return ok, out
+
+
+async def _refetch_apt_lists(names: Sequence[str] = ()) -> tuple[bool, str]:
+    """Delete the named list files, or all if none are named or that fails, then refetch."""
+    if names:
+        dropped, _ = await _run(_apt_cmd("drop-lists", names), timeout=60.0)
+        if dropped:
+            return await _apt_update_once()
+    cleared, why = await _run(_apt_cmd("clear-lists"), timeout=60.0)
+    if not cleared:
+        return False, why
+    return await _apt_update_once()
+
+
+async def apt_update() -> tuple[bool, str]:
+    """Refresh package lists; rebuild corrupt lists once and tolerate per-source failures."""
+    ok, out = await _apt_update_once()
+    if not ok and any(k in out.lower() for k in _APT_CORRUPT_LISTS):
+        logger.warning("apt lists corrupt; clearing and refetching")
+        ok, out = await _refetch_apt_lists()
+    elif ok and (stale := await asyncio.to_thread(stale_apt_lists)):
+        # apt re-reads a list only when its Release changes, so a truncated one stays.
+        logger.warning("apt lists differ from their Release: %s", ", ".join(stale[:5]))
+        ok, out = await _refetch_apt_lists(stale)
+    errors = _apt_errors(out)
+    # One broken third-party repo must not block every other source's upgrades.
+    if (
+        not ok
+        and errors
+        and all(any(k in e for k in _APT_SOURCE_ERRORS) for e in errors)
+    ):
+        logger.warning("apt update: skipping failed sources: %s", out.strip()[:300])
+        return True, out
+    unreachable = [ln for ln in out.splitlines() if ln.startswith("W: Failed to fetch")]
+    if ok and unreachable:
+        logger.warning(
+            "apt update: sources unreachable, using their cached lists: %s",
+            " | ".join(unreachable)[:300],
+        )
+    return ok, out
+
+
+async def _simulate_upgrade(
+    pkgs: list[str], exclude: tuple[str, ...]
+) -> tuple[bool, str]:
+    """Dry-run the upgrade unprivileged; refuse when it would touch an excluded package."""
+    ok, out = await _run(
+        [APT_GET, "-s", *_APT_BYSRC, "install", "--only-upgrade", *pkgs],
+        timeout=120.0,
+        env=_apt_env(),
+    )
+    if not ok:
+        return False, f"{APT_NOT_RUN}simulate failed: {out}"
+    inst = sorted({m.group(1) for m in _APT_INST_RE.finditer(out)})
+    pulled = sorted(set(inst) - set(_apply_exclude_patterns(inst, exclude)))
+    if pulled:
+        return False, f"{APT_REFUSED}upgrade would install excluded {', '.join(pulled)}"
+    return True, ""
+
+
 async def apt_upgrade(exclude: tuple[str, ...] = ()) -> tuple[bool, str]:
-    """Run apt-get upgrade via an explicit package list to limit blast radius."""
+    """Upgrade an explicit package list: simulate, download, then install without a cap."""
     ok, pkgs = await _list_upgradable_packages()
     if not ok:
-        return False, "failed to list upgradable packages"
-
+        return False, f"{APT_NOT_RUN}failed to list upgradable packages"
     pkgs = _apply_exclude_patterns(pkgs, exclude)
-
     if not pkgs:
         return True, "no packages to upgrade"
-
-    return await _run(_apt_cmd("upgrade", pkgs), timeout=300.0, env=_apt_env())
+    ok, out = await _simulate_upgrade(pkgs, exclude)
+    if not ok:
+        return False, out
+    # Only the network step is capped: a killed download costs nothing, a killed dpkg breaks the db.
+    ok, out = await _run(_apt_cmd("download", pkgs), timeout=900.0, env=_apt_env())
+    if not ok:
+        return False, f"{APT_NOT_RUN}download failed: {out}"
+    return await _run(_apt_cmd("upgrade", pkgs), timeout=None, env=_apt_env())
 
 
 async def apt_autoremove() -> tuple[bool, str]:
     """Run apt-get autoremove -y to remove orphaned packages after an upgrade."""
-    return await _run(_apt_cmd("autoremove"), timeout=120.0, env=_apt_env())
+    return await _run(_apt_cmd("autoremove"), timeout=None, env=_apt_env())
+
+
+async def apt_autoclean() -> tuple[bool, str]:
+    """Drop downloaded .debs no longer in any list, so the archive cannot grow forever."""
+    return await _run(_apt_cmd("autoclean"), timeout=120.0, env=_apt_env())
 
 
 async def run_hook(

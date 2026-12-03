@@ -107,6 +107,9 @@ def _make_status(**overrides: Any) -> ComponentStatus:
 _NET_ERR = "fatal: unable to access 'https://github.com/x/': Could not resolve host: github.com"
 
 
+_REFUSED = "refusing a release that crashed on this printer, waiting for a fix"
+
+
 class TestNeedsUpdate:
     def test_commits_behind(self, page):
         assert page._needs_update(_make_status(commits_behind=1)) is True
@@ -582,6 +585,7 @@ class TestErrorMessageActionability:
             (CLOCK_UNSYNCED, "The printer clock is not set."),
             ("cancelled", "klipper update cancelled."),
             ("prev_hash empty", "contact support@blockstec.com."),
+            (_REFUSED, "Waiting for a fixed release."),
         ],
     )
     def test_reason_maps_to_plain_text(self, page, reason, text):
@@ -589,6 +593,15 @@ class TestErrorMessageActionability:
         page.handle_error_occurred("klipper", reason)
         msg = page._show_toast.call_args[0][0]
         assert text in msg and (reason in text or reason not in msg)
+
+    @pytest.mark.parametrize(
+        ("reason", "level"),
+        [("cancelled", "warning"), (_REFUSED, "warning"), ("prev_hash empty", "error")],
+    )
+    def test_reason_sets_the_toast_level(self, page, reason, level):
+        page._show_toast = MagicMock()
+        page.handle_error_occurred("klipper", reason)
+        assert page._show_toast.call_args.kwargs["level"] == level
 
 
 class TestPrinterBusyRefusal:
@@ -633,6 +646,16 @@ class TestRebootButton:
         page._show_confirm.assert_not_called()
         assert "during a print" in page._show_toast.call_args[0][0]
 
+    @pytest.mark.parametrize(("target", "blocked"), [(200.0, True), (40.0, False)])
+    def test_heater_target_blocks_with_heater_on_toast(self, page, target, blocked):
+        page.set_heater_target("extruder", "target", target)
+        page._show_toast = MagicMock()
+        page._show_confirm = MagicMock()
+        page._on_reboot_clicked()
+        assert page._show_confirm.called is not blocked
+        if blocked:
+            assert "heater is on" in page._show_toast.call_args[0][0]
+
     def test_confirmed_reboot_emits_request(self, page, qtbot):
         with patch(
             "BlocksScreen.lib.panels.widgets.MainWindow.updatePage.BasePopup"
@@ -641,6 +664,18 @@ class TestRebootButton:
         on_accept = popup_cls.return_value.accepted.connect.call_args[0][0]
         with qtbot.waitSignal(page.request_reboot, timeout=200):
             on_accept()
+
+
+class TestToastLevels:
+    @pytest.mark.parametrize(
+        ("restored", "background"), [(True, "#ffb300"), (False, "#d32f2f")]
+    )
+    def test_rollback_is_a_warning_and_failed_restore_an_error(
+        self, page, restored, background
+    ):
+        page._toast, page._toast_timer = MagicMock(), MagicMock()
+        page.handle_rollback_done("BlocksScreen", restored)
+        assert f"background: {background}" in page._toast.setStyleSheet.call_args[0][0]
 
 
 class TestConfirmPopupCleanup:
@@ -892,7 +927,7 @@ class TestDeployHold:
         page.set_printing_state("state", "printing")
         assert page.hold_for_deploy() is False
         page._show_toast.assert_called_once_with(
-            "Finishing update after the print", success=True
+            "Finishing update after the print", level="success"
         )
         page.set_printing_state("state", "complete")
         # Released once per flag, like the daemon.

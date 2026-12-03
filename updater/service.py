@@ -13,13 +13,15 @@ import shutil
 import tempfile
 import time
 from asyncio import Lock
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Protocol, TypeGuard
 
 from updater.components import import_yaml, load_components
 from updater.executor import (
     _GIT_SHA_RE,
+    APT_NOT_RUN,
+    APT_REFUSED,
     HOOK_TIMEOUT,
     PIP,
     SYSTEMCTL,
@@ -30,12 +32,15 @@ from updater.executor import (
     _assert_https_remote,
     _resolve_component_pip,
     _run,
+    apt_autoclean,
     apt_autoremove,
+    apt_preflight,
     apt_update,
     apt_upgrade,
     check_apt_status,
     check_git_status,
     classify_apt_error,
+    clear_boot_git_locks,
     disable_service,
     enable_service,
     clock_trusted,
@@ -45,20 +50,25 @@ from updater.executor import (
     git_checkout,
     git_clone,
     git_commit_exists,
+    git_config_origin_url,
+    git_export_stash_backup,
     git_fetch,
     git_get_current_branch,
     git_get_hash,
     git_has_corruption,
     git_is_ancestor,
     git_is_network_error,
+    git_partial_filter,
     git_pull,
     git_ref_hash,
     git_remote_reachable,
     git_repair,
     git_reset_to_hash,
     git_show_file,
+    git_stash_backup,
     git_tree_has_path,
     git_untracked_paths,
+    heal_dpkg,
     is_git_repo,
     is_service_active,
     klipper_printing,
@@ -67,6 +77,7 @@ from updater.executor import (
     purge_pycache,
     reboot_required,
     reclaim_disk,
+    repair_git_files,
     restart_service,
     restart_service_noblock,
     run_hook,
@@ -2093,7 +2104,9 @@ class UpdateService:
                 self._log.error("reconcile: %s in-flight prev_hash invalid", name)
                 continue
             async with self._git_lock:
-                if await git_get_hash(comp.path) == prev_hash:
+                # A repaired ref may point at prev_hash over a half-written tree.
+                repaired = await self._repair_git_files(comp)
+                if not repaired and await git_get_hash(comp.path) == prev_hash:
                     continue
                 rok, _ = await git_reset_to_hash(comp.path, prev_hash)
                 self._history("boot_rollback", name, ok=rok, reverted_to=prev_hash[:12])
@@ -2145,9 +2158,14 @@ class UpdateService:
         if c.path is None:
             return False
         async with self._git_lock:
+            if cleared := await asyncio.to_thread(clear_boot_git_locks, c.path):
+                self._history("repair", c.name, detail="+".join(cleared))
             if await git_get_hash(c.path) != "":
                 return False
             self._log.warning("reconcile: %s HEAD unreadable - repairing", c.name)
+            # Offline first: a garbage HEAD or packed-refs needs no network.
+            if await self._repair_git_files(c) and await git_get_hash(c.path) != "":
+                return False
             ok, msg = await git_repair(c.path, c.branch)
             if ok and await git_get_hash(c.path) != "":
                 self._history("boot_repair", c.name, detail=msg[:80])
@@ -2349,10 +2367,16 @@ class UpdateService:
             return (False, "world-writable permissions")
 
         await _run([pip_path, "install", "--upgrade", "pip", "--quiet"], timeout=120.0)
+        cmd = [pip_path, "install", "-r", str(req), "--quiet"]
         # One aarch64 source build (no wheel) can exceed 120s on a Pi.
-        return await _run(
-            [pip_path, "install", "-r", str(req), "--quiet"], timeout=600.0
+        ok, out = await _run(cmd, timeout=600.0)
+        if ok or out.startswith("timed out"):
+            return ok, out
+        # A power cut can leave a truncated wheel in the cache that fails every install.
+        self._log.warning(
+            "%s: pip install failed, retrying without cache", component.name
         )
+        return await _run([*cmd, "--no-cache-dir"], timeout=600.0)
 
     async def _ping_while(
         self, coro, name: str, step: int, total: int, interval: float = 60.0
@@ -2393,6 +2417,46 @@ class UpdateService:
         self._cb("on_error", name, reason)
         self._cb("on_component_done", name, False)
         return False
+
+    async def _repair_git_files(self, component: ComponentConfig) -> list[str]:
+        """Offline git metadata repair with a history entry when something was fixed."""
+        fixed = await asyncio.to_thread(
+            repair_git_files, component.path, component.branch
+        )
+        if fixed:
+            self._history("repair", component.name, detail="+".join(fixed))
+        return fixed
+
+    async def _repair_or_reclone(self, component: ComponentConfig, hint: str) -> bool:
+        """Repair a corrupt repo, else reclone it; True if it is usable again."""
+        if component.path is None:
+            return False
+        rok, rmsg = await git_repair(component.path, component.branch, hint=hint)
+        if not rok and rmsg.startswith(DISK_FULL):
+            # A reclone needs the same room, so it would only fill the card.
+            self._log.error("%s: repair refused: %s", component.name, rmsg)
+            return False
+        if not rok:
+            self._log.warning("%s: repair failed (%s), recloning", component.name, rmsg)
+            if not await self._reclone_component(component):
+                return False
+            rmsg = "recloned"
+        self._history("repair", component.name, detail=rmsg[:80])
+        return True
+
+    async def _git_op_with_repair(
+        self,
+        component: ComponentConfig,
+        op: Callable[[], Awaitable[tuple[bool, str]]],
+    ) -> tuple[bool, str]:
+        """Run a git op; on object corruption repair or reclone once, then retry."""
+        ok, err = await op()
+        if ok or not await git_has_corruption(component.path, hint=err):
+            return (ok, err)
+        self._log.warning("%s: corrupt repo mid-update, repairing", component.name)
+        if not await self._repair_or_reclone(component, err):
+            return (ok, err)
+        return await op()
 
     def _history(self, event: str, name: str, **fields: object) -> None:
         """Append one event to the persistent update-history log (OBS-1)."""
@@ -2605,7 +2669,9 @@ class UpdateService:
         if not component.url:
             return False
         self._log.warning("%s: recloning from %s", component.name, component.url)
-        ok, err = await git_clone(component.url, tmp, component.branch)
+        # Keep a partial clone partial: a full reclone may not fit the SD card.
+        filter_spec = await git_partial_filter(component.path)
+        ok, err = await git_clone(component.url, tmp, component.branch, filter_spec)
         if not ok:
             await asyncio.to_thread(shutil.rmtree, tmp, ignore_errors=True)
             self._log.error("%s: reclone clone failed: %s", component.name, err)
@@ -2665,14 +2731,32 @@ class UpdateService:
         old = path.parent / f".{path.name}.reclone-old"
         for stale in (tmp, old):
             await asyncio.to_thread(shutil.rmtree, stale, ignore_errors=True)
-        if not await self._reclone_into_tmp(component, tmp):
+        source = await self._reclone_source(component)
+        if not await self._reclone_into_tmp(source, tmp):
             return False
+        # The swap deletes the old .git and the updater backup stash in it.
+        with contextlib.suppress(OSError):
+            await git_export_stash_backup(
+                path, _STATE_PATH.parent / f"{component.name}-backup.patch"
+            )
         if not await self._reclone_swap(component, path, tmp, old):
             return False
         self._component_pip_cache.pop(str(path), None)
-        self._history("reclone", component.name, url=component.url)
+        self._history("reclone", component.name, url=source.url)
         self._log.warning("%s: recloned successfully", component.name)
         return True
+
+    @staticmethod
+    async def _reclone_source(component: ComponentConfig) -> ComponentConfig:
+        """Re-point a reclone at the repo's own https origin so it keeps its fork."""
+        path = component.path
+        if path is None or not is_git_repo(path):
+            return component
+        # Read the file itself: get-url on a broken .git returns a parent repo's origin.
+        origin = await git_config_origin_url(path)
+        if not origin.startswith("https://"):
+            return component
+        return dataclasses.replace(component, url=origin)
 
     @staticmethod
     async def _stage_remote_ref(component: ComponentConfig) -> str:
@@ -2703,12 +2787,7 @@ class UpdateService:
                         return (False, CLOCK_UNSYNCED)
                     return (False, "network")
                 self._log.warning("%s: corrupt repo, repairing", component.name)
-                rok, rmsg = await git_repair(component.path)
-                if rok:
-                    self._history("repair", component.name, detail=rmsg[:80])
-                elif await self._reclone_component(component):
-                    self._history("repair", component.name, detail="recloned")
-                else:
+                if not await self._repair_or_reclone(component, error):
                     return (False, "corrupt")
         return None
 
@@ -2737,16 +2816,26 @@ class UpdateService:
         """Checkout target branch, then hard-reset to the guarded tip / version-pin / soft-pull."""
         if component.path is None:
             return (False, "path not found")
+        hard = component.reset_mode == "hard"
+        if hard:
+            # checkout -f and reset --hard both discard tracked edits: keep them as a stash.
+            await git_stash_backup(component.path)
         if component.branch:
-            force = component.reset_mode == "hard"
-            ok, err = await git_checkout(component.path, component.branch, force=force)
+            ok, err = await self._git_op_with_repair(
+                component,
+                functools.partial(
+                    git_checkout, component.path, component.branch, force=hard
+                ),
+            )
             if not ok:
                 self._log.error("%s: git_checkout failed: %s", component.name, err)
                 return (False, "branch")
 
-        if component.reset_mode == "hard":
+        if hard:
             ok, err = (
-                await git_reset_to_hash(component.path, tip)
+                await self._git_op_with_repair(
+                    component, functools.partial(git_reset_to_hash, component.path, tip)
+                )
                 if tip
                 else (False, "remote tip unresolved")
             )
@@ -2757,7 +2846,10 @@ class UpdateService:
                 return (False, "reset")
 
         if component.version:
-            ok, err = await git_reset_to_hash(component.path, component.version)
+            ok, err = await self._git_op_with_repair(
+                component,
+                functools.partial(git_reset_to_hash, component.path, component.version),
+            )
             if not ok:
                 self._log.error("%s: version pin failed: %s", component.name, err)
                 return (False, "version")
@@ -2836,6 +2928,7 @@ class UpdateService:
             return self._cb_error_done(
                 component.name, "not a git repository - reinstall required"
             )
+        await self._repair_git_files(component)
         return None
 
     async def _prepare_rollback_point(
@@ -3020,7 +3113,11 @@ class UpdateService:
 
     def _apt_failed(self, err: str) -> None:
         """Open the apt breaker, classifying the failure as permanent or transient."""
-        self._apt_backoff.trip(permanent=classify_apt_error(err) == "permanent")
+        kind = classify_apt_error(err)
+        if kind == "busy":
+            self._log.info("apt busy (lock held by another apt); no cooldown")
+            return
+        self._apt_backoff.trip(permanent=kind == "permanent")
 
     async def _run_apt_update(self, component: ComponentConfig) -> bool:
         """Refresh + upgrade apt packages under the apt lock (system component update path)."""
@@ -3051,6 +3148,14 @@ class UpdateService:
             self._apt_list_time = time.monotonic()
             self._cb("on_step", component.name, 1, 2)
 
+            # Before the snapshot: restoring it must keep the kernel holds.
+            ok, err = await apt_preflight()
+            if not ok:
+                self._log.error("apt preflight failed: %s", err)
+                self._apt_failed(err)
+                _apt_cache.unlink(missing_ok=True)
+                return self._cb_error_done(component.name, "upgrade")
+
             snapshot_ok, snapshot_path = await _apt_snapshot_packages()
             if snapshot_ok:
                 self._log.debug("apt package snapshot created: %s", snapshot_path)
@@ -3062,6 +3167,12 @@ class UpdateService:
                 self._log.error("apt_upgrade failed: %s", err)
                 self._apt_failed(err)
                 _apt_cache.unlink(missing_ok=True)
+                # A lock refusal installed nothing, so there is nothing to repair.
+                if (
+                    err.startswith((APT_REFUSED, APT_NOT_RUN))
+                    or classify_apt_error(err) == "busy"
+                ):
+                    return self._cb_error_done(component.name, "upgrade")
                 rollback_ok, rollback_err = await _apt_get_fix_broken()
                 if rollback_ok:
                     self._log.info("apt-get -f install succeeded; state may be fixed")
@@ -3082,11 +3193,7 @@ class UpdateService:
                 return self._cb_error_done(component.name, "upgrade")
             self._cb("on_step", component.name, 2, 2)
 
-            autoremove_ok, autoremove_err = await apt_autoremove()
-            if not autoremove_ok:
-                self._log.warning(
-                    "apt autoremove failed (non-fatal): %s", autoremove_err
-                )
+            await self._apt_cleanup()
 
             self._cb("on_component_done", component.name, True)
             _apt_cache.unlink(missing_ok=True)
@@ -3264,6 +3371,11 @@ class UpdateService:
             self._apt_failed(err)
             return
         self._apt_list_time = time.monotonic()
+        ok, err = await apt_preflight()
+        if not ok:
+            self._log.warning("background apt preflight failed: %s", err)
+            self._apt_failed(err)
+            return
         # A silent kernel/firmware bump is exactly the brick the excludes prevent.
         exclude = tuple(
             pat for c in self._components if c.kind == "apt" for pat in c.apt_exclude
@@ -3277,11 +3389,27 @@ class UpdateService:
         # The sweep upgraded: drop the count cache or the UI keeps showing pending.
         _APT_STATUS_CACHE.unlink(missing_ok=True)
         self._log.info("background apt upgrade: packages done")
-        autoremove_ok, autoremove_err = await apt_autoremove()
-        if not autoremove_ok:
-            self._log.warning(
-                "background apt autoremove failed (non-fatal): %s", autoremove_err
-            )
+        await self._apt_cleanup()
+
+    async def _apt_cleanup(self) -> None:
+        """Autoremove orphans and autoclean stale .debs after an upgrade; both non-fatal."""
+        for what, step in (
+            ("autoremove", apt_autoremove),
+            ("autoclean", apt_autoclean),
+        ):
+            ok, err = await step()
+            if not ok:
+                self._log.warning("apt %s failed (non-fatal): %s", what, err)
+
+    async def heal_dpkg_at_boot(self) -> None:
+        """Finish a dpkg run a power cut interrupted, so the next upgrade is not refused."""
+        async with self._apt_lock:
+            if await klipper_printing():
+                self._log.info("boot dpkg heal skipped: printer is printing")
+                return
+            ok, out = await heal_dpkg()
+            if not ok:
+                self._log.error("boot dpkg heal failed: %s", out)
 
     def _cb(self, method: str, *args: object) -> None:
         """Dispatch a callback method; log and continue on any exception."""

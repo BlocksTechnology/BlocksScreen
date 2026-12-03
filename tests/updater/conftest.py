@@ -54,6 +54,8 @@ def hermetic_home(tmp_path, monkeypatch):
     run = home / ".cache" / "blockscreen"
     run.mkdir(parents=True)
     monkeypatch.setattr(locking, "_runtime_dir", lambda: run)
+    # Components expand ~ at load time; under the real HOME update tests reset ~/klipper.
+    monkeypatch.setenv("HOME", str(home))
     for name, mod in list(sys.modules.items()):
         if name != "updater" and not name.startswith("updater."):
             continue
@@ -135,6 +137,21 @@ def disk():
         patch("updater.service.purge_pycache", MagicMock(return_value=0)) as purge,
     ):
         yield MagicMock(free=free, inodes=inodes, reclaim=reclaim, purge=purge)
+
+
+@pytest.fixture(autouse=True)
+def apt_host(tmp_path, monkeypatch):
+    """Host dpkg/apt state never leaks in; the service's preflight and cleanup pass."""
+    executor = importlib.import_module("updater.executor")
+    monkeypatch.setattr(executor, "_DPKG_UPDATES", tmp_path / "dpkg-updates")
+    monkeypatch.setattr(executor, "_APT_LISTS", tmp_path / "apt-lists")
+    ok = (True, "")
+    with (
+        patch("updater.service.apt_preflight", AsyncMock(return_value=ok)) as pre,
+        patch("updater.service.apt_autoclean", AsyncMock(return_value=ok)) as clean,
+        patch("updater.service.heal_dpkg", AsyncMock(return_value=ok)) as heal,
+    ):
+        yield MagicMock(preflight=pre, autoclean=clean, heal=heal)
 
 
 @pytest.fixture

@@ -346,6 +346,7 @@ bs_in_moonraker_cgroup() {
 # Files under scripts/ whose change owes an install-updater.sh run: the one list behind the stamp hash and post-merge's diff regex.
 BS_UPDATER_INSTALL_TRIGGERS=(
     install-updater.sh bs-apt-helper.sh
+    BlocksScreen.service BlocksScreen-xorg.service BlocksScreen-splash-holder.service
     BlocksScreen-updater.service BlocksScreen-bootstrap.service
     BlocksScreen-clock.service BlocksScreen-clock.timer
     com.blockscreen.Updater.conf com.blockscreen.Updater.service
@@ -472,33 +473,60 @@ bs_disable_overlapping_update_managers() {
     echo "[$tag] moonraker.conf: disabled Moonraker management of daemon-owned repos"
 }
 
+# Install a unit as a rendered regular file (BUG-24): a unit linked into the tree is masked by a torn checkout.
+# $1 = template, $2 = unit name, $3/$4/$5 = BS_DIR/BS_PRIMARY_HOME/BSENV values (empty = leave as is).
+# Returns 1 on an empty template or a failed write; sets BS_UNITS_CHANGED=1 when anything on disk changed.
+bs_install_unit() {
+    local src="$1" name="$2" bs_dir="${3:-}" home="${4:-}" venv="${5:-}"
+    local dir="${BS_UNIT_DIR:-/etc/systemd/system}" text want
+    local dst="$dir/$name" tmp="$dir/.$name.new.$$"
+    # An empty template is a torn checkout: installing it would mask the unit.
+    [ -s "$src" ] || return 1
+    text=$(<"$src")
+    if [ -n "$bs_dir" ]; then
+        # Units that located the tree through their own symlink get the path baked in.
+        text=${text//"\$(dirname \"\$(readlink -f /etc/systemd/system/$name)\")"/$bs_dir/scripts}
+        text=${text//BS_DIR/$bs_dir}
+    fi
+    [ -z "$home" ] || text=${text//BS_PRIMARY_HOME/$home}
+    [ -z "$venv" ] || text=${text//BSENV/$venv}
+    if [ -L "$dst" ] || [ "$(cat "$dst" 2>/dev/null)" != "$text" ]; then
+        # Hidden tmp: systemd never loads it; fsync before and after the rename so a cut keeps old or new.
+        printf '%s\n' "$text" | sudo tee "$tmp" >/dev/null && sudo chmod 0644 "$tmp" \
+            && sudo sync "$tmp" && sudo mv -Tf "$tmp" "$dst" && sudo sync "$dir" || {
+            sudo rm -f "$tmp" 2>/dev/null
+            return 1
+        }
+        BS_UNITS_CHANGED=1
+        echo "[bs-common] installed $name"
+    fi
+    # Enable links made while the unit was linked still point into the tree; swap each atomically.
+    for want in "$dir"/*.wants/"$name" "$dir"/*.requires/"$name"; do
+        [ -L "$want" ] && [ "$(readlink "$want")" != "$dst" ] || continue
+        sudo ln -sfn "$dst" "${want%/*}/.$name.new" &&
+            sudo mv -Tf "${want%/*}/.$name.new" "$want" || return 1
+        BS_UNITS_CHANGED=1
+    done
+    return 0
+}
+
 # Sync repo unit files → /etc/systemd/system, reload on change, ensure X.Org is
 # enabled+running. Idempotent. $1 = repo scripts dir, $2 = log tag.
 bs_sync_service_files() {
-    local src_dir="$1" tag="${2:-bs-common}" need_reload=false
-    _bs_sync_one() {
-        local src="$1" dst="$2"
-        # An empty source is a torn checkout: installing it would disable the unit.
-        [ -s "$src" ] || return 0
-        if ! diff -q "$dst" "$src" >/dev/null 2>&1; then
-            # Atomic install: a truncated BlocksScreen.service unit cannot self-heal.
-            sudo cp "$src" "${dst}.new" && sudo mv -Tf "${dst}.new" "$dst" \
-                && echo "[$tag] updated $(basename "$dst")" || true
-            need_reload=true
-        fi
-    }
-    # Never clobber the symlink install-updater.sh creates for BlocksScreen.service.
-    [[ -L /etc/systemd/system/BlocksScreen.service ]] ||
-        _bs_sync_one "$src_dir/BlocksScreen.service" /etc/systemd/system/BlocksScreen.service
-    _bs_sync_one "$src_dir/BlocksScreen-xorg.service" /etc/systemd/system/BlocksScreen-xorg.service
-    _bs_sync_one "$src_dir/BlocksScreen-splash-holder.service" /etc/systemd/system/BlocksScreen-splash-holder.service
-    if $need_reload; then
+    local src_dir="$1" tag="${2:-bs-common}" unit
+    local BS_UNITS_CHANGED=0 dir="${BS_UNIT_DIR:-/etc/systemd/system}"
+    for unit in BlocksScreen.service BlocksScreen-xorg.service BlocksScreen-splash-holder.service; do
+        # A missing or empty template keeps the installed unit.
+        [ -s "$src_dir/$unit" ] || continue
+        bs_install_unit "$src_dir/$unit" "$unit" || echo "[$tag] could not install $unit"
+    done
+    if [ "$BS_UNITS_CHANGED" = 1 ]; then
         sudo systemctl daemon-reload || true
         # reenable to refresh the WantedBy symlink (e.g. multi-user → sysinit target)
-        [ -f /etc/systemd/system/BlocksScreen-splash-holder.service ] &&
+        [ -f "$dir"/BlocksScreen-splash-holder.service ] &&
             sudo systemctl reenable BlocksScreen-splash-holder.service 2>/dev/null || true
     fi
-    if [ -f /etc/systemd/system/BlocksScreen-xorg.service ]; then
+    if [ -f "$dir"/BlocksScreen-xorg.service ]; then
         systemctl is-enabled --quiet BlocksScreen-xorg.service 2>/dev/null ||
             sudo systemctl enable BlocksScreen-xorg.service 2>/dev/null || true
         systemctl is-active --quiet BlocksScreen-xorg.service ||

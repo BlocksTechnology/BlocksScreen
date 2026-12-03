@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 import pytest
 
 import updater.service as updater_service
+from updater.executor import APT_NOT_RUN, APT_REFUSED
 from updater.models import CLOCK_UNSYNCED, DISK_FULL, ComponentConfig, ComponentStatus
 from updater.service import LoggingCallback, UpdateService
 
@@ -93,6 +94,18 @@ class TestBackoff:
         svc = UpdateService()
         assert isinstance(svc._apt_backoff, updater_service._Backoff)
         assert svc._fetch_backoff == {}
+
+    @pytest.mark.parametrize(
+        ("err", "cooling"),
+        [
+            ("E: Could not get lock /var/lib/apt/lists/lock. It is held by 42", False),
+            ("E: Failed to fetch http://deb.debian.org Temporary failure", True),
+        ],
+    )
+    def test_apt_lock_contention_does_not_open_breaker(self, err, cooling):
+        svc = UpdateService()
+        svc._apt_failed(err)
+        assert svc._apt_backoff.cooling_down() is cooling
 
     def test_fetch_retry_in_waits_for_the_soonest_wave(self):
         """None when healthy, else the end of the soonest jittered wave, never a later one."""
@@ -920,6 +933,69 @@ class TestAptUpdate:
         cb.on_error.assert_called_once_with("system", "cancelled")
         cb.on_component_done.assert_called_once_with("system", False)
         cb.on_rollback.assert_not_called()
+
+    @staticmethod
+    def _apt_steps(stack: ExitStack, upgrade: tuple[bool, str]) -> MagicMock:
+        """Patch every apt step onto one parent mock so call order is visible."""
+        steps = MagicMock()
+        for name, ret in (
+            ("apt_update", (True, "")),
+            ("apt_preflight", (True, "")),
+            ("_apt_snapshot_packages", (True, "/tmp/snap")),
+            ("apt_upgrade", upgrade),
+            ("_apt_get_fix_broken", (True, "")),
+            ("_apt_restore_packages", (True, "")),
+            ("apt_autoremove", (True, "")),
+            ("apt_autoclean", (True, "")),
+        ):
+            mock = stack.enter_context(
+                patch(f"updater.service.{name}", AsyncMock(return_value=ret))
+            )
+            steps.attach_mock(mock, name)
+        return steps
+
+    @pytest.mark.asyncio
+    async def test_preflight_before_snapshot_and_cleanup_after(self):
+        with ExitStack() as stack:
+            steps = self._apt_steps(stack, (True, ""))
+            assert await UpdateService().update_component("system") is True
+        assert [c[0] for c in steps.mock_calls] == [
+            "apt_update",
+            "apt_preflight",
+            "_apt_snapshot_packages",
+            "apt_upgrade",
+            "apt_autoremove",
+            "apt_autoclean",
+        ]
+
+    @pytest.mark.parametrize(
+        ("err", "repaired"),
+        [
+            (f"{APT_REFUSED}upgrade would install excluded linux-image-rpi-v8", False),
+            (f"{APT_NOT_RUN}download failed: E: Failed to fetch", False),
+            ("E: Could not get lock /var/lib/dpkg/lock-frontend", False),
+            ("E: Sub-process /usr/bin/dpkg returned an error code (1)", True),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_repair_only_after_dpkg_ran(self, err, repaired):
+        # Nothing was installed on a refusal or failed download: no repair to run.
+        with ExitStack() as stack:
+            steps = self._apt_steps(stack, (False, err))
+            assert await UpdateService().update_component("system") is False
+        assert steps._apt_get_fix_broken.await_count == repaired
+        assert steps._apt_restore_packages.await_count == repaired
+
+    @pytest.mark.asyncio
+    async def test_failed_preflight_stops_before_snapshot(self):
+        cb = MagicMock()
+        with ExitStack() as stack:
+            steps = self._apt_steps(stack, (True, ""))
+            steps.apt_preflight.return_value = (False, f"{APT_REFUSED}non-bookworm")
+            assert await UpdateService(callback=cb).update_component("system") is False
+        cb.on_error.assert_called_once_with("system", "upgrade")
+        cb.on_rollback.assert_not_called()
+        assert [c[0] for c in steps.mock_calls] == ["apt_update", "apt_preflight"]
 
 
 class TestUpdateAll:
@@ -2050,6 +2126,29 @@ class TestInstallDependencies:
         assert install_cmd[0] == venv_pip
         assert "-r" in install_cmd
 
+    @pytest.mark.parametrize(
+        ("failure", "retried"),
+        [("ERROR: THESE PACKAGES DO NOT MATCH THE HASHES", True), ("timed out", False)],
+    )
+    @pytest.mark.asyncio
+    async def test_retries_without_cache_unless_timed_out(
+        self, tmp_path, failure, retried
+    ):
+        # A power cut can leave a truncated wheel in the pip cache.
+        (tmp_path / "requirements.txt").write_text("requests\n")
+        component = ComponentConfig(name="mycomp", kind="git", path=tmp_path)
+        run = AsyncMock(side_effect=[(True, ""), (False, failure), (True, "")])
+        with (
+            patch(
+                "updater.service._resolve_component_pip",
+                return_value=str(tmp_path / "env" / "bin" / "pip"),
+            ),
+            patch("updater.service._run", run),
+        ):
+            ok, _ = await UpdateService()._install_dependencies(component)
+        assert ok is retried
+        assert ("--no-cache-dir" in run.call_args.args[0]) is retried
+
 
 class TestCorruptionDuringUpdate:
     """The single Update button heals a corrupt repo via the fetch-failure path."""
@@ -3061,7 +3160,7 @@ class TestReclone:
         )
 
     @staticmethod
-    def _fake_clone(url, dest, branch):
+    def _fake_clone(url, dest, branch, filter_spec=""):
         Path(dest).mkdir()
         (Path(dest) / ".git").mkdir()
         (Path(dest) / "fresh").write_text("y")
@@ -4167,6 +4266,7 @@ class TestInflightClearedOnEarlyReturn:
             patch("updater.service.git_get_current_branch", return_value="master"),
             patch("updater.service.git_checkout", return_value=(True, "")),
             patch("updater.service.git_reset_to_hash", side_effect=fake_reset),
+            patch("updater.service.git_has_corruption", return_value=False),
             patch("updater.service.restart_service", return_value=(True, "")),
             patch("updater.service.wait_for_service_active", return_value=True),
             patch(
@@ -4354,6 +4454,25 @@ class TestBackgroundAptUpgrade:
             await UpdateService().background_apt_upgrade()
         mock_update.assert_not_called()
 
+    @pytest.mark.asyncio
+    async def test_failed_preflight_skips_upgrade(self, apt_host):
+        apt_host.preflight.return_value = (False, f"{APT_REFUSED}non-bookworm")
+        with (
+            patch("updater.service.apt_update", return_value=(True, "")),
+            patch("updater.service.apt_upgrade", AsyncMock()) as mock_up,
+        ):
+            await UpdateService().background_apt_upgrade()
+        mock_up.assert_not_called()
+
+
+class TestBootDpkgHeal:
+    @pytest.mark.parametrize("busy", [False, True])
+    @pytest.mark.asyncio
+    async def test_heals_unless_printing(self, apt_host, printing, busy):
+        printing.return_value = busy
+        await UpdateService().heal_dpkg_at_boot()
+        assert apt_host.heal.await_count == (not busy)
+
 
 class TestReviewHardeningFixes:
     """Regressions for the 2026-07 pre-main review fixes."""
@@ -4495,7 +4614,7 @@ class TestReviewHardeningFixes:
         svc = UpdateService()
         svc._component_pip_cache[str(comp.path)] = "/stale/.venv/bin/pip"
 
-        async def fake_clone(url, dest, branch):
+        async def fake_clone(url, dest, branch, filter_spec=""):
             Path(dest).mkdir()
             (Path(dest) / ".git").mkdir()
             return (True, "")
@@ -4924,3 +5043,210 @@ class TestDiskFull:
             svc._components = self._comps(tmp_path)
             assert await svc.update_component("BlocksScreen") is False
         m_git.assert_not_called()
+
+
+class TestGitSelfHeal:
+    """BUG-15/16/17, GAP-9, OBS-7, OBS-18: git faults heal inside the press or boot."""
+
+    _CORRUPT = "error: inflate: data stream error (incorrect header check)"
+
+    def _comp(self, tmp_path: Path, **kw) -> ComponentConfig:
+        path = tmp_path / "klipper"
+        path.mkdir()
+        return ComponentConfig(
+            name="klipper", kind="git", path=path, branch="master", **kw
+        )
+
+    def _svc(self, tmp_path: Path, comp: ComponentConfig) -> UpdateService:
+        svc = UpdateService()
+        svc._components = [comp]
+        svc._history_path = tmp_path / "history.jsonl"
+        return svc
+
+    def _events(self, svc: UpdateService) -> list[tuple[str, str]]:
+        lines = svc._history_path.read_text().splitlines()
+        return [(e["event"], e.get("detail", "")) for e in map(json.loads, lines)]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("repair", "reclone", "ok", "events"),
+        [
+            ((True, "repaired"), False, True, [("repair", "repaired")]),
+            ((False, "still corrupt"), True, True, [("repair", "recloned")]),
+            ((False, "still corrupt"), False, False, []),
+            ((False, f"{DISK_FULL}: no room"), True, False, []),
+        ],
+    )
+    async def test_corrupt_op_repairs_or_reclones_then_retries(
+        self, tmp_path, repair, reclone, ok, events
+    ):
+        comp = self._comp(tmp_path)
+        svc = self._svc(tmp_path, comp)
+        op = AsyncMock(side_effect=[(False, self._CORRUPT), (True, "")])
+        with (
+            patch("updater.service.git_has_corruption", AsyncMock(return_value=True)),
+            patch("updater.service.git_repair", AsyncMock(return_value=repair)) as rep,
+            patch.object(
+                svc, "_reclone_component", AsyncMock(return_value=reclone)
+            ) as rec,
+        ):
+            res, _ = await svc._git_op_with_repair(comp, op)
+        assert res is ok
+        # A full card skips the reclone, which needs the same room.
+        recloned = not repair[0] and not repair[1].startswith(DISK_FULL)
+        assert rec.await_count == int(recloned)
+        assert op.await_count == (2 if ok else 1)
+        rep.assert_awaited_once_with(comp.path, "master", hint=self._CORRUPT)
+        assert (self._events(svc) if events else []) == events
+
+    @pytest.mark.asyncio
+    async def test_non_corrupt_failure_is_returned_untouched(self, tmp_path):
+        comp = self._comp(tmp_path)
+        svc = self._svc(tmp_path, comp)
+        op = AsyncMock(return_value=(False, "would be overwritten by checkout"))
+        with (
+            patch("updater.service.git_has_corruption", AsyncMock(return_value=False)),
+            patch("updater.service.git_repair", AsyncMock()) as rep,
+        ):
+            assert await svc._git_op_with_repair(comp, op) == (
+                False,
+                "would be overwritten by checkout",
+            )
+        rep.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_hard_mode_backs_up_edits_before_checkout_and_reset(self, tmp_path):
+        comp = self._comp(tmp_path, reset_mode="hard")
+        svc = self._svc(tmp_path, comp)
+        order = MagicMock()
+        with (
+            patch("updater.service.git_stash_backup", AsyncMock(return_value="")) as b,
+            patch(
+                "updater.service.git_checkout", AsyncMock(return_value=(True, ""))
+            ) as co,
+            patch(
+                "updater.service.git_reset_to_hash", AsyncMock(return_value=(True, ""))
+            ) as rs,
+        ):
+            order.attach_mock(b, "backup")
+            order.attach_mock(co, "checkout")
+            order.attach_mock(rs, "reset")
+            assert await svc._stage_apply_ref(comp, "a" * 40) == (True, "")
+        assert [c[0] for c in order.mock_calls] == ["backup", "checkout", "reset"]
+        co.assert_awaited_once_with(comp.path, "master", force=True)
+
+    @pytest.mark.asyncio
+    async def test_boot_fixes_garbage_head_offline_without_fetch(self, tmp_path):
+        comp = self._comp(tmp_path)
+        svc = self._svc(tmp_path, comp)
+        with (
+            patch(
+                "updater.service.git_get_hash", AsyncMock(side_effect=["", "a" * 40])
+            ),
+            patch("updater.service.repair_git_files", return_value=["HEAD"]),
+            patch("updater.service.git_repair", AsyncMock()) as rep,
+        ):
+            assert await svc._boot_repair_component(comp) is False
+        rep.assert_not_awaited()
+        assert self._events(svc) == [("repair", "HEAD")]
+
+    @pytest.mark.asyncio
+    async def test_boot_clears_stranded_locks_on_a_healthy_repo(self, tmp_path):
+        comp = self._comp(tmp_path)
+        svc = self._svc(tmp_path, comp)
+        with (
+            patch("updater.service.clear_boot_git_locks", return_value=["index.lock"]),
+            patch("updater.service.git_get_hash", AsyncMock(return_value="a" * 40)),
+        ):
+            assert await svc._boot_repair_component(comp) is False
+        assert self._events(svc) == [("repair", "index.lock")]
+
+    @pytest.mark.asyncio
+    async def test_boot_revert_resets_the_tree_after_a_ref_repair(self, tmp_path):
+        comp = self._comp(tmp_path)
+        svc = self._svc(tmp_path, comp)
+        svc._inflight_path = tmp_path / "inflight.json"
+        svc._write_inflight({"klipper": "a" * 40})
+        with (
+            patch("updater.service.repair_git_files", return_value=["ref"]) as fix,
+            patch("updater.service.git_get_hash", AsyncMock(return_value="a" * 40)),
+            patch(
+                "updater.service.git_reset_to_hash", AsyncMock(return_value=(True, ""))
+            ) as rs,
+        ):
+            await svc._revert_inflight()
+        fix.assert_called_once_with(comp.path, "master")
+        rs.assert_awaited_once_with(comp.path, "a" * 40)
+        assert svc._read_inflight() == {}
+
+    @pytest.mark.asyncio
+    async def test_reclone_keeps_the_partial_clone_filter(self, tmp_path):
+        comp = self._comp(tmp_path, url="https://github.com/test/klipper")
+        svc = self._svc(tmp_path, comp)
+        with (
+            patch(
+                "updater.service.git_partial_filter",
+                AsyncMock(return_value="blob:none"),
+            ),
+            patch(
+                "updater.service.git_clone", AsyncMock(return_value=(True, ""))
+            ) as clone,
+        ):
+            assert await svc._reclone_into_tmp(comp, tmp_path / "tmp") is True
+        clone.assert_awaited_once_with(
+            comp.url, tmp_path / "tmp", "master", "blob:none"
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("has_git", "origin", "expected"),
+        [
+            (
+                True,
+                "https://github.com/fork/klipper",
+                "https://github.com/fork/klipper",
+            ),
+            (True, "", "https://github.com/test/klipper"),
+            (
+                True,
+                "git@github.com:fork/klipper.git",
+                "https://github.com/test/klipper",
+            ),
+            (
+                False,
+                "https://github.com/fork/klipper",
+                "https://github.com/test/klipper",
+            ),
+        ],
+    )
+    async def test_reclone_source_prefers_the_https_origin(
+        self, tmp_path, has_git, origin, expected
+    ):
+        comp = self._comp(tmp_path, url="https://github.com/test/klipper")
+        if has_git:
+            (comp.path / ".git").mkdir()
+        with patch(
+            "updater.service.git_config_origin_url", AsyncMock(return_value=origin)
+        ) as get_url:
+            source = await UpdateService._reclone_source(comp)
+        assert (source.url, source.path) == (expected, comp.path)
+        assert get_url.await_count == int(has_git)
+
+    @pytest.mark.asyncio
+    async def test_reclone_clones_and_records_the_origin_url(self, tmp_path):
+        comp = self._comp(tmp_path, url="https://github.com/test/klipper")
+        (comp.path / ".git").mkdir()
+        svc = self._svc(tmp_path, comp)
+        fork = "https://github.com/fork/klipper"
+        with (
+            patch(
+                "updater.service.git_config_origin_url", AsyncMock(return_value=fork)
+            ),
+            patch("updater.service.git_export_stash_backup", AsyncMock()),
+            patch.object(svc, "_reclone_into_tmp", AsyncMock(return_value=True)) as rc,
+            patch.object(svc, "_reclone_swap", AsyncMock(return_value=True)),
+        ):
+            assert await svc._reclone_component(comp) is True
+        assert rc.await_args.args[0].url == fork
+        event = json.loads(svc._history_path.read_text().splitlines()[-1])
+        assert (event["event"], event["url"]) == ("reclone", fork)
