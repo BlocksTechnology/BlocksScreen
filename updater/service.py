@@ -54,6 +54,7 @@ from updater.executor import (
     git_pull,
     git_ref_hash,
     git_remote_reachable,
+    git_remote_url,
     git_repair,
     git_reset_to_hash,
     git_show_file,
@@ -2506,7 +2507,8 @@ class UpdateService:
         old = path.parent / f".{path.name}.reclone-old"
         for stale in (tmp, old):
             await asyncio.to_thread(shutil.rmtree, stale, ignore_errors=True)
-        if not await self._reclone_into_tmp(component, tmp):
+        source = await self._reclone_source(component)
+        if not await self._reclone_into_tmp(source, tmp):
             return False
         # The swap deletes the old .git and the updater backup stash in it.
         with contextlib.suppress(OSError):
@@ -2516,9 +2518,21 @@ class UpdateService:
         if not await self._reclone_swap(component, path, tmp, old):
             return False
         self._component_pip_cache.pop(str(path), None)
-        self._history("reclone", component.name, url=component.url)
+        self._history("reclone", component.name, url=source.url)
         self._log.warning("%s: recloned successfully", component.name)
         return True
+
+    @staticmethod
+    async def _reclone_source(component: ComponentConfig) -> ComponentConfig:
+        """Re-point a reclone at the repo's own https origin so it keeps its fork."""
+        path = component.path
+        # Without a .git entry git walks up and would read a parent repo's origin.
+        if path is None or not is_git_repo(path):
+            return component
+        origin = await git_remote_url(path)
+        if not origin.startswith("https://"):
+            return component
+        return dataclasses.replace(component, url=origin)
 
     @staticmethod
     async def _stage_remote_ref(component: ComponentConfig) -> str:

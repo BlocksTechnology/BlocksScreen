@@ -4966,3 +4966,55 @@ class TestGitSelfHeal:
         clone.assert_awaited_once_with(
             comp.url, tmp_path / "tmp", "master", "blob:none"
         )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("has_git", "origin", "expected"),
+        [
+            (
+                True,
+                "https://github.com/fork/klipper",
+                "https://github.com/fork/klipper",
+            ),
+            (True, "", "https://github.com/test/klipper"),
+            (
+                True,
+                "git@github.com:fork/klipper.git",
+                "https://github.com/test/klipper",
+            ),
+            (
+                False,
+                "https://github.com/fork/klipper",
+                "https://github.com/test/klipper",
+            ),
+        ],
+    )
+    async def test_reclone_source_prefers_the_https_origin(
+        self, tmp_path, has_git, origin, expected
+    ):
+        comp = self._comp(tmp_path, url="https://github.com/test/klipper")
+        if has_git:
+            (comp.path / ".git").mkdir()
+        with patch(
+            "updater.service.git_remote_url", AsyncMock(return_value=origin)
+        ) as get_url:
+            source = await UpdateService._reclone_source(comp)
+        assert (source.url, source.path) == (expected, comp.path)
+        assert get_url.await_count == int(has_git)
+
+    @pytest.mark.asyncio
+    async def test_reclone_clones_and_records_the_origin_url(self, tmp_path):
+        comp = self._comp(tmp_path, url="https://github.com/test/klipper")
+        (comp.path / ".git").mkdir()
+        svc = self._svc(tmp_path, comp)
+        fork = "https://github.com/fork/klipper"
+        with (
+            patch("updater.service.git_remote_url", AsyncMock(return_value=fork)),
+            patch("updater.service.git_export_stash_backup", AsyncMock()),
+            patch.object(svc, "_reclone_into_tmp", AsyncMock(return_value=True)) as rc,
+            patch.object(svc, "_reclone_swap", AsyncMock(return_value=True)),
+        ):
+            assert await svc._reclone_component(comp) is True
+        assert rc.await_args.args[0].url == fork
+        event = json.loads(svc._history_path.read_text().splitlines()[-1])
+        assert (event["event"], event["url"]) == ("reclone", fork)
