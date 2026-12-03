@@ -46,6 +46,10 @@ def _compact_version(describe: str) -> str:
     return _DESCRIBE_SUFFIX.sub(r"+\1", describe)
 
 
+# The updater's reason for refusing a crash-looped release; retrying cannot help.
+_REFUSED_CRASHED = "refusing a release that crashed on this printer"
+
+
 class UpdatePage(QtWidgets.QWidget):
     request_update: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
         str, name="request-update"
@@ -742,7 +746,9 @@ class UpdatePage(QtWidgets.QWidget):
         _log.warning("update error: %s: %s", name, reason)
         self._show_toast(
             self._error_text(name, reason),
-            level="warning" if reason == "cancelled" else "error",
+            level="warning"
+            if reason == "cancelled" or reason.startswith(_REFUSED_CRASHED)
+            else "error",
         )
 
     @staticmethod
@@ -754,6 +760,11 @@ class UpdatePage(QtWidgets.QWidget):
             )
         if reason == "cancelled":
             return f"{name} update cancelled."
+        if reason.startswith(_REFUSED_CRASHED):
+            return (
+                f"{name}: this release crashed on this printer. "
+                "Waiting for a fixed release."
+            )
         if reason.startswith("network") or git_is_network_error(reason):
             return (
                 f"{name}: no connection to the update server. "

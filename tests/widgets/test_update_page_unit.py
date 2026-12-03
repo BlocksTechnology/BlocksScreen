@@ -107,6 +107,9 @@ def _make_status(**overrides: Any) -> ComponentStatus:
 _NET_ERR = "fatal: unable to access 'https://github.com/x/': Could not resolve host: github.com"
 
 
+_REFUSED = "refusing a release that crashed on this printer, waiting for a fix"
+
+
 class TestNeedsUpdate:
     def test_commits_behind(self, page):
         assert page._needs_update(_make_status(commits_behind=1)) is True
@@ -582,6 +585,7 @@ class TestErrorMessageActionability:
             (CLOCK_UNSYNCED, "The printer clock is not set."),
             ("cancelled", "klipper update cancelled."),
             ("prev_hash empty", "contact support@blockstec.com."),
+            (_REFUSED, "Waiting for a fixed release."),
         ],
     )
     def test_reason_maps_to_plain_text(self, page, reason, text):
@@ -589,6 +593,15 @@ class TestErrorMessageActionability:
         page.handle_error_occurred("klipper", reason)
         msg = page._show_toast.call_args[0][0]
         assert text in msg and (reason in text or reason not in msg)
+
+    @pytest.mark.parametrize(
+        ("reason", "level"),
+        [("cancelled", "warning"), (_REFUSED, "warning"), ("prev_hash empty", "error")],
+    )
+    def test_reason_sets_the_toast_level(self, page, reason, level):
+        page._show_toast = MagicMock()
+        page.handle_error_occurred("klipper", reason)
+        assert page._show_toast.call_args.kwargs["level"] == level
 
 
 class TestPrinterBusyRefusal:
