@@ -1,5 +1,7 @@
 """Gcode thumbnail/metadata parsing and loaders."""
 
+import pytest
+
 from BlocksScreen.lib.utils.gcode_loader import (
     GcodeMetadataLoader,
     ThumbnailLoader,
@@ -40,6 +42,30 @@ class TestParse:
         assert parse_embedded_thumbnail(b"; not a thumbnail\nG1 X0 Y0\n") is None
 
 
+class _LoaderFactory:
+    """Builds loaders and keeps them alive until drained."""
+
+    def __init__(self):
+        self.made = []
+
+    def __call__(self, cls, rest):
+        self.made.append(cls(rest))
+        return self.made[-1]
+
+    def drain(self):
+        """Wait for every pool; waitForDone releases the GIL the workers need to exit."""
+        for loader in self.made:
+            loader._pool.waitForDone()
+
+
+@pytest.fixture()
+def make_loader():
+    """Loader factory; a loader freed with a busy pool deadlocks on the GIL."""
+    factory = _LoaderFactory()
+    yield factory
+    factory.drain()
+
+
 class _FakeRest:
     def __init__(self, header):
         self._header = header
@@ -51,8 +77,10 @@ class _FakeRest:
 
 
 class TestLoader:
-    def test_emits_ready_with_decoded_image(self, qtbot):
-        loader = ThumbnailLoader(_FakeRest(_header(("thumbnail", 300, 300))))
+    def test_emits_ready_with_decoded_image(self, qtbot, make_loader):
+        loader = make_loader(
+            ThumbnailLoader, _FakeRest(_header(("thumbnail", 300, 300)))
+        )
         with qtbot.waitSignal(loader.ready, timeout=2000) as sig:
             loader.request_embedded("USB-X/cube.gcode")
         path, image = sig.args
@@ -60,14 +88,14 @@ class TestLoader:
         assert image is not None and not image.isNull()
         assert loader.cached("USB-X/cube.gcode") is not None
 
-    def test_no_thumbnail_does_not_emit(self, qtbot):
-        loader = ThumbnailLoader(_FakeRest(b"G1 X0 Y0\n"))
+    def test_no_thumbnail_does_not_emit(self, qtbot, make_loader):
+        loader = make_loader(ThumbnailLoader, _FakeRest(b"G1 X0 Y0\n"))
         with qtbot.assertNotEmitted(loader.ready, wait=300):
             loader.request_embedded("x.gcode")
 
-    def test_miss_is_cached_and_never_refetched(self, qtbot):
+    def test_miss_is_cached_and_never_refetched(self, qtbot, make_loader):
         rest = _FakeRest(b"G1 X0 Y0\n")
-        loader = ThumbnailLoader(rest)
+        loader = make_loader(ThumbnailLoader, rest)
         loader.request_embedded("x.gcode")
         qtbot.waitUntil(lambda: "x.gcode" in loader._cache, timeout=2000)
         with qtbot.assertNotEmitted(loader.ready, wait=100):
@@ -75,26 +103,26 @@ class TestLoader:
         assert rest.calls == 1
         assert loader.cached("x.gcode") is None
 
-    def test_unread_header_is_retried(self, qtbot):
+    def test_unread_header_is_retried(self, qtbot, make_loader):
         rest = _FakeRest(None)
-        loader = ThumbnailLoader(rest)
+        loader = make_loader(ThumbnailLoader, rest)
         for _ in range(2):
             loader.request_embedded("x.gcode")
             qtbot.waitUntil(lambda: not loader._inflight, timeout=2000)
         assert rest.calls == 2
         assert "x.gcode" not in loader._cache
 
-    def test_forget_is_scoped_to_the_path(self, qtbot):
-        loader = GcodeMetadataLoader(None)
+    def test_forget_is_scoped_to_the_path(self, qtbot, make_loader):
+        loader = make_loader(GcodeMetadataLoader, None)
         loader._cache.update({"USB-X/a.gcode": {}, "USB-XY/b.gcode": {}})
         loader._inflight.add("USB-X/c.gcode")
         loader.forget("USB-X")
         assert list(loader._cache) == ["USB-XY/b.gcode"]
         assert not loader._inflight
 
-    def test_forgotten_fetch_result_is_dropped(self, qtbot):
+    def test_forgotten_fetch_result_is_dropped(self, qtbot, make_loader):
         """A pulled drive's late result must not re-cache it."""
-        loader = GcodeMetadataLoader(None)
+        loader = make_loader(GcodeMetadataLoader, None)
         loader._inflight.add("USB-X/a.gcode")
         loader.forget("USB-X")
         with qtbot.assertNotEmitted(loader.ready):
@@ -127,9 +155,9 @@ class _FakeMetaRest:
 
 
 class TestMetadataLoader:
-    def test_emits_ready_with_parsed_metadata(self, qtbot):
+    def test_emits_ready_with_parsed_metadata(self, qtbot, make_loader):
         """The subclass keeps its dict-typed ready signal."""
-        loader = GcodeMetadataLoader(_FakeMetaRest())
+        loader = make_loader(GcodeMetadataLoader, _FakeMetaRest())
         with qtbot.waitSignal(loader.ready, timeout=2000) as sig:
             loader.request("USB-X/cube.gcode")
         path, meta = sig.args
@@ -137,10 +165,10 @@ class TestMetadataLoader:
         assert meta["estimated_time"] == 4802
         assert loader.cached("USB-X/cube.gcode") == meta
 
-    def test_metadata_miss_is_cached(self, qtbot):
+    def test_metadata_miss_is_cached(self, qtbot, make_loader):
         """Parsed once, not on every list rebuild."""
         rest = _EmptyMetaRest()
-        loader = GcodeMetadataLoader(rest)
+        loader = make_loader(GcodeMetadataLoader, rest)
         loader.request("x.gcode")
         qtbot.waitUntil(lambda: "x.gcode" in loader._cache, timeout=2000)
         with qtbot.assertNotEmitted(loader.ready, wait=100):
