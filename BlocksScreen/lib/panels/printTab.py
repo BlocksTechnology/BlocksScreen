@@ -668,6 +668,10 @@ class PrintTab(QtWidgets.QStackedWidget):
             self.BasePopup_z_offset.accepted.disconnect(self.update_configuration_file)
         except (RuntimeError, TypeError):
             pass
+        if self._print_state in ("printing", "paused"):
+            logger.warning("Z-offset save refused: a print is running")
+            self.save_config_btn.setVisible(True)
+            return
         self.run_gcode_signal.emit(
             f"SET_GCODE_OFFSET Z={self._pending_save_offset:.3f} MOVE=0"
         )
