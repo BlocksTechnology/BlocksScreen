@@ -439,7 +439,7 @@ def test_clock_units_are_wired() -> None:
 
 @pytest.mark.parametrize("present", [True, False], ids=["script", "rolled-back"])
 def test_unit_execstart_tolerates_missing_script(tmp_path: Path, present: bool) -> None:
-    """OBS-22: the unit runs the tree script, and exits 0 once a rollback removed it."""
+    """The unit runs the tree script, and exits 0 once a rollback removed it."""
     unit = (_ROOT / "scripts" / "BlocksScreen-clock.service").read_text()
     cmd = shlex.split(re.search(r"^ExecStart=(.+)$", unit, re.M)[1])
     scripts = tmp_path / "scripts"

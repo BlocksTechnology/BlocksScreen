@@ -162,7 +162,7 @@ elif [ "$_attempts" -ge "$_MAX_BOOT_ATTEMPTS" ] \
 elif [ "$_attempts" -ge "$_MAX_BOOT_ATTEMPTS" ] && [ -n "$_last_good" ] \
    && [ -n "$_cur_head" ] && [ "$_last_good" != "$_cur_head" ]; then
     echo "BlocksScreen: crash loop ($_attempts boots) - rolling back to ${_last_good:0:8}"
-    # Update refuses this commit until its branch moves (BUG-20).
+    # Update refuses this commit until its branch moves.
     printf '%s\n' "$_cur_head" > "$_BOOT_DIR/.crashloop_bad_commit.tmp" 2>/dev/null \
         && mv -f "$_BOOT_DIR/.crashloop_bad_commit.tmp" "$_BOOT_DIR/crashloop_bad_commit" 2>/dev/null || true
     _rb_ok=false

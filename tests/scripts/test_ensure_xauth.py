@@ -1,4 +1,4 @@
-"""Tests for bs-ensure-xauth.sh: the X cookie must follow the hostname (BUG-30)."""
+"""Tests for bs-ensure-xauth.sh: the X cookie must follow the hostname."""
 
 from __future__ import annotations
 

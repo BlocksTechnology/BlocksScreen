@@ -1182,7 +1182,7 @@ def _history_events(svc: UpdateService) -> list[dict]:
 
 
 class TestBlessedHeadSaturates:
-    """BUG-25 / BUG-30: a loop on a blessed HEAD is an environment fault, not a code regression."""
+    """A loop on a blessed HEAD is an environment fault, not a code regression."""
 
     async def _loop(self, svc: UpdateService, head: str) -> AsyncMock:
         rung = AsyncMock(return_value=False)
@@ -1240,7 +1240,7 @@ class TestBlessedHeadSaturates:
 
     @pytest.mark.asyncio
     async def test_hostname_fault_never_moves_the_tree(self, tmp_path):
-        # BUG-30 replay: R2 HEAD == last_good, X rejects the UI, remote tip is an old main.
+        # Hostname-change replay: HEAD == last_good, X rejects the UI, remote tip is an old main.
         svc = _ladder_svc(tmp_path, fast_attempt=0)
         reset = AsyncMock(return_value=(True, ""))
         fetch = AsyncMock(return_value=(True, ""))
@@ -1270,7 +1270,7 @@ class TestBlessedHeadSaturates:
 
 
 class TestHealTipFastForwardOnly:
-    """BUG-22: a heal never lands on a rewound, diverged or equal tip."""
+    """A heal never lands on a rewound, diverged or equal tip."""
 
     async def _target(
         self, svc: UpdateService, tip: str = _TIP, head: str = _BAD
@@ -1327,7 +1327,7 @@ class TestHealTipFastForwardOnly:
 
 
 class TestTreeMovesNeedAFitTree:
-    """BUG-23: every tree move refuses a commit that is missing or lacks a unit entry point."""
+    """Every tree move refuses a commit that is missing or lacks a unit entry point."""
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("rung", [1, 3])

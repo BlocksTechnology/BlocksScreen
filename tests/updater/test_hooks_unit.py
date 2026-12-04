@@ -443,7 +443,7 @@ class TestBlocksScreenHook:
         ],
     )
     def test_ui_unit_change_defers_to_install_updater(self, tmp_path, ui_repo, unit):
-        # BUG-24: the hook never writes /etc itself; install-updater renders the unit atomically.
+        # The hook never writes /etc itself; install-updater renders the unit atomically.
         prev = _commit(ui_repo, {f"scripts/{unit}": "[Unit]\n"})
         new = _commit(ui_repo, {f"scripts/{unit}": "[Unit]\nDescription=x\n"})
         sentinel, _ = self._run(tmp_path, ui_repo, prev, new)

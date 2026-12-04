@@ -824,7 +824,7 @@ class TestStaleMMUJob:
         qtbot.wait(50)
         return signals
 
-    # .151 2026-10-21 11:10:20: PRINT_START raised, then HH's deferred auto-start re-opened the job.
+    # Seen on a device: PRINT_START raised, then Happy Hare's deferred auto-start re-opened the job.
     def test_job_reopened_after_cancel_is_ended(self, manager, qtbot) -> None:
         events = [
             ("print_stats", "printing"),
@@ -880,7 +880,7 @@ class TestPrintStartRefusal:
         manager.update_mmu_state(_status(sensors=sensors))
         assert manager.print_start_refusal() == ""
 
-    # .151 2026-10-21 11:10:20: toolhead False with both pre-gates True raised PRINT_START.
+    # Seen on a device: toolhead False with both pre-gates True raised PRINT_START.
     def test_toolhead_empty_refuses(self, manager) -> None:
         manager.update_mmu_state(
             _status(sensors={"toolhead": False, "mmu_gate": True, "mmu_pre_gate": True})

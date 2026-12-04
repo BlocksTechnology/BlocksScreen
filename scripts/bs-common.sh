@@ -313,7 +313,7 @@ bs_purge_pycache() {
     find "$@" -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
 }
 
-# Saturated self-heal (BUG-25): pace the RestartSec=1 loop of a tree the updater can no longer move. $1 = boot dir, $2 = seconds.
+# Saturated self-heal: pace the RestartSec=1 loop of a tree the updater can no longer move. $1 = boot dir, $2 = seconds.
 bs_fault_backoff() {
     [ -f "$1/selfheal_fault.json" ] || return 0
     echo "[BlocksScreen-start] self-heal saturated, waiting ${2}s before launch"
@@ -452,7 +452,7 @@ bs_disable_overlapping_update_managers() {
     local tmp
     # Same-dir temp + atomic rename: a power cut can never truncate moonraker.conf.
     tmp="$(mktemp -p "$(dirname "$conf")" .moonraker.conf.XXXXXX)" || return 1
-    # The marker rides in the temp: an unsynced `>>` append left NULs in place of it (BUG-5).
+    # The marker rides in the temp: an unsynced `>>` append left NULs in place of it.
     if { awk -v owned="$owned" '
         BEGIN { n = split(owned, a, " "); for (i = 1; i <= n; i++) own[a[i]] = 1 }
         # A commented header also closes the section, else re-runs double-comment it.
@@ -473,7 +473,7 @@ bs_disable_overlapping_update_managers() {
     echo "[$tag] moonraker.conf: disabled Moonraker management of daemon-owned repos"
 }
 
-# Install a unit as a rendered regular file (BUG-24): a unit linked into the tree is masked by a torn checkout.
+# Install a unit as a rendered regular file: a unit linked into the tree is masked by a torn checkout.
 # $1 = template, $2 = unit name, $3/$4/$5 = BS_DIR/BS_PRIMARY_HOME/BSENV values (empty = leave as is).
 # Returns 1 on an empty template or a failed write; sets BS_UNITS_CHANGED=1 when anything on disk changed.
 bs_install_unit() {
