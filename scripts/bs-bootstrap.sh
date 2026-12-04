@@ -141,7 +141,7 @@ if [ ! -f /etc/systemd/system/BlocksScreen-updater.service ] \
     || [ ! -x /usr/local/sbin/bs-apt-helper ]; then
     bash "$SCRIPT_PATH/install-updater.sh" && _installed=1
 elif [ "$(cat "$BSENV/.blockscreen-updater-hash" 2>/dev/null)" != "$(bs_updater_install_hash "$SCRIPT_PATH")" ]; then
-    # Stale stamp: an update skipped or interrupted the install (BUG-10).
+    # Stale stamp: an update skipped or interrupted the install.
     if bs_updater_install_busy; then
         echo "[bs-bootstrap] updater install owed, but an update or install is running - next boot"
     else
