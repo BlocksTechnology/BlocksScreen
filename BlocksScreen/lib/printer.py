@@ -221,7 +221,10 @@ class Printer(QtCore.QObject):
         """
         if state.lower() == "ready":
             self.request_available_objects_signal.emit()  # request available objects
+            # Klipper replies in request order: heater state before print_stats.
             _query_request: dict = {
+                "extruder": ["target", "power"],
+                "heater_bed": ["target", "power"],
                 "idle_timeout": None,
                 "print_stats": None,
                 "virtual_sdcard": None,
