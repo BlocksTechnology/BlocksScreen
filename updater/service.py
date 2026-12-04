@@ -1056,13 +1056,13 @@ class UpdateService:
     async def _security_check_batch(
         self, alive: list[ComponentConfig], prev: dict[str, str]
     ) -> tuple[list[ComponentConfig], bool]:
-        """Assert an https remote per component, dropping any that fail SEC-4."""
+        """Assert an https remote per component, dropping any that are not https."""
         checked: list[ComponentConfig] = []
         failed = False
         for c in alive:
             sec_ok, reason = await _assert_https_remote(c.path)
             if not sec_ok:
-                self._log.error("%s: SEC-4 remote check failed: %s", c.name, reason)
+                self._log.error("%s: https remote check failed: %s", c.name, reason)
                 self._cb_error_done(c.name, "insecure remote")
                 failed = True
                 continue
@@ -1835,7 +1835,7 @@ class UpdateService:
         )
         if attempt == 1:
             await self._record_bad_commit(comp_state)
-        # A blessed HEAD that loops is not a code regression; moving the tree cannot fix it (BUG-25).
+        # A blessed HEAD that loops is not a code regression; moving the tree cannot fix it.
         if attempt > 3 or (attempt >= 2 and blessed):
             await self._saturate(head)
             self._rebaseline_samples(_UI_COMPONENT, nrestarts)
@@ -1999,7 +1999,7 @@ class UpdateService:
         return val if _is_sha(val) else ""
 
     async def _record_bad_commit(self, comp_state: dict) -> None:
-        """Remember a never-blessed crash-looping UI HEAD so Update refuses it (BUG-20)."""
+        """Remember a never-blessed crash-looping UI HEAD so Update refuses it."""
         component = next((c for c in self._components if c.name == _UI_COMPONENT), None)
         if component is None or not component.path:
             return
@@ -2463,7 +2463,7 @@ class UpdateService:
         return await op()
 
     def _history(self, event: str, name: str, **fields: object) -> None:
-        """Append one event to the persistent update-history log (OBS-1)."""
+        """Append one event to the persistent update-history log."""
         entry = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "event": event,
@@ -2479,7 +2479,7 @@ class UpdateService:
             self._log.warning("update history write failed: %s", exc)
 
     def _heal_history_tail(self) -> None:
-        """Drop a partial or NUL-filled last line left by a power cut (BUG-7)."""
+        """Drop a partial or NUL-filled last line left by a power cut."""
         with (
             contextlib.suppress(FileNotFoundError),
             self._history_path.open("rb+") as f,
@@ -2972,7 +2972,7 @@ class UpdateService:
                 )
         ok, reason = await _assert_https_remote(component.path)
         if not ok:
-            self._log.error("SEC-4 remote check failed: %s", reason)
+            self._log.error("https remote check failed: %s", reason)
             await asyncio.to_thread(self._clear_inflight)
             return self._cb_error_done(component.name, "insecure remote"), ""
         self._history("update_start", component.name, prev_hash=prev_hash[:12])
@@ -3317,7 +3317,7 @@ class UpdateService:
         return True
 
     def _sweep_stale_temps(self) -> None:
-        """Remove state temps a power cut or kill left mid-write (OBS-15)."""
+        """Remove state temps a power cut or kill left mid-write."""
         cutoff = time.time() - _STALE_TEMP_S
         for parent, prefix in (
             (self._state_path.parent, _STATE_TMP),

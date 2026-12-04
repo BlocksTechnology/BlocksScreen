@@ -1131,6 +1131,7 @@ _GIT_CORRUPT_SIGNATURES = (
     "missing commit",
     "unable to unpack",
     "inflate: data stream error",
+    "checksum mismatch",
 )
 
 # Transport failures (offline, DNS, timeout, HTTP/TLS refusals): no update fixes these.
@@ -1230,20 +1231,24 @@ async def _quarantine_corrupt_objects(path: Path, hint: str = "") -> int:
     return moved
 
 
+def _clear_quarantined_packs(path: Path) -> None:
+    """Delete packs and the stash reflog set aside by a previous repair."""
+    quarantine = path / ".git" / "objects" / _QUARANTINE_DIRNAME
+    shutil.rmtree(quarantine / "pack", ignore_errors=True)
+    with contextlib.suppress(OSError):
+        (quarantine / "stash.reflog").unlink(missing_ok=True)
+
+
 def _quarantine_corrupt_packs(path: Path, text: str) -> list[Path]:
     """Move every pack a corruption error names out of objects/pack; returns the moved files."""
     names = {
         m.group(1)
         for line in text.splitlines()
-        if any(k in line for k in (*_GIT_CORRUPT_SIGNATURES, "checksum mismatch"))
+        if any(k in line for k in _GIT_CORRUPT_SIGNATURES)
         for m in _GIT_PACK_RE.finditer(line)
     }
-    if not names:
-        return []
     pack_dir = path / ".git" / "objects" / "pack"
     dest = path / ".git" / "objects" / _QUARANTINE_DIRNAME / "pack"
-    # Keep only this repair's packs: each can be as big as the whole history.
-    shutil.rmtree(dest, ignore_errors=True)
     moved: list[Path] = []
     for name in sorted(names):
         for f in pack_dir.glob(f"{name}.*"):
@@ -1253,32 +1258,68 @@ def _quarantine_corrupt_packs(path: Path, text: str) -> list[Path]:
                 moved.append(dest / f.name)
             except OSError as exc:
                 logger.warning("git_repair: could not quarantine %s: %s", f, exc)
-    logger.warning("git_repair: quarantined pack(s) %s from %s", sorted(names), path)
+    if moved:
+        logger.warning(
+            "git_repair: quarantined pack(s) %s from %s",
+            sorted({f.stem for f in moved}),
+            path,
+        )
     return moved
 
 
+async def _commit_readable(path: Path, sha: str) -> bool:
+    """True if sha names a commit git can read."""
+    ok, _ = await _run(
+        [GIT, "cat-file", "-e", f"{sha}^{{commit}}"], cwd=path, timeout=10.0
+    )
+    return ok
+
+
 async def _drop_dangling_stash(path: Path) -> str:
-    """Delete refs/stash if its commit is gone, else fetch dies on it; returns the old sha."""
+    """Rebuild refs/stash from its readable entries when the tip is gone; returns the old tip."""
     ok, sha = await _run(
         [GIT, "for-each-ref", "--format=%(objectname)", "refs/stash"],
         cwd=path,
         timeout=10.0,
     )
     sha = sha.strip()
-    if not ok or not sha:
-        return ""
-    present, _ = await _run(
-        [GIT, "cat-file", "-e", f"{sha}^{{commit}}"], cwd=path, timeout=10.0
-    )
-    if present:
+    if not ok or not sha or await _commit_readable(path, sha):
         return ""
     reflog = path / ".git" / "logs" / "refs" / "stash"
     saved = path / ".git" / "objects" / _QUARANTINE_DIRNAME / "stash.reflog"
+    entries: list[tuple[str, str]] = []
     with contextlib.suppress(OSError):
         saved.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(reflog, saved)
+        for line in reflog.read_text(errors="replace").splitlines():
+            head, _, msg = line.partition("\t")
+            fields = head.split()
+            if len(fields) >= 2:
+                entries.append((fields[1], msg or "On stash: restored"))
     await _run([GIT, "update-ref", "-d", "refs/stash"], cwd=path, timeout=10.0)
-    logger.warning("git_repair: dropped stash %s lost with a corrupt pack", sha[:8])
+    kept = 0
+    for entry_sha, msg in entries:
+        if await _commit_readable(path, entry_sha):
+            ok, _ = await _run(
+                [
+                    GIT,
+                    "update-ref",
+                    "--create-reflog",
+                    "-m",
+                    msg,
+                    "refs/stash",
+                    entry_sha,
+                ],
+                cwd=path,
+                timeout=10.0,
+            )
+            kept += ok
+    logger.warning(
+        "git_repair: stash tip %s lost with a corrupt pack, kept %d of %d entries",
+        sha[:8],
+        kept,
+        len(entries),
+    )
     return sha
 
 
@@ -1338,7 +1379,8 @@ async def _git_repair_after_quarantine(
     path: Path, branch: str | None, removed: int, hint: str = ""
 ) -> tuple[bool, str]:
     """Quarantine corrupt objects, re-fetch, re-verify HEAD when object cleanup wasn't enough."""
-    # A pack fetch reads first must go: its bad object fails even --refetch (git t5303).
+    # Git reads a corrupt pack before any refetched copy, so even --refetch fails (git t5303).
+    await asyncio.to_thread(_clear_quarantined_packs, path)
     packs = await asyncio.to_thread(_quarantine_corrupt_packs, path, hint)
     stash = await _drop_dangling_stash(path) if packs else ""
     quarantined = await _quarantine_corrupt_objects(path, hint)
@@ -1356,6 +1398,7 @@ async def _git_repair_after_quarantine(
         return (False, "still corrupt after quarantine + fetch")
     if not await _repair_corrupt_head(path, branch):
         return (False, "repaired objects but HEAD still unreadable")
+    await asyncio.to_thread(_clear_quarantined_packs, path)
     return (
         True,
         f"repaired ({removed} empty + {quarantined} corrupt object(s)"

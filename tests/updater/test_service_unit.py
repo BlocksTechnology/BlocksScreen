@@ -139,7 +139,7 @@ class TestYamlBrokenFlag:
 
 class TestHistoryLog:
     def test_history_appends_jsonl_entry(self, tmp_path: Path):
-        """OBS-1: _history appends one JSON line per event with the given fields."""
+        """_history appends one JSON line per event with the given fields."""
 
         svc = UpdateService()
         svc._history_path = tmp_path / "update_history.jsonl"
@@ -171,7 +171,7 @@ class TestHistoryLog:
         ids=["nul-run", "partial-line", "partial-then-nul"],
     )
     def test_history_heals_cut_tail(self, tmp_path: Path, tail: bytes):
-        """BUG-7: a power-cut tail is dropped so the next append is a clean line."""
+        """A power-cut tail is dropped so the next append is a clean line."""
         hist = tmp_path / "history.jsonl"
         hist.write_bytes(b'{"event": "update_start"}\n' + tail)
         svc = UpdateService()
@@ -194,7 +194,7 @@ class TestHistoryLog:
         assert hist.stat().st_size < _HISTORY_MAX_BYTES
 
     def test_trim_drops_torn_lines(self, tmp_path: Path):
-        """OBS-14: NUL runs and torn lines mid-file do not survive a trim."""
+        """NUL runs and torn lines mid-file do not survive a trim."""
         hist = tmp_path / "history.jsonl"
         good = '{"x":"' + "y" * 80 + '"}\n'
         hist.write_bytes(
@@ -3477,7 +3477,7 @@ class TestReconcile:
 
 
 class TestHealMmuServerLink:
-    """Boot relinks mmu_server when an earlier HH clone ran without its hook (BUG-9)."""
+    """Boot relinks mmu_server when an earlier HH clone ran without its hook."""
 
     @staticmethod
     def _layout(tmp_path: Path, moonraker: bool = True) -> ComponentConfig:
@@ -5040,7 +5040,7 @@ class TestDiskFull:
 
     @pytest.mark.asyncio
     async def test_inode_exhaustion_refuses(self, tmp_path, disk):
-        """GAP-7: free MB but no free inodes is still a full disk."""
+        """Free MB but no free inodes is still a full disk."""
         disk.inodes.return_value = 500.0
         cb = MagicMock()
         svc = UpdateService(callback=cb)
@@ -5067,7 +5067,7 @@ class TestDiskFull:
 
 
 class TestGitSelfHeal:
-    """BUG-15/16/17, GAP-9, OBS-7, OBS-18: git faults heal inside the press or boot."""
+    """Git faults heal inside the Update press or at boot."""
 
     _CORRUPT = "error: inflate: data stream error (incorrect header check)"
 
