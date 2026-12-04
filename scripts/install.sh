@@ -341,17 +341,11 @@ function create_policy() {
         return
     fi
 
-    RULE_FILE=""
-    if [ -d $POLKIT_USR_DIR ]; then
-        RULE_FILE="${POLKIT_USR_DIR}/90-BlocksScreen.rules"
-    elif [ -d $POLKIT_DIR ]; then
-        RULE_FILE="${POLKIT_DIR}/90-BlocksScreen.rules"
-    else
-        echo_error "PolicyKit rules folder not detected"
-        exit 1
-    fi
+    # Must sort before 49-polkit-pkla-compat.rules: NetworkManager's vendor pkla denies session-less services.
+    RULE_FILE="${POLKIT_DIR}/40-BlocksScreen.rules"
     echo_text "Installing PolicyKit Rules to ${RULE_FILE}..."
-    sudo rm -r ${RULE_FILE}
+    sudo mkdir -p "$POLKIT_DIR"
+    sudo rm -f "${POLKIT_DIR}/90-BlocksScreen.rules" "${POLKIT_USR_DIR}/90-BlocksScreen.rules"
 
     cat <<EOF | sudo tee ${RULE_FILE} >/dev/null
 
@@ -477,12 +471,6 @@ function restart_moonraker() {
 function is_package_installed() {
     dpkg -s "$1" &>/dev/null
     return $?
-}
-function configure_nmcli() {
-    sudo tee /etc/NetworkManager/conf.d/any-user.conf >/dev/null <<EOF
-[main]
-auto-polkit=false
-EOF
 }
 function configure_hostname_setter() {
     # The old body only echoed and tested filenames with -d, so the hostname setter was never installed.
