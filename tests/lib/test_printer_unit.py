@@ -52,6 +52,15 @@ class TestKlippyStateChangedSignal:
             printer.on_klippy_status("error")
         assert blocker.args[0] == "error"
 
+    def test_ready_query_asks_heater_targets_before_print_stats(
+        self, printer, qtbot
+    ) -> None:
+        with qtbot.waitSignal(printer.query_printer_object) as blocker:
+            printer.on_klippy_status("ready")
+        keys = list(blocker.args[0])
+        assert keys.index("extruder") < keys.index("print_stats")
+        assert keys.index("heater_bed") < keys.index("print_stats")
+
 
 class TestPrinterBusy:
     def test_tracks_klipper_idle_timeout_state(self, printer) -> None:
