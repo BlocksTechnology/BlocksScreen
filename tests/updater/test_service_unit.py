@@ -242,6 +242,27 @@ class TestCheckStatus:
         assert skip_fetch is False, "force=True must not skip the fetch"
 
     @pytest.mark.asyncio
+    async def test_status_poll_repair_is_recorded(self, tmp_path: Path):
+        """A HEAD rewritten by the status poll leaves a repair history entry."""
+        fake_path = tmp_path / "klipper"
+        fake_path.mkdir()
+        component = ComponentConfig(name="klipper", kind="git", path=fake_path)
+        fake = ComponentStatus(name="klipper", commits_behind=0)
+        with (
+            patch(
+                "updater.service.load_components", return_value=([component], 3600.0)
+            ),
+            patch("updater.service.repair_git_files", return_value=["HEAD"]),
+            patch("updater.service.check_git_status", return_value=fake),
+        ):
+            svc = UpdateService()
+            svc._history_path = tmp_path / "history.jsonl"
+            await svc.check_status()
+        entry = json.loads(svc._history_path.read_text().splitlines()[-1])
+        assert entry["event"] == "repair" and entry["component"] == "klipper"
+        assert entry["detail"] == "HEAD"
+
+    @pytest.mark.asyncio
     async def test_printing_skips_fetch_even_when_forced(
         self, tmp_path: Path, printing
     ):

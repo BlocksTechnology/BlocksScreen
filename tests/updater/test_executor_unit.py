@@ -3121,6 +3121,95 @@ class TestHintedRepair:
         clear.assert_called_once_with(tmp_path, busy)
 
 
+_GIT_TEST_ENV = {
+    "GIT_AUTHOR_NAME": "t",
+    "GIT_AUTHOR_EMAIL": "t@t",
+    "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@t",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
+
+
+def _git(cwd: Path, *args: str) -> str:
+    """Run real git with a throwaway identity and no user config."""
+    env = {**os.environ, **_GIT_TEST_ENV}
+    res = subprocess.run(
+        ["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True
+    )
+    return res.stdout
+
+
+def _clone_with_corrupt_packed_head(tmp_path: Path) -> tuple[Path, str]:
+    """Clone a file:// remote, stash an edit, repack, then corrupt HEAD inside the pack."""
+    src = tmp_path / "src"
+    src.mkdir()
+    _git(src, "init", "-q", "-b", "main")
+    for i in range(3):
+        (src / f"f{i}").write_text(os.urandom(2000).hex())
+        _git(src, "add", ".")
+        _git(src, "commit", "-qm", f"c{i}")
+    _git(tmp_path, "clone", "-q", "--bare", str(src), str(tmp_path / "remote.git"))
+    work = tmp_path / "work"
+    _git(tmp_path, "clone", "-q", f"file://{tmp_path}/remote.git", str(work))
+    (work / "f0").write_text("local edit")
+    _git(work, "stash", "push", "-q", "-m", "bs-autostash test")
+    _git(work, "repack", "-adq")
+    head = _git(work, "rev-parse", "HEAD").strip()
+    pack = next((work / ".git" / "objects" / "pack").glob("*.pack"))
+    index = subprocess.run(
+        ["git", "show-index"],
+        input=pack.with_suffix(".idx").read_bytes(),
+        capture_output=True,
+        check=True,
+    ).stdout.decode()
+    off = next(int(ln.split()[0]) for ln in index.splitlines() if head in ln)
+    data = bytearray(pack.read_bytes())
+    for i in range(off + 4, off + 12):
+        data[i] ^= 0xFF
+    pack.chmod(0o644)
+    pack.write_bytes(data)
+    return work, pack.stem
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs a real git binary")
+class TestCorruptPackRepair:
+    """OBS-26: a corrupt packed object fails every fetch until its pack is moved aside."""
+
+    @pytest.mark.asyncio
+    async def test_repair_heals_corrupt_pack_and_dangling_stash(
+        self, tmp_path, monkeypatch
+    ):
+        for key, val in _GIT_TEST_ENV.items():
+            monkeypatch.setenv(key, val)
+        work, stem = _clone_with_corrupt_packed_head(tmp_path)
+        ok, msg = await git_repair(work, "main")
+        assert ok, msg
+        assert "1 pack(s)" in msg
+        _git(work, "fsck")
+        assert not _git(work, "stash", "list").strip()
+        quarantine = work / ".git" / "objects" / "objects-corrupt"
+        assert (quarantine / "pack" / f"{stem}.pack").is_file()
+        assert (quarantine / "stash.reflog").is_file()
+
+    @pytest.mark.asyncio
+    async def test_failed_refetch_restores_pack_and_stash(self, tmp_path, monkeypatch):
+        for key, val in _GIT_TEST_ENV.items():
+            monkeypatch.setenv(key, val)
+        work, stem = _clone_with_corrupt_packed_head(tmp_path)
+        stash = _git(work, "rev-parse", "refs/stash").strip()
+        hint = f"fatal: packed object x (stored in .git/objects/pack/{stem}.pack) is corrupt"
+        with patch(
+            "updater.executor.git_fetch", AsyncMock(return_value=(False, "offline"))
+        ):
+            ok, msg = await _git_repair_after_quarantine(work, "main", 0, hint)
+        assert not ok
+        assert "offline" in msg
+        assert (work / ".git" / "objects" / "pack" / f"{stem}.pack").is_file()
+        assert _git(work, "rev-parse", "refs/stash").strip() == stash
+        assert _git(work, "stash", "list").strip()
+
+
 class TestCloneFilterAndStatusRemote:
     """OBS-7 keeps a partial clone partial; OBS-20 applies SEC-4 before a status fetch."""
 

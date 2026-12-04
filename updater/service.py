@@ -550,6 +550,8 @@ class UpdateService:
                             or (breaker is not None and breaker.cooling_down())
                         )
                     )
+                # Repair here, not in the status preflight, so a fix gets a history entry.
+                await self._repair_git_files(c)
                 status = await check_git_status(
                     c.name, c.path, c.branch, c.version, skip_fetch
                 )
@@ -2431,6 +2433,8 @@ class UpdateService:
         """Repair a corrupt repo, else reclone it; True if it is usable again."""
         if component.path is None:
             return False
+        # Repair can drop a stash whose pack was corrupt; save the patch while it reads.
+        await self._export_stash_backup(component)
         rok, rmsg = await git_repair(component.path, component.branch, hint=hint)
         if not rok and rmsg.startswith(DISK_FULL):
             # A reclone needs the same room, so it would only fill the card.
@@ -2722,6 +2726,16 @@ class UpdateService:
         if failed:
             self._log.warning("%s: untracked files lost: %s", component.name, failed)
 
+    @staticmethod
+    async def _export_stash_backup(component: ComponentConfig) -> None:
+        """Save the newest updater backup stash as a patch next to the updater state."""
+        if component.path is None:
+            return
+        with contextlib.suppress(OSError):
+            await git_export_stash_backup(
+                component.path, _STATE_PATH.parent / f"{component.name}-backup.patch"
+            )
+
     async def _reclone_component(self, component: ComponentConfig) -> bool:
         """Reclone an unrepairable repo: fresh clone to a temp dir, then atomic swap."""
         if not component.url or component.path is None:
@@ -2735,10 +2749,7 @@ class UpdateService:
         if not await self._reclone_into_tmp(source, tmp):
             return False
         # The swap deletes the old .git and the updater backup stash in it.
-        with contextlib.suppress(OSError):
-            await git_export_stash_backup(
-                path, _STATE_PATH.parent / f"{component.name}-backup.patch"
-            )
+        await self._export_stash_backup(component)
         if not await self._reclone_swap(component, path, tmp, old):
             return False
         self._component_pip_cache.pop(str(path), None)
