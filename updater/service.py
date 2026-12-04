@@ -1062,7 +1062,7 @@ class UpdateService:
         for c in alive:
             sec_ok, reason = await _assert_https_remote(c.path)
             if not sec_ok:
-                self._log.error("%s: https remote check failed: %s", c.name, reason)
+                self._log.error("%s: SEC-4 remote check failed: %s", c.name, reason)
                 self._cb_error_done(c.name, "insecure remote")
                 failed = True
                 continue
@@ -2972,7 +2972,7 @@ class UpdateService:
                 )
         ok, reason = await _assert_https_remote(component.path)
         if not ok:
-            self._log.error("https remote check failed: %s", reason)
+            self._log.error("SEC-4 remote check failed: %s", reason)
             await asyncio.to_thread(self._clear_inflight)
             return self._cb_error_done(component.name, "insecure remote"), ""
         self._history("update_start", component.name, prev_hash=prev_hash[:12])

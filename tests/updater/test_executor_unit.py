@@ -34,7 +34,7 @@ from updater.executor import (
     clear_boot_git_locks,
     git_export_stash_backup,
     _git_repair_after_quarantine,
-    _drop_dangling_stash,
+    _prune_unreadable_stash,
     _git_locked_write,
     _prune_stash_backups,
     _retry_past_stale_locks,
@@ -220,7 +220,7 @@ class TestRun:
         proc.pid = 1234
         replies = iter([asyncio.CancelledError, *drains])
 
-        async def communicate():
+        async def communicate(_input=None):
             reply = next(replies)
             if isinstance(reply, tuple):
                 proc.returncode = 0  # a completed drain means the child exited
@@ -3178,7 +3178,7 @@ class TestCorruptPackRepair:
     """A corrupt packed object fails every fetch until its pack is moved aside."""
 
     @pytest.mark.asyncio
-    async def test_repair_heals_corrupt_pack_and_dangling_stash(
+    async def test_repair_heals_corrupt_pack_and_keeps_stash(
         self, tmp_path, monkeypatch
     ):
         for key, val in _GIT_TEST_ENV.items():
@@ -3188,7 +3188,8 @@ class TestCorruptPackRepair:
         assert ok, msg
         assert "1 pack(s)" in msg
         _git(work, "fsck")
-        assert not _git(work, "stash", "list").strip()
+        assert "bs-autostash test" in _git(work, "stash", "list")
+        assert "local edit" in _git(work, "stash", "show", "-p")
         quarantine = work / ".git" / "objects" / "objects-corrupt"
         assert not (quarantine / "pack" / f"{stem}.pack").exists()
         assert not (quarantine / "stash.reflog").exists()
@@ -3215,7 +3216,7 @@ class TestCorruptPackRepair:
         assert _git(work, "stash", "list").strip()
 
     @pytest.mark.asyncio
-    async def test_dangling_stash_tip_keeps_readable_entries(
+    async def test_unreadable_stash_entry_dropped_others_kept(
         self, tmp_path, monkeypatch
     ):
         for key, val in _GIT_TEST_ENV.items():
@@ -3224,15 +3225,16 @@ class TestCorruptPackRepair:
         (tmp_path / "f").write_text("a")
         _git(tmp_path, "add", ".")
         _git(tmp_path, "commit", "-qm", "c0")
-        for msg in ("user work", "lost"):
+        for msg in ("user work", "lost", "newest"):
             (tmp_path / "f").write_text(msg)
             _git(tmp_path, "stash", "push", "-q", "-m", msg)
         tip = _git(tmp_path, "rev-parse", "refs/stash").strip()
-        (tmp_path / ".git" / "objects" / tip[:2] / tip[2:]).unlink()
-        assert await _drop_dangling_stash(tmp_path) == tip
+        lost = _git(tmp_path, "rev-parse", "stash@{1}").strip()
+        (tmp_path / ".git" / "objects" / lost[:2] / lost[2:]).unlink()
+        assert await _prune_unreadable_stash(tmp_path) == tip
         entries = _git(tmp_path, "stash", "list").splitlines()
-        assert len(entries) == 1
-        assert "user work" in entries[0]
+        assert [e.rsplit(": ", 1)[1] for e in entries] == ["newest", "user work"]
+        assert _git(tmp_path, "rev-parse", "refs/stash").strip() == tip
 
 
 class TestCloneFilterAndStatusRemote:
