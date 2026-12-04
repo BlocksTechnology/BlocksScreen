@@ -178,5 +178,16 @@ class MoonRest:
                     response.raise_for_status()
                     return response.json() if json_response else response.content
 
+        except requests.HTTPError as e:
+            status = e.response.status_code if e.response is not None else None
+            if status in (401, 403):
+                logger.warning(
+                    "Moonraker rejected %s (HTTP %s): check [authorization] "
+                    "trusted_clients or the api_key",
+                    method,
+                    status,
+                )
+            else:
+                logger.info("HTTP request %s failed: %s", method, e)
         except Exception as e:
             logger.info("Unexpected error while sending HTTP request: %s", e)

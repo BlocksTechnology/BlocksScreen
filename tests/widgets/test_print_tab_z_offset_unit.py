@@ -224,3 +224,51 @@ def test_cancel_wait_behind_a_macro_is_capped():
     PrintTab._on_cancel_timeout(tab)
     assert tab.call_load_panel.emit.call_args.args == (False, "", True)
     assert tab._cancel_pending is False
+
+
+@pytest.mark.parametrize("state", ["printing", "paused"])
+def test_z_offset_save_refused_while_a_print_runs(state):
+    tab = _tab(true_zero=False)
+    tab._print_state = state
+    tab._pending_save_offset = 0.05
+    tab.run_gcode_signal = MagicMock()
+    PrintTab.update_configuration_file(tab)
+    tab.run_gcode_signal.emit.assert_not_called()
+    tab.save_config_btn.setVisible.assert_called_with(True)
+
+
+def test_z_offset_save_runs_when_idle():
+    tab = _tab(true_zero=False)
+    tab._print_state = "complete"
+    tab._pending_save_offset = 0.05
+    tab._z_apply_command = "Z_OFFSET_APPLY_PROBE"
+    tab.babystepPage.bbp_z_offset_title_label = MagicMock()
+    tab.run_gcode_signal = MagicMock()
+    PrintTab.update_configuration_file(tab)
+    sent = [c.args[0] for c in tab.run_gcode_signal.emit.call_args_list]
+    assert sent[-1] == "SAVE_CONFIG"
+
+
+def _idle_save(tab: SimpleNamespace) -> list:
+    tab._pending_save_offset = 0.05
+    tab._z_apply_command = "Z_OFFSET_APPLY_PROBE"
+    tab.babystepPage.bbp_z_offset_title_label = MagicMock()
+    tab.run_gcode_signal = MagicMock()
+    PrintTab.update_configuration_file(tab)
+    return [c.args[0] for c in tab.run_gcode_signal.emit.call_args_list]
+
+
+def test_z_offset_save_allowed_after_pause_then_cancel():
+    tab = _tab(true_zero=False)
+    tab._print_state = "paused"
+    _cancel_then_standby(tab)
+    assert _idle_save(tab)[-1] == "SAVE_CONFIG"
+
+
+def test_z_offset_save_allowed_after_pause_then_klipper_shutdown():
+    tab = _tab(true_zero=False)
+    tab._print_state = "paused"
+    tab._klippy_state = "ready"
+    tab._usb_ack_supported = True
+    PrintTab.on_klippy_state(tab, "shutdown")
+    assert _idle_save(tab)[-1] == "SAVE_CONFIG"
