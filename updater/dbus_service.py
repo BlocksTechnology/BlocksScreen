@@ -117,6 +117,11 @@ class UpdaterInterface(
         raise NotImplementedError
 
     @sdbus.dbus_signal_async("s")
+    def recover_started(self) -> tuple[str]:
+        """Emitted right before busy goes True for a recover() call: (name,)."""
+        raise NotImplementedError
+
+    @sdbus.dbus_signal_async("s")
     def status_ready(self) -> tuple[str]:
         """Emitted with a JSON-encoded dict[str, ComponentStatus] payload."""
         raise NotImplementedError
@@ -498,6 +503,7 @@ class UpdaterInterface(
         if not self._validate_component_name(name):
             _log.warning("recover called with unknown component %r", name)
             return False
+        self.recover_started.emit((name,))
         self._set_busy(busy=True)
         self._spawn(self._run_recover(name, hard), name=f"recover_{name}")
         return True

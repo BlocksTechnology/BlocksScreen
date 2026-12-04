@@ -120,6 +120,18 @@ class TestListenerCoroutines:
         assert received == [("klipper", 1, 5)]
 
     @pytest.mark.asyncio
+    async def test_listen_recover_started_emits_signal(self, worker, qtbot):
+        received = []
+        worker.recover_started.connect(received.append)
+
+        async def _gen():
+            yield "klipper"
+
+        worker._proxy.recover_started = _gen()
+        await worker._listen_recover_started()
+        assert received == ["klipper"]
+
+    @pytest.mark.asyncio
     async def test_listen_component_done_emits_signal(self, worker, qtbot):
         received = []
         worker.component_done.connect(lambda n, s: received.append((n, s)))

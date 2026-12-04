@@ -52,6 +52,7 @@ class UpdaterWorker(QtCore.QObject):
     component_done = QtCore.pyqtSignal(str, bool)
     error_occurred = QtCore.pyqtSignal(str, str)
     rollback_done = QtCore.pyqtSignal(str, bool)
+    recover_started = QtCore.pyqtSignal(str)
     recover_done = QtCore.pyqtSignal(str, bool)
     busy_changed = QtCore.pyqtSignal(bool)
     provisioning_changed = QtCore.pyqtSignal(bool)
@@ -188,6 +189,7 @@ class UpdaterWorker(QtCore.QObject):
             self._listen_component_done,
             self._listen_error,
             self._listen_rollback,
+            self._listen_recover_started,
             self._listen_recover_done,
             self._listen_busy_changed,
             self._listen_provisioning_changed,
@@ -609,6 +611,12 @@ class UpdaterWorker(QtCore.QObject):
         async for name, success in self._proxy.rollback:
             self._touch_activity()
             self.rollback_done.emit(name, success)
+
+    async def _listen_recover_started(self) -> None:
+        """Forward recover_started D-Bus signals; an older daemon never sends one."""
+        async for name in self._proxy.recover_started:
+            self._touch_activity()
+            self.recover_started.emit(name)
 
     async def _listen_recover_done(self) -> None:
         """Forward recover_done D-Bus signals to the Qt recover_done signal."""

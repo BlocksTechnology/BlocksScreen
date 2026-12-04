@@ -997,6 +997,21 @@ class TestMethodReturnValues:
         assert len(svc._background_tasks) > 0
 
     @pytest.mark.asyncio
+    async def test_recover_announces_itself_before_busy(self, svc):
+        """The UI labels the overlay from recover_started, so it must precede busy."""
+        order = []
+        svc.recover_started.emit.side_effect = lambda a: order.append(("started", a))
+        svc.busy_changed.emit.side_effect = lambda a: order.append(("busy", a))
+        assert await svc.recover("klipper", False) is True
+        assert order[:2] == [("started", ("klipper",)), ("busy", (True,))]
+
+    @pytest.mark.asyncio
+    async def test_rejected_recover_announces_nothing(self, svc):
+        svc._busy = True
+        assert await svc.recover("klipper", False) is False
+        svc.recover_started.emit.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_update_all_includes_errored_git_repo(self, svc):
         """The one Update button must reach an errored (e.g. corrupt) git repo."""
         svc._svc.check_status = AsyncMock(
