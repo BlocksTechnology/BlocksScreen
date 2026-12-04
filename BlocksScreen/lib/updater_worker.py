@@ -86,6 +86,7 @@ class UpdaterWorker(QtCore.QObject):
         self._last_committed: bool = False
         self._committed_signals: int = 0
         self._last_recovering: str = ""
+        self._recovering_signals: int = 0
         self._owner_task: asyncio.Task | None = None
         self._escalated: bool = False
         self._init_lock = asyncio.Lock()
@@ -227,7 +228,7 @@ class UpdaterWorker(QtCore.QObject):
         self._last_busy = busy
         await self._poll_provisioning(busy)
         await self._poll_committed(busy)
-        self._last_recovering = await self._get_recovering() if busy else ""
+        await self._poll_recovering(busy)
         if self._last_recovering:
             self.recover_started.emit(self._last_recovering)
         self.provisioning_changed.emit(self._last_provisioning)
@@ -269,6 +270,13 @@ class UpdaterWorker(QtCore.QObject):
                 return await self._proxy.get_committed()
         except (sdbus.SdBusBaseError, TimeoutError):
             return False
+
+    async def _poll_recovering(self, busy: bool) -> None:
+        """Seed _last_recovering unless a live signal landed during the poll."""
+        seen = self._recovering_signals
+        polled = await self._get_recovering() if busy else ""
+        if self._recovering_signals == seen:
+            self._last_recovering = polled
 
     async def _get_recovering(self) -> str:
         """Daemons predating get_recovering answer with an error: treat as no recovery."""
@@ -631,6 +639,7 @@ class UpdaterWorker(QtCore.QObject):
         async for name in self._proxy.recover_started:
             self._touch_activity()
             self._last_recovering = name
+            self._recovering_signals += 1
             self.recover_started.emit(name)
 
     async def _listen_recover_done(self) -> None:
@@ -656,6 +665,7 @@ class UpdaterWorker(QtCore.QObject):
             else:
                 self._busy_false_event.set()
                 self._last_recovering = ""
+                self._recovering_signals += 1
             self.busy_changed.emit(busy)
 
     async def _listen_provisioning_changed(self) -> None:

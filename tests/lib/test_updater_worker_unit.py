@@ -43,6 +43,7 @@ def _make_worker():
     w._provisioning_signals = 0
     w._last_committed = False
     w._last_recovering = ""
+    w._recovering_signals = 0
     w._committed_signals = 0
     w._daemon_owner = ""
     w._owner_task = None
@@ -675,6 +676,16 @@ class TestReplayBusy:
             side_effect=sdbus.SdBusBaseError("unknown method")
         )
         assert await worker._get_recovering() == ""
+
+    @pytest.mark.asyncio
+    async def test_busy_end_during_poll_discards_stale_name(self, worker):
+        async def answer_after_busy_ends():
+            worker._recovering_signals += 1
+            return "crowsnest"
+
+        worker._proxy.get_recovering = answer_after_busy_ends
+        await worker._poll_recovering(True)
+        assert worker._last_recovering == ""
 
 
 class TestCommitted:
