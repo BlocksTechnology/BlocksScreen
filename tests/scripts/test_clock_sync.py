@@ -33,7 +33,11 @@ _SLOW: set[str] = set()
 # Hosts whose HEAD reached a server.
 _SEEN: set[str] = set()
 _CLOSE = "close"
-_TIMEOUT_S = 3
+# Per connection; a parallel suite run slows the local handshakes past 3 s.
+_TIMEOUT_S = 10
+# Stall-only runs have no answer to miss; a short timeout just keeps them fast.
+_STALL_TIMEOUT_S = 2
+_SLOW_S = 1.5
 
 
 class _DateHandler(BaseHTTPRequestHandler):
@@ -43,7 +47,7 @@ class _DateHandler(BaseHTTPRequestHandler):
         host = self.headers.get("Host", "")
         _SEEN.add(host)
         if host in _SLOW:
-            time.sleep(_TIMEOUT_S / 2)
+            time.sleep(_SLOW_S)
         hdr = _DATES.get(host, "")
         if isinstance(hdr, int):
             hdr = formatdate(time.time() + hdr, usegmt=True)
@@ -184,6 +188,8 @@ def _run(
     verified: bool = False,
     disabled: bool = False,
     syncs_mid_run: bool = False,
+    timeout_s: int = _TIMEOUT_S,
+    now: int | None = None,
 ) -> tuple[str, str, bool, bool]:
     """Run the script; return (stdout, date -s args, marker, touched)."""
     shim = tmp_path / "bin"
@@ -220,9 +226,14 @@ def _run(
         else '#!/bin/sh\nprintf \'{"result":{"status":{"print_stats":'
         f'{{"state":"{print_state}"}}}}}}}}\'\n'
     )
+    # A set now freezes the script's own clock reads, so measured offsets are exact.
+    frozen = (
+        "" if now is None else f'[[ "$*" == "-u +%s" ]] && {{ echo {now}; exit 0; }}\n'
+    )
     (shim / "date").write_text(
         "#!/bin/bash\n"
         f'for a in "$@"; do [[ $a == -s ]] && {{ echo "$*" >>"{log}"; exit 0; }}; done\n'
+        f"{frozen}"
         'exec /bin/date "$@"\n'
     )
     ntp = (
@@ -245,10 +256,14 @@ def _run(
         "BS_CLOCK_TIMESYNC_FILE": str(clock),
         "BS_MOONRAKER_URL": "http://mr.invalid",
         "BS_CLOCK_FLOOR": str(floor),
-        "BS_CLOCK_TIMEOUT": str(_TIMEOUT_S),
+        "BS_CLOCK_TIMEOUT": str(timeout_s),
     }
     res = subprocess.run(
-        ["bash", str(_SCRIPT)], capture_output=True, text=True, env=env, timeout=60
+        ["bash", str(_SCRIPT)],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=2 * len(_NAMES) * timeout_s + 30,
     )
     assert res.returncode == 0, res.stderr
     set_args = log.read_text() if log.exists() else ""
@@ -276,7 +291,7 @@ _AHEAD = ("ok", _DAY)
         ([_AHEAD, ("wronghost", _DAY)], {}),
         # An expired cert cannot vouch for a date past its validity.
         ([("expired", 10 * _DAY)] * 2, {}),
-        ([("stall", None)] * 4, {}),
+        ([("stall", None)] * 4, {"timeout_s": _STALL_TIMEOUT_S}),
         ([("dns", None)] * 2, {}),
         ([_AHEAD, ("close", None), ("nohdr", None)], {}),
         ([_AHEAD] * 2, {"syncs_mid_run": True}),
@@ -368,10 +383,11 @@ def test_stale_marker_does_not_block_a_heal(tmp_path: Path, tls, stale: str) -> 
 
 
 def test_step_is_the_mean_of_the_agreeing_pair(tmp_path: Path, tls) -> None:
-    """Neither source of the pair is preferred: the step lands between them."""
-    out, *_ = _run(tmp_path, tls, [("ok", _DAY), ("ok", _DAY + 4)])
-    step = int(re.search(r"clock stepped by (-?\d+) s", out)[1])
-    assert _DAY + 1 <= step <= _DAY + 3, out
+    """Neither source of the pair is preferred: the step is exactly their mean."""
+    now = int(time.time())
+    sources = [("ok", formatdate(now + d, usegmt=True)) for d in (_DAY, _DAY + 4)]
+    out, *_ = _run(tmp_path, tls, sources, now=now)
+    assert f"clock stepped by {_DAY + 2} s" in out, out
 
 
 def test_unverified_peer_never_gets_the_request(tmp_path: Path, tls) -> None:
@@ -396,8 +412,10 @@ def test_stops_at_first_agreeing_pair(tmp_path: Path, tls) -> None:
 def test_dead_network_run_is_bounded(tmp_path: Path, tls) -> None:
     """Every source stalling costs at most one timeout each, then the run gives up."""
     start = time.monotonic()
-    _, set_args, marker, _ = _run(tmp_path, tls, [("stall", None)] * 4)
-    assert time.monotonic() - start < 4 * _TIMEOUT_S + 5
+    _, set_args, marker, _ = _run(
+        tmp_path, tls, [("stall", None)] * 4, timeout_s=_STALL_TIMEOUT_S
+    )
+    assert time.monotonic() - start < 4 * _STALL_TIMEOUT_S + 5
     assert set_args == "" and not marker
 
 
