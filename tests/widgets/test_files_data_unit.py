@@ -21,9 +21,12 @@ from lib.files import Files  # noqa: E402
 
 
 @pytest.fixture()
-def files(qtbot):
+def files(qtbot, qapp):
     """Files with a mocked websocket."""
-    return Files(None, MagicMock())
+    f = Files(None, MagicMock())
+    yield f
+    # A parentless Files left as an app event filter segfaults sip once GC clears it.
+    qapp.removeEventFilter(f)
 
 
 def _dir_response(files_list, dirs):
