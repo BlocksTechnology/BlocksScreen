@@ -550,6 +550,8 @@ class UpdateService:
                             or (breaker is not None and breaker.cooling_down())
                         )
                     )
+                # Repair here, not in the status preflight, so a fix gets a history entry.
+                await self._repair_git_files(c)
                 status = await check_git_status(
                     c.name, c.path, c.branch, c.version, skip_fetch
                 )
@@ -1054,7 +1056,7 @@ class UpdateService:
     async def _security_check_batch(
         self, alive: list[ComponentConfig], prev: dict[str, str]
     ) -> tuple[list[ComponentConfig], bool]:
-        """Assert an https remote per component, dropping any that fail SEC-4."""
+        """Assert an https remote per component, dropping any that are not https."""
         checked: list[ComponentConfig] = []
         failed = False
         for c in alive:
@@ -1833,7 +1835,7 @@ class UpdateService:
         )
         if attempt == 1:
             await self._record_bad_commit(comp_state)
-        # A blessed HEAD that loops is not a code regression; moving the tree cannot fix it (BUG-25).
+        # A blessed HEAD that loops is not a code regression; moving the tree cannot fix it.
         if attempt > 3 or (attempt >= 2 and blessed):
             await self._saturate(head)
             self._rebaseline_samples(_UI_COMPONENT, nrestarts)
@@ -1997,7 +1999,7 @@ class UpdateService:
         return val if _is_sha(val) else ""
 
     async def _record_bad_commit(self, comp_state: dict) -> None:
-        """Remember a never-blessed crash-looping UI HEAD so Update refuses it (BUG-20)."""
+        """Remember a never-blessed crash-looping UI HEAD so Update refuses it."""
         component = next((c for c in self._components if c.name == _UI_COMPONENT), None)
         if component is None or not component.path:
             return
@@ -2431,6 +2433,8 @@ class UpdateService:
         """Repair a corrupt repo, else reclone it; True if it is usable again."""
         if component.path is None:
             return False
+        # Repair can drop a stash whose pack was corrupt; save the patch while it reads.
+        await self._export_stash_backup(component)
         rok, rmsg = await git_repair(component.path, component.branch, hint=hint)
         if not rok and rmsg.startswith(DISK_FULL):
             # A reclone needs the same room, so it would only fill the card.
@@ -2459,7 +2463,7 @@ class UpdateService:
         return await op()
 
     def _history(self, event: str, name: str, **fields: object) -> None:
-        """Append one event to the persistent update-history log (OBS-1)."""
+        """Append one event to the persistent update-history log."""
         entry = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "event": event,
@@ -2475,7 +2479,7 @@ class UpdateService:
             self._log.warning("update history write failed: %s", exc)
 
     def _heal_history_tail(self) -> None:
-        """Drop a partial or NUL-filled last line left by a power cut (BUG-7)."""
+        """Drop a partial or NUL-filled last line left by a power cut."""
         with (
             contextlib.suppress(FileNotFoundError),
             self._history_path.open("rb+") as f,
@@ -2722,6 +2726,16 @@ class UpdateService:
         if failed:
             self._log.warning("%s: untracked files lost: %s", component.name, failed)
 
+    @staticmethod
+    async def _export_stash_backup(component: ComponentConfig) -> None:
+        """Save the newest updater backup stash as a patch next to the updater state."""
+        if component.path is None:
+            return
+        with contextlib.suppress(OSError):
+            await git_export_stash_backup(
+                component.path, _STATE_PATH.parent / f"{component.name}-backup.patch"
+            )
+
     async def _reclone_component(self, component: ComponentConfig) -> bool:
         """Reclone an unrepairable repo: fresh clone to a temp dir, then atomic swap."""
         if not component.url or component.path is None:
@@ -2735,10 +2749,7 @@ class UpdateService:
         if not await self._reclone_into_tmp(source, tmp):
             return False
         # The swap deletes the old .git and the updater backup stash in it.
-        with contextlib.suppress(OSError):
-            await git_export_stash_backup(
-                path, _STATE_PATH.parent / f"{component.name}-backup.patch"
-            )
+        await self._export_stash_backup(component)
         if not await self._reclone_swap(component, path, tmp, old):
             return False
         self._component_pip_cache.pop(str(path), None)
@@ -3306,7 +3317,7 @@ class UpdateService:
         return True
 
     def _sweep_stale_temps(self) -> None:
-        """Remove state temps a power cut or kill left mid-write (OBS-15)."""
+        """Remove state temps a power cut or kill left mid-write."""
         cutoff = time.time() - _STALE_TEMP_S
         for parent, prefix in (
             (self._state_path.parent, _STATE_TMP),
