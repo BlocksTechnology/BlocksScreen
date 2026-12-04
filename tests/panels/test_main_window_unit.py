@@ -30,6 +30,7 @@ def _make_fake_window(
         _try_device_config_restart=MagicMock(),
         _prompt_device_confirmation=MagicMock(),
         _device_restart_pending=False,
+        _heater_levels={},
         _config_reload_on_ready=False,
     )
     win._begin_klipper_restart = MethodType(MainWindow._begin_klipper_restart, win)
@@ -172,6 +173,7 @@ def _make_device_window(**state) -> SimpleNamespace:
         _update_in_progress=False,
         _klipper_auto_restart_pending=False,
         _device_restart_pending=False,
+        _heater_levels={},
         _finish_screen_hold=False,
         _reprint_hold=MagicMock(**{"isActive.return_value": False}),
         _config_reload_on_ready=False,
@@ -197,6 +199,8 @@ def _make_device_window(**state) -> SimpleNamespace:
         "_is_job_active",
         "request_klipper_restart",
         "_device_restart_blocked",
+        "_heater_on",
+        "_track_heater",
         "_try_device_config_restart",
         "_begin_klipper_restart",
         "on_device_config_changed",
@@ -259,6 +263,35 @@ class TestDeviceConfigRestart:
         win._try_device_config_restart()  # e.g. on websocket connected
         assert win._device_restart_pending is False
         assert win.ws.api.restart_service.call_count == 2
+
+    def test_held_while_heating_runs_when_heaters_off(self, monkeypatch) -> None:
+        delays: list[int] = []
+        monkeypatch.setattr(
+            "BlocksScreen.lib.panels.mainWindow.QtCore.QTimer.singleShot",
+            lambda ms, fn: (delays.append(ms), fn()),
+        )
+        win = _make_device_window(HEATER_OFF_SETTLE_MS=2000)
+        win.ws.api.restart_service.return_value = True
+        win._track_heater("extruder", "target", 220.0)
+        win._track_heater("", "target", 60.0)
+        win._track_heater("", "power", 1.0)
+        win.request_klipper_restart()
+        win._track_heater("extruder", "target", 0.0)
+        win._track_heater("", "target", 0.0)
+        # Target cleared but the bed pin is still driven: killing Klippy now shuts the MCU down.
+        win.ws.api.restart_service.assert_not_called()
+        win._track_heater("", "power", 0.0)
+        win.ws.api.restart_service.assert_called_once_with("klipper")
+        assert delays == [2000]
+
+    def test_stale_heater_targets_do_not_block_after_klippy_error(self) -> None:
+        win = _make_device_window()
+        win.ws.api.restart_service.return_value = True
+        win._track_heater("extruder", "target", 220.0)
+        win.on_device_config_changed(["amu"])
+        win.ws.api.restart_service.assert_not_called()
+        win._on_klippy_state("error")
+        win.ws.api.restart_service.assert_called_once_with("klipper")
 
     def test_deferred_restart_runs_when_print_ends(self) -> None:
         win = _make_device_window(_print_state="complete")
