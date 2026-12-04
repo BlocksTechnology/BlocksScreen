@@ -1,4 +1,4 @@
-"""Tests for the BUG-10 helpers in bs-common.sh: Moonraker-pull hand-off, idle wait, stale stamps."""
+"""Tests for the update hand-off helpers in bs-common.sh: Moonraker-pull hand-off, idle wait, stale stamps."""
 
 from __future__ import annotations
 

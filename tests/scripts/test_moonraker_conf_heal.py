@@ -1,4 +1,4 @@
-"""Tests for bs-common.sh healing a moonraker.conf torn by a power cut (BUG-5)."""
+"""Tests for bs-common.sh healing a moonraker.conf torn by a power cut."""
 
 from __future__ import annotations
 

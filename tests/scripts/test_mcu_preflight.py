@@ -219,7 +219,7 @@ def test_bridge_bitrate_must_match_its_can_nodes(
     bridge: int | None,
     rc: int,
 ) -> None:
-    # The bridge exports no CANBUS_FREQUENCY: T1 on .151 passed a 1M -> 500k bridge build.
+    # The bridge exports no CANBUS_FREQUENCY: a device test passed a 1M -> 500k bridge build.
     running = {"MCU": "stm32h723xx", "CANBUS_BRIDGE": bridge}
     monkeypatch.setattr(pf, "running_constants", lambda *_a: running)
     monkeypatch.setattr(pf, "can_node_bitrates", lambda *_a: {"mcu Toolhead": 1000000})

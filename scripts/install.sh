@@ -289,7 +289,7 @@ function install_systemd_service() {
     printf 'BS_DIR=%s\nBSENV=%s\nBS_BACKEND=%s\n' "$BS_PATH" "$BSENV" "$BACKEND" |
         sudo -u blocks tee "${_blocks_home}/.config/blockscreen/env" >/dev/null
 
-    # Regular copy, never a link into the tree: a torn checkout would mask it (BUG-24).
+    # Regular copy, never a link into the tree: a torn checkout would mask it.
     bs_install_unit "$SCRIPT_PATH/BlocksScreen.service" BlocksScreen.service ||
         echo_error "could not install BlocksScreen.service"
     sudo systemctl unmask BlocksScreen.service

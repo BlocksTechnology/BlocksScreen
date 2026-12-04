@@ -1,4 +1,4 @@
-"""Tests for bs_install_unit / bs_sync_service_files: units are rendered regular files (BUG-24)."""
+"""Tests for bs_install_unit / bs_sync_service_files: units are rendered regular files."""
 
 from __future__ import annotations
 

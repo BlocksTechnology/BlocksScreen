@@ -52,6 +52,7 @@ class UpdaterWorker(QtCore.QObject):
     component_done = QtCore.pyqtSignal(str, bool)
     error_occurred = QtCore.pyqtSignal(str, str)
     rollback_done = QtCore.pyqtSignal(str, bool)
+    recover_started = QtCore.pyqtSignal(str)
     recover_done = QtCore.pyqtSignal(str, bool)
     busy_changed = QtCore.pyqtSignal(bool)
     provisioning_changed = QtCore.pyqtSignal(bool)
@@ -84,6 +85,8 @@ class UpdaterWorker(QtCore.QObject):
         self._provisioning_signals: int = 0
         self._last_committed: bool = False
         self._committed_signals: int = 0
+        self._last_recovering: str = ""
+        self._recovering_signals: int = 0
         self._owner_task: asyncio.Task | None = None
         self._escalated: bool = False
         self._init_lock = asyncio.Lock()
@@ -188,6 +191,7 @@ class UpdaterWorker(QtCore.QObject):
             self._listen_component_done,
             self._listen_error,
             self._listen_rollback,
+            self._listen_recover_started,
             self._listen_recover_done,
             self._listen_busy_changed,
             self._listen_provisioning_changed,
@@ -224,6 +228,9 @@ class UpdaterWorker(QtCore.QObject):
         self._last_busy = busy
         await self._poll_provisioning(busy)
         await self._poll_committed(busy)
+        await self._poll_recovering(busy)
+        if self._last_recovering:
+            self.recover_started.emit(self._last_recovering)
         self.provisioning_changed.emit(self._last_provisioning)
         self.committed_changed.emit(self._last_committed)
         self.busy_changed.emit(self._last_busy)
@@ -264,12 +271,29 @@ class UpdaterWorker(QtCore.QObject):
         except (sdbus.SdBusBaseError, TimeoutError):
             return False
 
+    async def _poll_recovering(self, busy: bool) -> None:
+        """Seed _last_recovering unless a live signal landed during the poll."""
+        seen = self._recovering_signals
+        polled = await self._get_recovering() if busy else ""
+        if self._recovering_signals == seen:
+            self._last_recovering = polled
+
+    async def _get_recovering(self) -> str:
+        """Daemons predating get_recovering answer with an error: treat as no recovery."""
+        try:
+            async with asyncio.timeout(5):
+                return await self._proxy.get_recovering()
+        except (sdbus.SdBusBaseError, TimeoutError):
+            return ""
+
     def replay_busy(self) -> None:
         """Re-emit busy state once slots are wired; the connect-time emit can fire before they are."""
         if self._last_provisioning:
             self.provisioning_changed.emit(True)
         if self._last_committed:
             self.committed_changed.emit(True)
+        if self._last_busy and self._last_recovering:
+            self.recover_started.emit(self._last_recovering)
         if self._last_busy:
             self.busy_changed.emit(True)
 
@@ -610,6 +634,14 @@ class UpdaterWorker(QtCore.QObject):
             self._touch_activity()
             self.rollback_done.emit(name, success)
 
+    async def _listen_recover_started(self) -> None:
+        """Forward recover_started D-Bus signals; an older daemon never sends one."""
+        async for name in self._proxy.recover_started:
+            self._touch_activity()
+            self._last_recovering = name
+            self._recovering_signals += 1
+            self.recover_started.emit(name)
+
     async def _listen_recover_done(self) -> None:
         """Forward recover_done D-Bus signals to the Qt recover_done signal."""
         async for name, success in self._proxy.recover_done:
@@ -632,6 +664,8 @@ class UpdaterWorker(QtCore.QObject):
                 task.add_done_callback(self._watchdog_tasks.discard)
             else:
                 self._busy_false_event.set()
+                self._last_recovering = ""
+                self._recovering_signals += 1
             self.busy_changed.emit(busy)
 
     async def _listen_provisioning_changed(self) -> None:

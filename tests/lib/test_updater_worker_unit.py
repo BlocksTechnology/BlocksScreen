@@ -42,6 +42,8 @@ def _make_worker():
     w._last_provisioning = False
     w._provisioning_signals = 0
     w._last_committed = False
+    w._last_recovering = ""
+    w._recovering_signals = 0
     w._committed_signals = 0
     w._daemon_owner = ""
     w._owner_task = None
@@ -118,6 +120,18 @@ class TestListenerCoroutines:
         worker._proxy.step_complete = _gen()
         await worker._listen_step_complete()
         assert received == [("klipper", 1, 5)]
+
+    @pytest.mark.asyncio
+    async def test_listen_recover_started_emits_signal(self, worker, qtbot):
+        received = []
+        worker.recover_started.connect(received.append)
+
+        async def _gen():
+            yield "klipper"
+
+        worker._proxy.recover_started = _gen()
+        await worker._listen_recover_started()
+        assert received == ["klipper"]
 
     @pytest.mark.asyncio
     async def test_listen_component_done_emits_signal(self, worker, qtbot):
@@ -644,6 +658,34 @@ class TestReplayBusy:
         worker._last_busy = worker._last_provisioning = True
         worker.replay_busy()
         assert order == ["prov=True", "busy=True"]
+
+    def test_replays_recovery_before_busy(self, worker, qtbot):
+        order: list[str] = []
+        worker.recover_started.connect(lambda n: order.append(f"recover={n}"))
+        worker.busy_changed.connect(lambda v: order.append(f"busy={v}"))
+        worker._last_busy = True
+        worker._last_recovering = "BlocksScreen"
+        worker.replay_busy()
+        assert order == ["recover=BlocksScreen", "busy=True"]
+
+    @pytest.mark.asyncio
+    async def test_old_daemon_without_get_recovering_reports_none(self, worker):
+        import sdbus
+
+        worker._proxy.get_recovering = AsyncMock(
+            side_effect=sdbus.SdBusBaseError("unknown method")
+        )
+        assert await worker._get_recovering() == ""
+
+    @pytest.mark.asyncio
+    async def test_busy_end_during_poll_discards_stale_name(self, worker):
+        async def answer_after_busy_ends():
+            worker._recovering_signals += 1
+            return "crowsnest"
+
+        worker._proxy.get_recovering = answer_after_busy_ends
+        await worker._poll_recovering(True)
+        assert worker._last_recovering == ""
 
 
 class TestCommitted:

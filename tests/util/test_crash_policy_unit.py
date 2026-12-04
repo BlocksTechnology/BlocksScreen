@@ -1,4 +1,4 @@
-"""CrashHandler log+continue policy, crash ring and durable writes (OBS-27/28)."""
+"""CrashHandler log+continue policy, crash ring and durable writes."""
 
 import json
 import os
