@@ -526,6 +526,7 @@ class Daemon:
             "component_done",
             "error",
             "rollback",
+            "recover_started",
             "recover_done",
             "status_ready",
             "busy_changed",

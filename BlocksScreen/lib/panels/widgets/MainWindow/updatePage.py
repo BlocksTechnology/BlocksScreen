@@ -124,6 +124,7 @@ class UpdatePage(QtWidgets.QWidget):
         self._restart_pending: bool = False
         self._provisioning: bool = False
         self._committed: bool = False
+        self._recovering: str = ""
         self._elapsed_time_seconds: int = 0
         self._elapsed_timer: QtCore.QTimer = QtCore.QTimer(self)
         self._elapsed_timer.setSingleShot(False)
@@ -450,7 +451,7 @@ class UpdatePage(QtWidgets.QWidget):
             elif not self._overlay_shown:
                 # Busy this UI did not start: it restarted mid-update, block it too.
                 self._overlay_shown = True
-                self.call_load_panel.emit(True, "Updating...", False)
+                self.call_load_panel.emit(True, self._busy_label(), False)
             self._restart_pending = False
             self._restart_grace_timer.stop()
             self._stale_overlay_timer.stop()
@@ -466,6 +467,7 @@ class UpdatePage(QtWidgets.QWidget):
             self._provisioning = False
             # Also clears a commit whose False signal a daemon restart never sent.
             self._committed = False
+            self._recovering = ""
             self._elapsed_timer.stop()
             self._busy_timeout_timer.stop()
             self._elapsed_time_label.hide()
@@ -500,6 +502,17 @@ class UpdatePage(QtWidgets.QWidget):
             self._cancel_btn.hide()
         elif self._busy and not self._provisioning:
             self._cancel_btn.show()
+
+    def handle_recover_started(self, name: str) -> None:
+        """Daemon-declared: the coming busy period repairs a component, not an update."""
+        self._recovering = name
+        # recover_started and busy_changed reach Qt from separate listeners in any order.
+        if self._busy and not self._provisioning:
+            self._overlay_shown = True
+            self.call_load_panel.emit(True, self._busy_label(), False)
+
+    def _busy_label(self) -> str:
+        return f"Repairing {self._recovering}..." if self._recovering else "Updating..."
 
     def _show_provisioning_overlay(self) -> None:
         self._overlay_shown = True
@@ -811,6 +824,7 @@ class UpdatePage(QtWidgets.QWidget):
 
     def handle_recover_done(self, name: str, success: bool) -> None:
         """Show a success or failure toast after a manual recovery action completes."""
+        self._recovering = ""
         self._show_toast(
             f"{name} repaired."
             if success

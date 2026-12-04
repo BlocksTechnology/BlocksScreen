@@ -800,6 +800,32 @@ class TestBootProvisioning:
         assert page._provisioning is False
 
 
+class TestRecoverLabel:
+    def test_recover_started_before_busy_labels_overlay(self, page, qtbot):
+        page.show_loading = MagicMock()
+        page.handle_recover_started("klipper")
+        with qtbot.waitSignal(page.call_load_panel, timeout=200) as blocker:
+            page.handle_busy_changed(True)
+        assert blocker.args == [True, "Repairing klipper...", False]
+
+    def test_recover_started_after_busy_relabels_overlay(self, page, qtbot):
+        page.show_loading = MagicMock()
+        page.handle_busy_changed(True)
+        with qtbot.waitSignal(page.call_load_panel, timeout=200) as blocker:
+            page.handle_recover_started("klipper")
+        assert blocker.args == [True, "Repairing klipper...", False]
+
+    def test_busy_end_resets_label_for_next_update(self, page, qtbot):
+        page.show_loading = MagicMock()
+        page.handle_recover_started("klipper")
+        page.handle_busy_changed(True)
+        page.handle_busy_changed(False)
+        page._overlay_shown = False
+        with qtbot.waitSignal(page.call_load_panel, timeout=200) as blocker:
+            page.handle_busy_changed(True)
+        assert blocker.args == [True, "Updating...", False]
+
+
 class TestRestartPending:
     def test_ui_restart_step_holds_overlay(self, page):
         page.handle_step_complete("BlocksScreen", 4, 4)
