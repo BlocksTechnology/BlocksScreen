@@ -1378,6 +1378,9 @@ async def _prune_unreadable_stash(path: Path) -> str:
             cwd=path,
             timeout=10.0,
         )
+    if len(bad) == len(shas):
+        # reflog delete --updateref leaves the ref dangling once no entry survives.
+        await _run([GIT, "update-ref", "-d", "refs/stash"], cwd=path, timeout=10.0)
     logger.warning(
         "git_repair: dropped %d of %d unreadable stash entries", len(bad), len(shas)
     )

@@ -3236,6 +3236,34 @@ class TestCorruptPackRepair:
         assert [e.rsplit(": ", 1)[1] for e in entries] == ["newest", "user work"]
         assert _git(tmp_path, "rev-parse", "refs/stash").strip() == tip
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("count", [1, 2])
+    async def test_all_stash_entries_unreadable_removes_ref(
+        self, tmp_path, monkeypatch, count
+    ):
+        for key, val in _GIT_TEST_ENV.items():
+            monkeypatch.setenv(key, val)
+        _git(tmp_path, "init", "-q", "-b", "main")
+        (tmp_path / "f").write_text("a")
+        _git(tmp_path, "add", ".")
+        _git(tmp_path, "commit", "-qm", "c0")
+        for n in range(count):
+            (tmp_path / "f").write_text(f"edit {n}")
+            _git(tmp_path, "stash", "push", "-q", "-m", f"edit {n}")
+        tip = _git(tmp_path, "rev-parse", "refs/stash").strip()
+        for n in range(count):
+            sha = _git(tmp_path, "rev-parse", f"stash@{{{n}}}").strip()
+            (tmp_path / ".git" / "objects" / sha[:2] / sha[2:]).unlink()
+        assert await _prune_unreadable_stash(tmp_path) == tip
+        verify = subprocess.run(
+            ["git", "rev-parse", "--verify", "-q", "refs/stash"],
+            cwd=tmp_path,
+            capture_output=True,
+        )
+        assert verify.returncode != 0
+        _git(tmp_path, "fsck")
+        _git(tmp_path, "gc", "-q")
+
 
 class TestCloneFilterAndStatusRemote:
     """Clone keeps its partial-clone filter; status checks the https remote before fetching."""
