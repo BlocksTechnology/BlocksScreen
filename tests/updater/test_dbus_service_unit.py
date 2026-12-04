@@ -1006,6 +1006,14 @@ class TestMethodReturnValues:
         assert order[:2] == [("started", ("klipper",)), ("busy", (True,))]
 
     @pytest.mark.asyncio
+    async def test_get_recovering_reports_name_until_recover_ends(self, svc):
+        svc._run_with_lock = AsyncMock(return_value=True)
+        assert await svc.recover("klipper", False) is True
+        assert await svc.get_recovering() == "klipper"
+        await asyncio.gather(*svc._background_tasks)
+        assert await svc.get_recovering() == ""
+
+    @pytest.mark.asyncio
     async def test_rejected_recover_announces_nothing(self, svc):
         svc._busy = True
         assert await svc.recover("klipper", False) is False

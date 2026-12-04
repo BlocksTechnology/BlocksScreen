@@ -85,6 +85,7 @@ class UpdaterWorker(QtCore.QObject):
         self._provisioning_signals: int = 0
         self._last_committed: bool = False
         self._committed_signals: int = 0
+        self._last_recovering: str = ""
         self._owner_task: asyncio.Task | None = None
         self._escalated: bool = False
         self._init_lock = asyncio.Lock()
@@ -226,6 +227,9 @@ class UpdaterWorker(QtCore.QObject):
         self._last_busy = busy
         await self._poll_provisioning(busy)
         await self._poll_committed(busy)
+        self._last_recovering = await self._get_recovering() if busy else ""
+        if self._last_recovering:
+            self.recover_started.emit(self._last_recovering)
         self.provisioning_changed.emit(self._last_provisioning)
         self.committed_changed.emit(self._last_committed)
         self.busy_changed.emit(self._last_busy)
@@ -266,12 +270,22 @@ class UpdaterWorker(QtCore.QObject):
         except (sdbus.SdBusBaseError, TimeoutError):
             return False
 
+    async def _get_recovering(self) -> str:
+        """Daemons predating get_recovering answer with an error: treat as no recovery."""
+        try:
+            async with asyncio.timeout(5):
+                return await self._proxy.get_recovering()
+        except (sdbus.SdBusBaseError, TimeoutError):
+            return ""
+
     def replay_busy(self) -> None:
         """Re-emit busy state once slots are wired; the connect-time emit can fire before they are."""
         if self._last_provisioning:
             self.provisioning_changed.emit(True)
         if self._last_committed:
             self.committed_changed.emit(True)
+        if self._last_busy and self._last_recovering:
+            self.recover_started.emit(self._last_recovering)
         if self._last_busy:
             self.busy_changed.emit(True)
 
@@ -616,6 +630,7 @@ class UpdaterWorker(QtCore.QObject):
         """Forward recover_started D-Bus signals; an older daemon never sends one."""
         async for name in self._proxy.recover_started:
             self._touch_activity()
+            self._last_recovering = name
             self.recover_started.emit(name)
 
     async def _listen_recover_done(self) -> None:
@@ -640,6 +655,7 @@ class UpdaterWorker(QtCore.QObject):
                 task.add_done_callback(self._watchdog_tasks.discard)
             else:
                 self._busy_false_event.set()
+                self._last_recovering = ""
             self.busy_changed.emit(busy)
 
     async def _listen_provisioning_changed(self) -> None:

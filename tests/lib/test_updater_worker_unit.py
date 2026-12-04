@@ -42,6 +42,7 @@ def _make_worker():
     w._last_provisioning = False
     w._provisioning_signals = 0
     w._last_committed = False
+    w._last_recovering = ""
     w._committed_signals = 0
     w._daemon_owner = ""
     w._owner_task = None
@@ -656,6 +657,24 @@ class TestReplayBusy:
         worker._last_busy = worker._last_provisioning = True
         worker.replay_busy()
         assert order == ["prov=True", "busy=True"]
+
+    def test_replays_recovery_before_busy(self, worker, qtbot):
+        order: list[str] = []
+        worker.recover_started.connect(lambda n: order.append(f"recover={n}"))
+        worker.busy_changed.connect(lambda v: order.append(f"busy={v}"))
+        worker._last_busy = True
+        worker._last_recovering = "BlocksScreen"
+        worker.replay_busy()
+        assert order == ["recover=BlocksScreen", "busy=True"]
+
+    @pytest.mark.asyncio
+    async def test_old_daemon_without_get_recovering_reports_none(self, worker):
+        import sdbus
+
+        worker._proxy.get_recovering = AsyncMock(
+            side_effect=sdbus.SdBusBaseError("unknown method")
+        )
+        assert await worker._get_recovering() == ""
 
 
 class TestCommitted:
