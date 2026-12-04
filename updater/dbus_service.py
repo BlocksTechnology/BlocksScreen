@@ -117,6 +117,11 @@ class UpdaterInterface(
         raise NotImplementedError
 
     @sdbus.dbus_signal_async("s")
+    def recover_started(self) -> tuple[str]:
+        """Emitted right before busy goes True for a recover() call: (name,)."""
+        raise NotImplementedError
+
+    @sdbus.dbus_signal_async("s")
     def status_ready(self) -> tuple[str]:
         """Emitted with a JSON-encoded dict[str, ComponentStatus] payload."""
         raise NotImplementedError
@@ -142,6 +147,7 @@ class UpdaterInterface(
         self._svc = UpdateService(callback=DbusProgressCallback(self))
         self._busy: bool = False
         self._provisioning: bool = False
+        self._recovering: str = ""
         self._provisioned: bool = False
         self._followed_up: bool = False
         # Keeps busy up from boot or deploy end until _followup_pass has run or deferred.
@@ -498,6 +504,8 @@ class UpdaterInterface(
         if not self._validate_component_name(name):
             _log.warning("recover called with unknown component %r", name)
             return False
+        self._recovering = name
+        self.recover_started.emit((name,))
         self._set_busy(busy=True)
         self._spawn(self._run_recover(name, hard), name=f"recover_{name}")
         return True
@@ -635,9 +643,12 @@ class UpdaterInterface(
 
     async def _run_recover(self, name: str, hard: bool) -> None:
         """Run a recover under the process lock; always clears busy."""
-        await self._run_with_lock(
-            partial(self._svc.recover, name, hard), "recover", name
-        )
+        try:
+            await self._run_with_lock(
+                partial(self._svc.recover, name, hard), "recover", name
+            )
+        finally:
+            self._recovering = ""
 
     @sdbus.dbus_method_async()
     async def request_status(self) -> None:
@@ -657,6 +668,11 @@ class UpdaterInterface(
     async def get_provisioning(self) -> bool:
         """D-Bus method: True while a missing component is being installed."""
         return self._provisioning
+
+    @sdbus.dbus_method_async(result_signature="s")
+    async def get_recovering(self) -> str:
+        """D-Bus method: name of the component being repaired, empty when none."""
+        return self._recovering
 
     @sdbus.dbus_method_async(result_signature="b")
     async def get_committed(self) -> bool:

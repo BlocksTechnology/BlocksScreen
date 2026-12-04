@@ -34,6 +34,7 @@ from updater.executor import (
     clear_boot_git_locks,
     git_export_stash_backup,
     _git_repair_after_quarantine,
+    _prune_unreadable_stash,
     _git_locked_write,
     _prune_stash_backups,
     _retry_past_stale_locks,
@@ -219,7 +220,7 @@ class TestRun:
         proc.pid = 1234
         replies = iter([asyncio.CancelledError, *drains])
 
-        async def communicate():
+        async def communicate(_input=None):
             reply = next(replies)
             if isinstance(reply, tuple):
                 proc.returncode = 0  # a completed drain means the child exited
@@ -1464,7 +1465,7 @@ class TestAptUpgrade:
     @pytest.mark.parametrize(
         ("results", "prefix", "calls"),
         [
-            # libc-dev upgrade dragging in the kernel meta (BUG-14).
+            # libc-dev upgrade dragging in the kernel meta.
             (
                 [(True, "Inst linux-image-rpi-v8 [1] (2 RPi:stable [arm64])\n")],
                 APT_REFUSED,
@@ -2779,7 +2780,7 @@ def _age(path: Path, seconds: float) -> None:
 
 
 class TestOfflineGitMetadataRepair:
-    """BUG-16, BUG-17, GAP-9: power-cut metadata git refuses, fixed without network."""
+    """Metadata a power cut leaves unreadable to git is fixed without network."""
 
     def test_only_the_named_stale_lock_is_removed(self, tmp_path):
         git_dir = _bare_git_dir(tmp_path)
@@ -3041,7 +3042,7 @@ class TestOfflineGitMetadataRepair:
 
 
 class TestHintedRepair:
-    """BUG-15: a corrupt object only the failing op saw is repaired, not reported as clean."""
+    """A corrupt object only the failing op saw is repaired, not reported as clean."""
 
     @pytest.mark.asyncio
     async def test_hint_skips_the_clean_shortcut_and_refetches(self, tmp_path):
@@ -3121,8 +3122,151 @@ class TestHintedRepair:
         clear.assert_called_once_with(tmp_path, busy)
 
 
+_GIT_TEST_ENV = {
+    "GIT_AUTHOR_NAME": "t",
+    "GIT_AUTHOR_EMAIL": "t@t",
+    "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@t",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
+
+
+def _git(cwd: Path, *args: str) -> str:
+    """Run real git with a throwaway identity and no user config."""
+    env = {**os.environ, **_GIT_TEST_ENV}
+    res = subprocess.run(
+        ["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True
+    )
+    return res.stdout
+
+
+def _clone_with_corrupt_packed_head(tmp_path: Path) -> tuple[Path, str]:
+    """Clone a file:// remote, stash an edit, repack, then corrupt HEAD inside the pack."""
+    src = tmp_path / "src"
+    src.mkdir()
+    _git(src, "init", "-q", "-b", "main")
+    for i in range(3):
+        (src / f"f{i}").write_text(os.urandom(2000).hex())
+        _git(src, "add", ".")
+        _git(src, "commit", "-qm", f"c{i}")
+    _git(tmp_path, "clone", "-q", "--bare", str(src), str(tmp_path / "remote.git"))
+    work = tmp_path / "work"
+    _git(tmp_path, "clone", "-q", f"file://{tmp_path}/remote.git", str(work))
+    (work / "f0").write_text("local edit")
+    _git(work, "stash", "push", "-q", "-m", "bs-autostash test")
+    _git(work, "repack", "-adq")
+    head = _git(work, "rev-parse", "HEAD").strip()
+    pack = next((work / ".git" / "objects" / "pack").glob("*.pack"))
+    index = subprocess.run(
+        ["git", "show-index"],
+        input=pack.with_suffix(".idx").read_bytes(),
+        capture_output=True,
+        check=True,
+    ).stdout.decode()
+    off = next(int(ln.split()[0]) for ln in index.splitlines() if head in ln)
+    data = bytearray(pack.read_bytes())
+    for i in range(off + 4, off + 12):
+        data[i] ^= 0xFF
+    pack.chmod(0o644)
+    pack.write_bytes(data)
+    return work, pack.stem
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs a real git binary")
+class TestCorruptPackRepair:
+    """A corrupt packed object fails every fetch until its pack is moved aside."""
+
+    @pytest.mark.asyncio
+    async def test_repair_heals_corrupt_pack_and_keeps_stash(
+        self, tmp_path, monkeypatch
+    ):
+        for key, val in _GIT_TEST_ENV.items():
+            monkeypatch.setenv(key, val)
+        work, stem = _clone_with_corrupt_packed_head(tmp_path)
+        ok, msg = await git_repair(work, "main")
+        assert ok, msg
+        assert "1 pack(s)" in msg
+        _git(work, "fsck")
+        assert "bs-autostash test" in _git(work, "stash", "list")
+        assert "local edit" in _git(work, "stash", "show", "-p")
+        quarantine = work / ".git" / "objects" / "objects-corrupt"
+        assert not (quarantine / "pack" / f"{stem}.pack").exists()
+        assert not (quarantine / "stash.reflog").exists()
+
+    @pytest.mark.asyncio
+    async def test_failed_refetch_restores_pack_and_stash(self, tmp_path, monkeypatch):
+        for key, val in _GIT_TEST_ENV.items():
+            monkeypatch.setenv(key, val)
+        work, stem = _clone_with_corrupt_packed_head(tmp_path)
+        stale = work / ".git" / "objects" / "objects-corrupt" / "pack" / "pack-old.pack"
+        stale.parent.mkdir(parents=True)
+        stale.write_bytes(b"x")
+        stash = _git(work, "rev-parse", "refs/stash").strip()
+        hint = f"fatal: packed object x (stored in .git/objects/pack/{stem}.pack) is corrupt"
+        with patch(
+            "updater.executor.git_fetch", AsyncMock(return_value=(False, "offline"))
+        ):
+            ok, msg = await _git_repair_after_quarantine(work, "main", 0, hint)
+        assert not ok
+        assert "offline" in msg
+        assert not stale.exists()
+        assert (work / ".git" / "objects" / "pack" / f"{stem}.pack").is_file()
+        assert _git(work, "rev-parse", "refs/stash").strip() == stash
+        assert _git(work, "stash", "list").strip()
+
+    @pytest.mark.asyncio
+    async def test_unreadable_stash_entry_dropped_others_kept(
+        self, tmp_path, monkeypatch
+    ):
+        for key, val in _GIT_TEST_ENV.items():
+            monkeypatch.setenv(key, val)
+        _git(tmp_path, "init", "-q", "-b", "main")
+        (tmp_path / "f").write_text("a")
+        _git(tmp_path, "add", ".")
+        _git(tmp_path, "commit", "-qm", "c0")
+        for msg in ("user work", "lost", "newest"):
+            (tmp_path / "f").write_text(msg)
+            _git(tmp_path, "stash", "push", "-q", "-m", msg)
+        tip = _git(tmp_path, "rev-parse", "refs/stash").strip()
+        lost = _git(tmp_path, "rev-parse", "stash@{1}").strip()
+        (tmp_path / ".git" / "objects" / lost[:2] / lost[2:]).unlink()
+        assert await _prune_unreadable_stash(tmp_path) == tip
+        entries = _git(tmp_path, "stash", "list").splitlines()
+        assert [e.rsplit(": ", 1)[1] for e in entries] == ["newest", "user work"]
+        assert _git(tmp_path, "rev-parse", "refs/stash").strip() == tip
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("count", [1, 2])
+    async def test_all_stash_entries_unreadable_removes_ref(
+        self, tmp_path, monkeypatch, count
+    ):
+        for key, val in _GIT_TEST_ENV.items():
+            monkeypatch.setenv(key, val)
+        _git(tmp_path, "init", "-q", "-b", "main")
+        (tmp_path / "f").write_text("a")
+        _git(tmp_path, "add", ".")
+        _git(tmp_path, "commit", "-qm", "c0")
+        for n in range(count):
+            (tmp_path / "f").write_text(f"edit {n}")
+            _git(tmp_path, "stash", "push", "-q", "-m", f"edit {n}")
+        tip = _git(tmp_path, "rev-parse", "refs/stash").strip()
+        for n in range(count):
+            sha = _git(tmp_path, "rev-parse", f"stash@{{{n}}}").strip()
+            (tmp_path / ".git" / "objects" / sha[:2] / sha[2:]).unlink()
+        assert await _prune_unreadable_stash(tmp_path) == tip
+        verify = subprocess.run(
+            ["git", "rev-parse", "--verify", "-q", "refs/stash"],
+            cwd=tmp_path,
+            capture_output=True,
+        )
+        assert verify.returncode != 0
+        _git(tmp_path, "fsck")
+        _git(tmp_path, "gc", "-q")
+
+
 class TestCloneFilterAndStatusRemote:
-    """OBS-7 keeps a partial clone partial; OBS-20 applies SEC-4 before a status fetch."""
+    """Clone keeps its partial-clone filter; status checks the https remote before fetching."""
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -3168,7 +3312,7 @@ async def test_truncated_index_is_rebuilt_from_head(tmp_path):
 
 
 class TestStashBackup:
-    """OBS-7: hard mode keeps tracked edits as a stash entry, never blocking the update."""
+    """Hard mode keeps tracked edits as a stash entry, never blocking the update."""
 
     @pytest.mark.asyncio
     async def test_dirty_tree_is_stored_as_named_stash(self, tmp_path):

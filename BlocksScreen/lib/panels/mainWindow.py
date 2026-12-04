@@ -349,6 +349,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.update_page.handle_update_rejected
         )
         self.updater_worker.rollback_done.connect(self.update_page.handle_rollback_done)
+        self.updater_worker.recover_started.connect(
+            self.update_page.handle_recover_started
+        )
         self.updater_worker.recover_done.connect(self.update_page.handle_recover_done)
         self.utilitiesPanel.show_update_page.connect(self.show_update_page)
         self.conn_window.update_button_clicked.connect(self.show_update_page)

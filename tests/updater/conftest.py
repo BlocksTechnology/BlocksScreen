@@ -215,6 +215,7 @@ def svc():
     s.provisioning_changed = MagicMock()
     s.status_ready = MagicMock()
     s.error = MagicMock()
+    s.recover_started = MagicMock()
     return s
 
 
