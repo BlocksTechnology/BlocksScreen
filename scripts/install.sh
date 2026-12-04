@@ -481,7 +481,7 @@ function is_package_installed() {
 function configure_nmcli() {
     sudo tee /etc/NetworkManager/conf.d/any-user.conf >/dev/null <<EOF
 [main]
-auto-polkit=false
+auth-polkit=false
 EOF
 }
 function configure_hostname_setter() {
