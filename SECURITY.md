@@ -1,6 +1,6 @@
 # Security Policy
 
-This policy covers the software that Blocks Technology ships on its 3D printers, with BlocksScreen as the single reporting point.
+This policy covers the software Blocks Technology ships on its 3D printers; this repository is the single place to report issues in any of it.
 It explains how to report a vulnerability, what is in scope, and what you can expect from us.
 It is our coordinated vulnerability disclosure policy under the EU Cyber Resilience Act (Regulation (EU) 2024/2847).
 
@@ -24,7 +24,7 @@ Please include:
 - The impact: what an attacker gains and what access they need first
 - Optionally, a [CVSS 4.0](https://www.first.org/cvss/calculator/4.0) vector and a suggested fix
 
-Score Attack Vector as Adjacent at most, unless the attack works from outside the local network against a printer in its default setup.
+Printers are designed to run on a local network, so score Attack Vector as Adjacent unless the attack works from outside it against a printer in its default setup.
 Send plain text or Markdown.
 Do not attach binaries; if the proof of concept needs a crafted file, include a script that generates it.
 
@@ -47,29 +47,32 @@ If a fix needs longer, we will explain why and agree a new date with you.
 Once a report is confirmed, we:
 
 1. Open a draft GitHub Security Advisory and may invite you to a temporary private fork to work on the fix.
-2. Develop and review the fix in private, and test it on our own printers.
-3. Release it through the printer's built-in updater, separately from feature updates where technically feasible.
-4. Publish the advisory once the update is available: the affected components and versions, the impact, the severity and how to update.
+2. Develop and review the fix in private, test it on our own printers, and merge it into the public repository only when the release is ready.
+3. Release it free of charge through the printer's built-in updater, separately from feature updates where technically feasible.
+4. Publish the advisory on our [security advisories page](https://github.com/BlocksTechnology/BlocksScreen/security/advisories) once the update is available: the affected components and versions, the impact, the severity and how to update.
 5. Request a CVE through GitHub when the issue qualifies, and credit you in the advisory unless you prefer to stay anonymous.
 
-Fixes reach printers when the owner runs the update, so we may hold back technical details for a short time after release to give owners the chance to update first.
+Our source code is public, so the fix is visible as soon as it is released, but it reaches printers only when the owner runs the update.
+The advisory therefore leaves out technical details such as a proof of concept for 30 days after the release.
 
-If a vulnerability is being actively exploited, we notify the competent authorities as the Cyber Resilience Act requires and work with you on a shorter timeline.
+If a vulnerability is being actively exploited, we report it to the designated CSIRT and to ENISA through the Cyber Resilience Act's single reporting platform, as the Act requires, and work with you on a shorter timeline.
 
 ## Coordinated disclosure
 
-Please keep the details private until we publish the advisory or 90 days have passed since your report, whichever comes first.
-If we agree a new date with you, that date applies instead.
+Please keep the details private for 90 days from your report.
+If the fix is released within those 90 days, keep the technical details private until 30 days after the release, so owners have time to update.
+If we agree a different date with you, that date applies instead.
 
 We do not run a paid bug bounty.
-Reporters are credited in the published advisory.
 
 ## Supported versions
 
 Blocks printers receive fixes through the built-in updater, which tracks the production release of each component.
 Only the latest production release is supported; printers on older software must update to get fixes.
 
-Issues that exist only in development code which has not yet reached printers are normal bugs; report them through a public issue instead.
+Vulnerabilities in our source code are in scope wherever you find them, including your own install and development code that has not yet reached printers.
+Report those privately too, since development code ships with the next release.
+Fixes are published in this repository and shipped through the printers' updater.
 Forks and installs modified by their owner are not supported.
 
 ## Support period
@@ -86,21 +89,27 @@ In scope is the software Blocks Technology ships on its printers:
 - Blocks forks and extensions of the printer stack, such as our Klipper fork, printer configuration and Klipper extras
 - The printer's operating system image as we ship it: system services, network and SSH defaults, preinstalled accounts and credentials
 
+### Third-party software
+
 We also ship third-party software: Klipper, Moonraker, Happy Hare, Spoolman, Debian packages and Python dependencies.
 Report vulnerabilities in their own code to their maintainers, and tell us too if it affects a Blocks printer so we can ship the fix.
+When we find or are told of a vulnerability in their code, we report it to the maintainers and share any fix we develop.
 If BlocksScreen or our configuration uses one of them in an insecure way, report it to us only.
 If you are unsure where a finding belongs, report it to us and we will redirect it.
 
+### Out of scope
+
 Blocks Technology websites and online services are not covered by this policy.
 
-BlocksScreen assumes the printer sits on a trusted local network.
+Blocks printers are designed to run on a trusted local network.
 Do not expose the printer's services (Moonraker, SSH, web interfaces) directly to the internet; use a VPN for remote access.
 
 The following are not treated as vulnerabilities:
 
 - Actions available to anyone at the printer through the touchscreen, which has no login by design
 - Attacks that need physical access beyond the touchscreen and USB port, such as opening the case or removing the SD card
-- Attacks that need an already compromised printer, root or SSH access, or a man-in-the-middle position on the local network
+- Attacks that need an already compromised printer, or root or SSH access
+- Attacks that need a man-in-the-middle position on the local network, except against how the printer downloads and verifies updates
 - Attacks that need the printer's services exposed directly to the internet
 - Automated scanner output or theoretical issues without a working proof of concept
 - Denial of service by flooding the network or the printer's services
@@ -111,7 +120,7 @@ The following are not treated as vulnerabilities:
 We consider security research carried out in good faith under this policy to be authorized, and we will not pursue or support legal action against you for it.
 Good faith means you:
 
-- Test only on printers you own or are explicitly authorized to test
+- Test only on printers or installs you own or are explicitly authorized to test
 - Avoid privacy violations, data destruction and service disruption, and stop as soon as you reach data that is not yours
 - Delete any data you obtained that is not yours once the report is resolved
 - Give us reasonable time to fix the issue before disclosing it
