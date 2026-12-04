@@ -96,6 +96,8 @@ class HeaderWifiIconProvider:
 class MainWindow(QtWidgets.QMainWindow):
     """GUI MainWindow, handles most of the app logic"""
 
+    HEATER_OFF_SETTLE_MS = 2000
+
     bo_ws_startup = QtCore.pyqtSignal(name="bo_start_websocket_connection")
     printer_state_signal = QtCore.pyqtSignal(str, name="printer_state")
     query_object_list = QtCore.pyqtSignal(list, name="query_object_list")
@@ -273,8 +275,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.query_object_list.connect(self.utilitiesPanel.on_object_list)
         self.printer.extruder_update.connect(self.on_extruder_update)
         self.printer.heater_bed_update.connect(self.on_heater_bed_update)
-        self.printer.extruder_update.connect(self._track_heater_target)
-        self.printer.heater_bed_update.connect(self._track_heater_target)
+        self.printer.extruder_update.connect(self._track_heater)
+        self.printer.heater_bed_update.connect(self._track_heater)
         self.printer.sensor_update.connect(self.on_temp_sensor_update)
         self.printer.object_updated.connect(self.amu_manager.on_object_updated)
         self.amu_manager.run_gcode_signal.connect(self.ws.api.run_gcode)
@@ -400,8 +402,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._device_config_popup: BasePopup | None = None
         # printer.cfg changed for a device; Klipper must restart to load it.
         self._device_restart_pending = False
-        # A Klipper restart while heating shut down the CAN toolhead MCU.
-        self._heater_targets: dict[str, float] = {}
+        # Killing Klippy while a heater pin is driven trips the MCU's max_duration shutdown.
+        self._heater_levels: dict[tuple[str, str], float] = {}
         # Restart waits until the print-finished screen closes.
         self._finish_screen_hold = False
         # hideEvent also fires when an ancestor hides; nothing hides MainWindow at runtime.
@@ -551,7 +553,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if state != "ready":
             # print_stats is re-reported once Klipper is ready again.
             self._print_state_known = False
-            self._heater_targets.clear()
+            self._heater_levels.clear()
         if state == "disconnected":
             self._klipper_disconnect_grace.start()
         else:
@@ -933,17 +935,20 @@ class MainWindow(QtWidgets.QMainWindow):
         return ""
 
     def _heater_on(self) -> bool:
-        return any(target > 0 for target in self._heater_targets.values())
+        return any(level > 0 for level in self._heater_levels.values())
 
-    @QtCore.pyqtSlot(str, str, float, name="track-heater-target")
-    def _track_heater_target(self, name: str, field: str, value: float) -> None:
-        """Record heater targets; a held Klipper restart retries once all are off."""
-        if field != "target":
+    @QtCore.pyqtSlot(str, str, float, name="track-heater")
+    def _track_heater(self, name: str, field: str, value: float) -> None:
+        """Record heater target and power; a held Klipper restart retries once all are off."""
+        if field not in ("target", "power"):
             return
         was_on = self._heater_on()
-        self._heater_targets[name] = value
+        self._heater_levels[(name, field)] = value
         if was_on and not self._heater_on():
-            self._try_device_config_restart()
+            # Klipper reports power 0 before the MCU has applied it; let it land first.
+            QtCore.QTimer.singleShot(
+                self.HEATER_OFF_SETTLE_MS, self._try_device_config_restart
+            )
 
     @QtCore.pyqtSlot(name="try-device-config-restart")
     def _try_device_config_restart(self) -> None:
