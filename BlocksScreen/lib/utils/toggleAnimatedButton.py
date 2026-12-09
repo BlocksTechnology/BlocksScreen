@@ -240,7 +240,8 @@ class ToggleAnimatedButton(QtWidgets.QAbstractButton):
             + (self._handleONcolor.alpha() - self._handleOFFcolor.alpha()) * progress
         )
 
-        self.handleColor = QtGui.QColor(int(r), int(g), int(b), int(a))
+        computed_handle_color = QtGui.QColor(int(r), int(g), int(b), int(a))
+        self._handleColor = computed_handle_color
 
         if self.trailPath is None:
             return
