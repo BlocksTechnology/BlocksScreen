@@ -33,6 +33,8 @@ class NetworkWidgetbuttons(QtWidgets.QWidget):
     def setPixmap(self, pixmap: QtGui.QPixmap):
         """Set widget pixmap"""
         self.icon_pixmap_fp = pixmap
+        if self._icon_label:
+            self._icon_label.setPixmap(pixmap)
 
     def mousePressEvent(self, event: QtGui.QMouseEvent):
         """Re-implemented method, handle mouse press events"""
@@ -64,8 +66,6 @@ class NetworkWidgetbuttons(QtWidgets.QWidget):
         _brush.setStyle(QtCore.Qt.BrushStyle.SolidPattern)
         pen = style_painter.pen()
         pen.setStyle(QtCore.Qt.PenStyle.NoPen)
-        if self._icon_label:
-            self._icon_label.setPixmap(self.icon_pixmap_fp)
         background_rect = QtGui.QPainterPath()
         background_rect.addRoundedRect(
             self.contentsRect().toRectF(),
