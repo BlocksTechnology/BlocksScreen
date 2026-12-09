@@ -46,6 +46,7 @@ class TuneWidget(QtWidgets.QWidget):
         self.tune_display_buttons: dict = {}
         self.setObjectName("tune_page")
         self._setup_ui()
+        self._show_speed()
         self.sensors_menu_btn.clicked.connect(self.request_sensorsPage.emit)
         self.tune_babystep_menu_btn.clicked.connect(self.request_bbpPage.emit)
         self.tune_back_btn.clicked.connect(self.request_back)
@@ -110,6 +111,7 @@ class TuneWidget(QtWidgets.QWidget):
     def _on_speed_slider_change(self, _name: str, new_value: int) -> None:
         """Handle print speed slider change."""
         self.speed_factor_override = new_value / 100
+        self._show_speed()
         self.run_gcode.emit(f"M220 S{new_value}")
 
     @QtCore.pyqtSlot(str, int, name="on_slider_change")
@@ -203,7 +205,7 @@ class TuneWidget(QtWidgets.QWidget):
         """Handle gcode move update"""
         if "speed_factor" in field:
             self.speed_factor_override = value
-            self.speed_display.setText(str(f"{int(self.speed_factor_override * 100)}%"))
+            self._show_speed()
 
     @QtCore.pyqtSlot(str, str, float, name="on_extruder_update")
     def on_extruder_temperature_change(
@@ -237,10 +239,9 @@ class TuneWidget(QtWidgets.QWidget):
         if field == "target":
             self.bed_target = int(new_value)
 
-    def paintEvent(self, a0: QtGui.QPaintEvent) -> None:
-        """Re-implemented method, paint widget"""
-        if self.isVisible():
-            self.speed_display.setText(str(f"{int(self.speed_factor_override * 100)}%"))
+    def _show_speed(self) -> None:
+        """Show the speed override; never from paintEvent, setText always repaints."""
+        self.speed_display.setText(f"{int(self.speed_factor_override * 100)}%")
 
     def _setup_ui(self) -> None:
         sizePolicy = QtWidgets.QSizePolicy(
