@@ -96,6 +96,7 @@ class UtilitiesTab(QtWidgets.QStackedWidget):
         self.leds_page.request_back_button.connect(self.request_back)
         self.leds_page.run_gcode_signal.connect(self.run_gcode_signal)
         self.on_object_list.connect(self.leds_page.on_object_list)
+        self.printer.object_updated.connect(self.leds_page.on_object_updated)
 
         # --- Routines ---
         self.routines_page.run_gcode_signal.connect(self.run_gcode_signal)
