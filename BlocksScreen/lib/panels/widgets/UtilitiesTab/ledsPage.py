@@ -8,34 +8,59 @@ from lib.utils.icon_button import IconButton
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 
+Color = tuple[float, float, float, float]
+
+
+def led_gcode(name: str, color: Color) -> str:
+    """SET_LED for every channel; SYNC=0 skips the move queue so the toolhead stays idle."""
+    red, green, blue, white = color
+    return (
+        f"SET_LED LED={name} RED={red:.6f} GREEN={green:.6f} BLUE={blue:.6f} "
+        f"WHITE={white:.6f} SYNC=0 TRANSMIT=1"
+    )
+
+
 @dataclass
 class LedState:
-    """Represents the state of an LED light."""
+    """Colour Klipper last reported for an LED, and the colour ON restores."""
 
-    led_type: str
-    red: int = 0
-    green: int = 0
-    blue: int = 0
-    white: int = 255
-    state: bool = True
+    color: Color = (0.0, 0.0, 0.0, 0.0)
+    on_color: Color = (1.0, 1.0, 1.0, 1.0)
 
-    def get_gcode(self, name: str) -> str:
-        """Generates the G-code command for the current state."""
-        if not self.state:
-            return f"SET_LED LED={name} RED=0 GREEN=0 BLUE=0 WHITE=0"
-        if self.led_type == "white":
-            return f"SET_LED LED={name} WHITE={self.white / 255:.2f}"
-        return (
-            f"SET_LED LED={name} RED={self.red / 255:.2f} "
-            f"GREEN={self.green / 255:.2f} BLUE={self.blue / 255:.2f} "
-            f"WHITE={self.white / 255:.2f}"
+    @property
+    def is_on(self) -> bool:
+        """Klipper has no on/off flag: any lit channel means on."""
+        return max(self.color) > 0
+
+    @property
+    def brightness(self) -> int:
+        """Brightness in percent, taken from the strongest channel."""
+        return round(max(self.color) * 100)
+
+    def update(self, color: typing.Sequence[float]) -> None:
+        """Store a reported colour; only a lit colour becomes the one ON restores."""
+        self.color = (
+            float(color[0]),
+            float(color[1]),
+            float(color[2]),
+            float(color[3]),
         )
+        if self.is_on:
+            self.on_color = self.color
+
+    def scaled(self, percent: int) -> Color:
+        """The ON colour rescaled so its strongest channel is ``percent``."""
+        factor = percent / 100 / max(self.on_color)
+        red, green, blue, white = (c * factor for c in self.on_color)
+        return red, green, blue, white
 
 
 class LedsPage(QtWidgets.QStackedWidget):
     """Leds page of the utilities tab."""
 
-    _LED_TYPES: frozenset[str] = frozenset({"led", "neopixel", "dotstar"})
+    _LED_TYPES: frozenset[str] = frozenset(
+        {"led", "neopixel", "dotstar", "pca9533", "pca9632"}
+    )
 
     request_back_button = QtCore.pyqtSignal(name="request-back-button")
     run_gcode_signal: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
@@ -80,8 +105,7 @@ class LedsPage(QtWidgets.QStackedWidget):
         """Update led state and color values"""
         if (led_state := self.leds.get(str(self.current_led))) is None:
             return
-        led_state.white = int(self.leds_w_slider.value() * 255 / 100)
-        self.save_led_state()
+        self._send(led_state.scaled(self.leds_w_slider.value()))
 
     def on_object_list(self, config_file) -> bool:
         """Rebuild the LED buttons from the printer's object list.
@@ -100,14 +124,15 @@ class LedsPage(QtWidgets.QStackedWidget):
                 child.widget().deleteLater()  # type: ignore
 
         led_names = []
-        self.leds.clear()
+        # Keep known states: a Klipper reconnect re-sends the object list.
+        previous, self.leds = self.leds, {}
 
         for obj in cg:
             parts = obj.split()
             if len(parts) >= 2 and parts[0] in self._LED_TYPES:
                 name = parts[1]
                 led_names.append(name)
-                self.leds[name] = LedState(led_type="white")
+                self.leds[name] = previous.get(name) or LedState()
 
         max_columns = 3
         self.singleled = len(led_names) == 1
@@ -124,6 +149,29 @@ class LedsPage(QtWidgets.QStackedWidget):
 
         return True
 
+    def on_object_updated(self, obj_type: str, name: str, values: dict) -> None:
+        """Track the colour Klipper reports for each LED.
+
+        Args:
+            obj_type: Printer object type, e.g. ``"led"``.
+            name: The LED's config name.
+            values: Changed status fields; ``color_data`` holds one RGBW tuple per LED.
+        """
+        if obj_type not in self._LED_TYPES:
+            return
+        led_state = self.leds.get(name)
+        color_data = values.get("color_data")
+        if led_state is None or not color_data:
+            return
+        led_state.update(color_data[0])
+        if name == self.current_led:
+            self._show(led_state)
+
+    def _show(self, led_state: LedState) -> None:
+        if not self.leds_w_slider.isSliderDown():
+            self.leds_w_slider.setValue(led_state.brightness)
+        self._sync_state_buttons(led_state.is_on)
+
     def handle_led_button(self, name: str):
         """Open the brightness/on-off page for one LED.
 
@@ -134,21 +182,16 @@ class LedsPage(QtWidgets.QStackedWidget):
         led_state = self.leds.get(name)
         if not led_state:
             return
-        is_rgb = led_state.led_type == "rgb"
-        self.leds_w_slider.setVisible(not is_rgb)
-        self.leds_w_slider.setValue(round(led_state.white * 100 / 255))
-        self._sync_state_buttons(led_state.state)
+        self._show(led_state)
         self.leds_slider_tittle_label.setText(name.replace("_", " "))
         self.setCurrentIndex(self.indexOf(self.leds_slider_page))
 
     def set_led_state(self, state: bool) -> None:
-        """Turn the current led on or off"""
+        """Turn the current led on at its last colour, or off"""
         led_state = self.leds.get(str(self.current_led))
-        if not led_state or led_state.state == state:
+        if not led_state or led_state.is_on == state:
             return
-        led_state.state = state
-        self._sync_state_buttons(state)
-        self.save_led_state()
+        self._send(led_state.on_color if state else (0.0, 0.0, 0.0, 0.0))
 
     def _sync_state_buttons(self, state: bool) -> None:
         # Whichever button matches the state the led is already in has nothing
@@ -156,11 +199,10 @@ class LedsPage(QtWidgets.QStackedWidget):
         self.leds_on_btn.setEnabled(not state)
         self.leds_off_btn.setEnabled(state)
 
-    def save_led_state(self):
-        """Save led state"""
-        if self.current_led and self.current_led in self.leds:
-            led_state: LedState = self.leds[self.current_led]
-            self.run_gcode_signal.emit(led_state.get_gcode(self.current_led))
+    def _send(self, color: Color) -> None:
+        # The page redraws from Klipper's report, so it never shows an unapplied value.
+        if self.current_led:
+            self.run_gcode_signal.emit(led_gcode(self.current_led, color))
 
     def _setup_ui(self) -> None:
         self.setObjectName("leds_page")
@@ -361,8 +403,7 @@ class LedsPage(QtWidgets.QStackedWidget):
 
         self.leds_buttons_layout.addStretch(1)
 
-        # LedState defaults to on, and so does the pair until a led is opened.
-        self._sync_state_buttons(True)
+        self._sync_state_buttons(False)
 
         self.verticalLayout_12.addLayout(self.leds_buttons_layout)
         self.verticalLayout_12.addStretch(1)
