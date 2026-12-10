@@ -39,7 +39,7 @@ class ConnectionPage(QtWidgets.QFrame):
     """Connection and Klipper status screen with restart controls."""
 
     _FALLBACK_REASON: typing.Final[str] = "Press 'Firmware Restart' to recover."
-    # Config errors leave the MCUs unconnected, so FIRMWARE_RESTART cannot reset them.
+    # Klipper's own "use RESTART" cue; FIRMWARE_RESTART cannot recover these errors.
     _HOST_RESTART_HINT: typing.Final[str] = '"RESTART"'
 
     _MESSAGES: typing.ClassVar[dict[ConnectionState, str]] = {
@@ -318,10 +318,10 @@ class ConnectionPage(QtWidgets.QFrame):
     def render(self, link: str, state: str, message: str) -> None:
         """Show the KlippyStatus triple; the only Klipper/link input of this page."""
         prev, self._klippy_state = self._klippy_state, state
-        self._host_restart = False
         if link != "connected":
             if link == "lost" and self.manual_restart_pending:
                 self._stop_restart_overlay()
+            self._host_restart = False
             self._set_state(
                 self._LINK_STATE_MAP.get(link, ConnectionState.DISCONNECTED)
             )
@@ -330,10 +330,6 @@ class ConnectionPage(QtWidgets.QFrame):
         if state and state not in self._KLIPPY_STATE_MAP:
             logger.warning("Unknown Klipper state: %s", state)
         failed = mapped in self._FIRMWARE_RESTART_STATES
-        self._host_restart = (
-            mapped == ConnectionState.KLIPPER_ERROR
-            and self._HOST_RESTART_HINT in message
-        )
         # Only a new failure ends a restart
         if self.manual_restart_pending and failed and state != prev:
             self._stop_restart_overlay()
@@ -342,6 +338,11 @@ class ConnectionPage(QtWidgets.QFrame):
             or self._state == ConnectionState.KLIPPER_SHUTDOWN
         ):
             return  # Keep the shutdown screen through a restart (#220)
+        # Set only with the page state so the label and the action always agree
+        self._host_restart = (
+            mapped == ConnectionState.KLIPPER_ERROR
+            and self._HOST_RESTART_HINT in message
+        )
         button = "Restart Printer" if self._host_restart else "Firmware Restart"
         self._set_state(mapped, self._build_reason(message, button) if failed else "")
 

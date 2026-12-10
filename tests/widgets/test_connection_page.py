@@ -550,3 +550,13 @@ class TestConfigErrorRestart:
         assert feed.page.restart_klipper_button.text() == "Firmware Restart"
         with qtbot.waitSignal(feed.page.firmware_restart_clicked):
             feed.page._on_restart_clicked()
+
+    def test_label_and_action_agree_when_restart_times_out(self, feed, qtbot):
+        feed.webhooks("error", _CONFIG_ERROR)
+        page = feed.page
+        page._on_restart_clicked()
+        feed.notify("disconnected")
+        page._on_restart_30s_elapsed()
+        assert page.restart_klipper_button.text() == "Restart Printer"
+        with qtbot.waitSignal(page.restart_klipper_clicked):
+            page._on_restart_clicked()
