@@ -116,3 +116,24 @@ class TestDisplayMessage:
         printer.on_klippy_status("startup")
         printer._display_status_object_updated({"message": "Print Resumed"})
         assert shown == []
+
+
+class TestFanSpeedMaxPower:
+    def test_reported_speed_is_divided_by_max_power(self, printer, monkeypatch) -> None:
+        settings = {
+            "fan": {"max_power": 0.4},
+            "fan_generic exhaust_fan": {"max_power": 0.5},
+        }
+        monkeypatch.setattr(printer, "configfile", {"settings": settings})
+        seen = []
+        printer.fan_update[str, str, float].connect(
+            lambda name, _field, value: seen.append((name, round(value, 6)))
+        )
+        printer._check_callback("fan", {"speed": 0.2})
+        printer._check_callback("fan_generic Exhaust_Fan", {"speed": 0.5})
+        printer._check_callback("controller_fan board", {"speed": 0.3})
+        assert seen == [
+            ("fan", 0.5),
+            ("fan_generic Exhaust_Fan", 1.0),
+            ("controller_fan board", 0.3),
+        ]

@@ -90,3 +90,13 @@ def test_tune_page_reports_rounded_speed(qtbot, monkeypatch):
     tune.live_value.connect(lambda n, v: seen.append((n, v)))
     tune.on_gcode_move_update("speed_factor", 0.8999999999999999)
     assert seen == [("Speed", 90)]
+
+
+def test_queued_send_keeps_its_value_until_klipper_reports(page, qtbot):
+    page._hold.setInterval(20)
+    page.increase_button.pressed.emit()
+    qtbot.wait(60)
+    assert page.slider.value() == 45, "no report yet: the send is queued, no jump back"
+    page.follow("Fan", 45)
+    page.follow("Fan", 60)
+    assert page.slider.value() == 60

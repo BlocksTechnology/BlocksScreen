@@ -55,6 +55,7 @@ class SliderPage(QtWidgets.QWidget):
     def on_slider_value_change(self) -> None:
         """Send the slider value and hold off Klipper reports until it is applied."""
         self._pending = self.slider.value()
+        self._live = None
         self._hold.start()
         self.value_selected.emit(self.name, self._pending)
 
@@ -77,7 +78,8 @@ class SliderPage(QtWidgets.QWidget):
             self.slider.setSliderPosition(self._live)
 
     def _end_hold(self) -> None:
-        """Klipper never reported the sent value (clamped or queued): show its value."""
+        """Show a value Klipper reported instead (clamp, off_below); else keep the send."""
+        # No report means the send still waits behind queued moves; the next report is followed.
         self._pending = None
         if self._live is not None and not self.slider.isSliderDown():
             self.slider.setSliderPosition(self._live)
