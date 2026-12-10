@@ -39,6 +39,8 @@ class ConnectionPage(QtWidgets.QFrame):
     """Connection and Klipper status screen with restart controls."""
 
     _FALLBACK_REASON: typing.Final[str] = "Press 'Firmware Restart' to recover."
+    # Klipper's own "use RESTART" cue; FIRMWARE_RESTART cannot recover these errors.
+    _HOST_RESTART_HINT: typing.Final[str] = '"RESTART"'
 
     _MESSAGES: typing.ClassVar[dict[ConnectionState, str]] = {
         ConnectionState.DISCONNECTED: "The printer is offline.\nReconnecting automatically…",
@@ -159,6 +161,8 @@ class ConnectionPage(QtWidgets.QFrame):
         self.conn_toggle: bool = True
         self._klippy_state: str = ""
         self._restart: _RestartPhase = _RestartPhase.IDLE
+        # Klipper asked for RESTART, not FIRMWARE_RESTART
+        self._host_restart: bool = False
 
         self.dot_timer = QtCore.QTimer(self)
         self.dot_timer.setInterval(1000)
@@ -222,7 +226,9 @@ class ConnectionPage(QtWidgets.QFrame):
     def _update_restart_label(self, state: ConnectionState) -> None:
         """Set restart_klipper_button label based on current state."""
         self.restart_klipper_button.setText(
-            self._RESTART_LABELS.get(state, "Restart Printer")
+            "Restart Printer"
+            if self._host_restart
+            else self._RESTART_LABELS.get(state, "Restart Printer")
         )
 
     @staticmethod
@@ -262,16 +268,18 @@ class ConnectionPage(QtWidgets.QFrame):
         return line[:1].upper() + line[1:]
 
     @staticmethod
-    def _build_reason(raw: str) -> str:
+    def _build_reason(raw: str, button: str = "Firmware Restart") -> str:
         reason = ConnectionPage._clean_shutdown_context(raw)
         if not reason:
             return ConnectionPage._FALLBACK_REASON
         if "\n" in reason:
             return reason
-        return f"{reason}\nPress 'Firmware Restart' to recover."
+        return f"{reason}\nPress '{button}' to recover."
 
     def _on_restart_clicked(self) -> None:
-        is_firmware = self._state in self._FIRMWARE_RESTART_STATES
+        is_firmware = (
+            self._state in self._FIRMWARE_RESTART_STATES and not self._host_restart
+        )
         self._restart = _RestartPhase.FIRMWARE if is_firmware else _RestartPhase.KLIPPER
         self.call_load_panel.emit(
             True,
@@ -313,6 +321,7 @@ class ConnectionPage(QtWidgets.QFrame):
         if link != "connected":
             if link == "lost" and self.manual_restart_pending:
                 self._stop_restart_overlay()
+            self._host_restart = False
             self._set_state(
                 self._LINK_STATE_MAP.get(link, ConnectionState.DISCONNECTED)
             )
@@ -329,7 +338,13 @@ class ConnectionPage(QtWidgets.QFrame):
             or self._state == ConnectionState.KLIPPER_SHUTDOWN
         ):
             return  # Keep the shutdown screen through a restart (#220)
-        self._set_state(mapped, self._build_reason(message) if failed else "")
+        # Set only with the page state so the label and the action always agree
+        self._host_restart = (
+            mapped == ConnectionState.KLIPPER_ERROR
+            and self._HOST_RESTART_HINT in message
+        )
+        button = "Restart Printer" if self._host_restart else "Firmware Restart"
+        self._set_state(mapped, self._build_reason(message, button) if failed else "")
 
     def showEvent(self, a0: QtGui.QShowEvent | None) -> None:
         """Close overlays and announce the page."""

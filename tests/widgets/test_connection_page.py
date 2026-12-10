@@ -510,3 +510,53 @@ class TestKlippyStateRegressions:
         assert not page._restart_30s_timer.isActive()
         assert "Release the emergency button" in page.status_label.text()
         assert page.restart_klipper_button.text() == "Firmware Restart"
+
+
+# Klipper message tails verbatim: klippy.py message_restart, error_mcu.py message_mcu_connect_error
+_CONFIG_ERROR = (
+    "Unable to open config file /home/pi/printer_data/config/x.cfg\n\n"
+    'Once the underlying issue is corrected, use the "RESTART"\n'
+    "command to reload the config and restart the host software.\n"
+    "Printer is halted\n"
+)
+_MCU_CONNECT_ERROR = (
+    "Failed automated reset of MCU 'mcu'\n"
+    "Once the underlying issue is corrected, use the\n"
+    '"FIRMWARE_RESTART" command to reset the firmware, reload the\n'
+    "config, and restart the host software.\n"
+    "Error configuring printer\n"
+)
+
+
+class TestConfigErrorRestart:
+    def test_config_error_offers_service_restart(self, feed, qtbot):
+        feed.webhooks("error", _CONFIG_ERROR)
+        page = feed.page
+        assert page.restart_klipper_button.text() == "Restart Printer"
+        assert "Press 'Restart Printer' to recover." in page.status_label.text()
+        with qtbot.waitSignal(page.restart_klipper_clicked):
+            page._on_restart_clicked()
+
+    def test_mcu_connect_error_keeps_firmware_restart(self, feed, qtbot):
+        feed.webhooks("error", _MCU_CONNECT_ERROR)
+        page = feed.page
+        assert page.restart_klipper_button.text() == "Firmware Restart"
+        with qtbot.waitSignal(page.firmware_restart_clicked):
+            page._on_restart_clicked()
+
+    def test_shutdown_after_config_error_uses_firmware_restart(self, feed, qtbot):
+        feed.webhooks("error", _CONFIG_ERROR)
+        feed.webhooks("shutdown", "MCU 'mcu' shutdown: Timer too close")
+        assert feed.page.restart_klipper_button.text() == "Firmware Restart"
+        with qtbot.waitSignal(feed.page.firmware_restart_clicked):
+            feed.page._on_restart_clicked()
+
+    def test_label_and_action_agree_when_restart_times_out(self, feed, qtbot):
+        feed.webhooks("error", _CONFIG_ERROR)
+        page = feed.page
+        page._on_restart_clicked()
+        feed.notify("disconnected")
+        page._on_restart_30s_elapsed()
+        assert page.restart_klipper_button.text() == "Restart Printer"
+        with qtbot.waitSignal(page.restart_klipper_clicked):
+            page._on_restart_clicked()
