@@ -141,13 +141,21 @@ def test_sensor_icon_follows_filament_state(real_utils, top, monkeypatch):
 
 
 def test_tune_speed_display_follows_override(real_utils, top, monkeypatch):
-    """Speed text tracks both the slider and Klipper's gcode_move updates."""
+    """Speed text shows only what Klipper reports, never the unconfirmed slider value."""
     widget = _tune(monkeypatch, top)
+    sent = []
+    widget.run_gcode.connect(sent.append)
     assert widget.speed_display.text() == "100%"
     widget._on_speed_slider_change("Speed", 150)
+    assert sent == ["M220 S150"]
+    assert widget.speed_display.text() == "100%"
+    widget.on_gcode_move_update("speed_factor", 1.5)
     assert widget.speed_display.text() == "150%"
-    widget.on_gcode_move_update("speed_factor", 0.8)
-    assert widget.speed_display.text() == "80%"
+    # Klipper stores S/6000 and reports it x60; int() would show 89% for M220 S90.
+    for percent in range(10, 301):
+        widget.on_gcode_move_update("speed_factor", percent / (60.0 * 100.0) * 60.0)
+        assert widget.speed_display.text() == f"{percent}%"
+        assert widget._speed_percent() == percent
 
 
 def test_slider_page_labels_follow_value_and_name(real_utils, top, monkeypatch):
@@ -157,6 +165,22 @@ def test_slider_page_labels_follow_value_and_name(real_utils, top, monkeypatch):
     widget.set_slider_position(42)
     assert widget.object_name_label.text() == "Fan"
     assert widget.current_value_label.text() == "42 %"
+
+
+def test_logo_fallback_loads_outside_repo_cwd(
+    real_utils, top, qtbot, monkeypatch, tmp_path
+):
+    """Confirm and cancel logos resolve from the source file, not the CWD."""
+    monkeypatch.chdir(tmp_path)
+    confirm = _confirm(monkeypatch, top)
+    assert not confirm._blocksthumbnail.isNull()
+    top.show()
+    qtbot.waitExposed(top)
+    assert confirm.cf_thumbnail.isVisible()
+    loader = sys.modules["lib.utils.gcode_loader"]
+    monkeypatch.setattr(loader, "cached_pixmap", lambda _path: None, raising=False)
+    cancel = _page(monkeypatch, "MainWindow/cancelPage.py")
+    assert not cancel.CancelPage._embedded_pixmap(MagicMock(), "a.gcode").isNull()
 
 
 def test_confirm_thumbnail_scaled_on_change(real_utils, top, qtbot, monkeypatch):

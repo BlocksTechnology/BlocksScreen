@@ -53,7 +53,7 @@ class TuneWidget(QtWidgets.QWidget):
         self.speed_display.clicked.connect(
             lambda: self.request_sliderPage[str, int, "PyQt_PyObject", int, int].emit(
                 "Speed",
-                int(self.speed_factor_override * 100),
+                self._speed_percent(),
                 self._on_speed_slider_change,
                 10,
                 300,
@@ -109,9 +109,7 @@ class TuneWidget(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(str, int)
     def _on_speed_slider_change(self, _name: str, new_value: int) -> None:
-        """Handle print speed slider change."""
-        self.speed_factor_override = new_value / 100
-        self._show_speed()
+        """Send the new speed; the display follows Klipper's gcode_move report."""
         self.run_gcode.emit(f"M220 S{new_value}")
 
     @QtCore.pyqtSlot(str, int, name="on_slider_change")
@@ -239,9 +237,13 @@ class TuneWidget(QtWidgets.QWidget):
         if field == "target":
             self.bed_target = int(new_value)
 
+    def _speed_percent(self) -> int:
+        """Speed override in percent; round, Klipper reports S/6000*60 so int() drops 1."""
+        return round(self.speed_factor_override * 100)
+
     def _show_speed(self) -> None:
         """Show the speed override; never from paintEvent, setText always repaints."""
-        self.speed_display.setText(f"{int(self.speed_factor_override * 100)}%")
+        self.speed_display.setText(f"{self._speed_percent()}%")
 
     def _setup_ui(self) -> None:
         sizePolicy = QtWidgets.QSizePolicy(

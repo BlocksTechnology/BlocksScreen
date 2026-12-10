@@ -1,5 +1,6 @@
 import os
 import typing
+from pathlib import Path
 
 import helper_methods
 from lib.utils import gcode_loader
@@ -8,6 +9,11 @@ from lib.utils.blocks_frame import BlocksCustomFrame
 from lib.utils.blocks_label import BlocksLabel
 from lib.utils.icon_button import IconButton
 from PyQt6 import QtCore, QtGui, QtWidgets
+
+# Relative to this file, not the CWD: a CWD-relative path loads a null image.
+_LOGO = str(
+    Path(__file__).resolve().parents[3] / "ui/resources/media/logoblocks400x300.png"
+)
 
 
 class ConfirmWidget(QtWidgets.QWidget):
@@ -132,12 +138,6 @@ class ConfirmWidget(QtWidgets.QWidget):
         days, hours = divmod(num_hours, 24)
         return [days, hours, minutes, seconds]
 
-    def hide(self):
-        """Hide widget"""
-        self.directory = ""
-        self.filename = ""
-        return super().hide()
-
     def _show_thumbnail(self) -> None:
         """Scale the thumbnail into the fixed-size view; once per change, never per paint."""
         graphics_rect = self.cf_thumbnail.rect().toRectF()
@@ -155,8 +155,7 @@ class ConfirmWidget(QtWidgets.QWidget):
 
     def showEvent(self, a0: QtGui.QShowEvent) -> None:
         """Re-implemented method, Handle widget show event"""
-        if self.thumbnail.isNull():
-            self.cf_thumbnail.hide()
+        self.cf_thumbnail.setVisible(not self.thumbnail.isNull())
         return super().showEvent(a0)
 
     def _setup_ui(self) -> None:
@@ -334,6 +333,4 @@ class ConfirmWidget(QtWidgets.QWidget):
             QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter,
         )
         self.verticalLayout_4.addLayout(self.cf_content_vertical_layout)
-        self._blocksthumbnail = QtGui.QImage(
-            "BlocksScreen/lib/ui/resources/media/logoblocks400x300.png"
-        )
+        self._blocksthumbnail = QtGui.QImage(_LOGO)
