@@ -1,5 +1,6 @@
 import os
 import typing
+from pathlib import Path
 
 import helper_methods
 from lib.utils import gcode_loader
@@ -8,6 +9,11 @@ from lib.utils.blocks_frame import BlocksCustomFrame
 from lib.utils.blocks_label import BlocksLabel
 from lib.utils.icon_button import IconButton
 from PyQt6 import QtCore, QtGui, QtWidgets
+
+# Relative to this file, not the CWD: a CWD-relative path loads a null image.
+_LOGO = str(
+    Path(__file__).resolve().parents[3] / "ui/resources/media/logoblocks400x300.png"
+)
 
 
 class ConfirmWidget(QtWidgets.QWidget):
@@ -31,7 +37,12 @@ class ConfirmWidget(QtWidgets.QWidget):
         self._setup_ui()
         self.setMouseTracking(True)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_AcceptTouchEvents, True)
+        self._scene = QtWidgets.QGraphicsScene(self)
+        self.cf_thumbnail.setScene(self._scene)
+        self._pixmap_item = QtWidgets.QGraphicsPixmapItem()
+        self._scene.addItem(self._pixmap_item)
         self.thumbnail: QtGui.QImage = self._blocksthumbnail
+        self._show_thumbnail()
         self._thumbnails: list = []
         self._current_gcode: str = ""
         self._loader_connected: bool = False
@@ -68,6 +79,7 @@ class ConfirmWidget(QtWidgets.QWidget):
         """Update thumbnail and text labels from metadata."""
         self._thumbnails = metadata.get("thumbnail_paths", [])
         self.thumbnail = self._resolve_thumbnail()
+        self._show_thumbnail()
         weight = metadata.get("filament_weight_total")
         estimated = metadata.get("estimated_time")
         seconds = (
@@ -117,7 +129,7 @@ class ConfirmWidget(QtWidgets.QWidget):
         """Show a late embedded thumbnail for the shown file."""
         if gcode_path == self._current_gcode and not image.isNull():
             self.thumbnail = image
-            self.update()
+            self._show_thumbnail()
 
     def estimate_print_time(self, seconds: int) -> list:
         """Convert seconds to [days, hours, minutes, seconds]."""
@@ -126,49 +138,24 @@ class ConfirmWidget(QtWidgets.QWidget):
         days, hours = divmod(num_hours, 24)
         return [days, hours, minutes, seconds]
 
-    def hide(self):
-        """Hide widget"""
-        self.directory = ""
-        self.filename = ""
-        return super().hide()
-
-    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        """Re-implemented method, paint widget"""
-        if not self.isVisible():
-            self.directory = ""
-            self.filename = ""
-        if not hasattr(self, "_scene"):
-            self._scene = QtWidgets.QGraphicsScene(self)
-            self.cf_thumbnail.setScene(self._scene)
-
-        # Scene rectangle (available display area)
+    def _show_thumbnail(self) -> None:
+        """Scale the thumbnail into the fixed-size view; once per change, never per paint."""
         graphics_rect = self.cf_thumbnail.rect().toRectF()
-
-        # Scale pixmap preserving aspect ratio
         pixmap = QtGui.QPixmap.fromImage(self.thumbnail).scaled(
             graphics_rect.size().toSize(),
             QtCore.Qt.AspectRatioMode.KeepAspectRatio,
             QtCore.Qt.TransformationMode.SmoothTransformation,
         )
-
-        # Centering offsets
-        adjusted_x = (graphics_rect.width() - pixmap.width()) / 2.0
-        adjusted_y = (graphics_rect.height() - pixmap.height()) / 2.0
-
-        # Update existing pixmap item or create it once
-        if not hasattr(self, "_pixmap_item"):
-            self._pixmap_item = QtWidgets.QGraphicsPixmapItem(pixmap)
-            self._scene.addItem(self._pixmap_item)
-        else:
-            self._pixmap_item.setPixmap(pixmap)
-
-        self._pixmap_item.setPos(adjusted_x, adjusted_y)
+        self._pixmap_item.setPixmap(pixmap)
+        self._pixmap_item.setPos(
+            (graphics_rect.width() - pixmap.width()) / 2.0,
+            (graphics_rect.height() - pixmap.height()) / 2.0,
+        )
         self._scene.setSceneRect(graphics_rect)
 
     def showEvent(self, a0: QtGui.QShowEvent) -> None:
         """Re-implemented method, Handle widget show event"""
-        if self.thumbnail.isNull():
-            self.cf_thumbnail.hide()
+        self.cf_thumbnail.setVisible(not self.thumbnail.isNull())
         return super().showEvent(a0)
 
     def _setup_ui(self) -> None:
@@ -346,6 +333,4 @@ class ConfirmWidget(QtWidgets.QWidget):
             QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter,
         )
         self.verticalLayout_4.addLayout(self.cf_content_vertical_layout)
-        self._blocksthumbnail = QtGui.QImage(
-            "BlocksScreen/lib/ui/resources/media/logoblocks400x300.png"
-        )
+        self._blocksthumbnail = QtGui.QImage(_LOGO)

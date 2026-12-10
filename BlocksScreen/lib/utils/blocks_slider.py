@@ -188,7 +188,6 @@ class BlocksSlider(QtWidgets.QSlider):
         _style.drawComplexControl(
             QtWidgets.QStyle.ComplexControl.CC_Slider, opt, painter, self
         )
-        self.setStyle(_style)
 
         for v in [min_v, max_v]:
             x = (

@@ -36,6 +36,8 @@ class SliderPage(QtWidgets.QWidget):
         self.back_button.clicked.connect(self.request_back.emit)
         self.back_button.clicked.connect(self.value_selected.disconnect)
         self.slider.sliderReleased.connect(self.on_slider_value_change)
+        self.slider.valueChanged.connect(self._show_value)
+        self._show_value(self.slider.value())
         self.increase_button.pressed.connect(
             lambda: {
                 (self.slider.setSliderPosition(self.slider.sliderPosition() + 5)),
@@ -59,6 +61,11 @@ class SliderPage(QtWidgets.QWidget):
     def set_name(self, name: str) -> None:
         """Sets the header name for the page"""
         self.name = name
+        self.object_name_label.setText(str(name))
+
+    def _show_value(self, value: int) -> None:
+        """Show the slider value in the value label."""
+        self.current_value_label.setText(f"{value} %")
 
     def set_slider_position(self, value: int) -> None:
         """Set slider position from value, updates the widget"""
@@ -79,8 +86,6 @@ class SliderPage(QtWidgets.QWidget):
         painter.setRenderHint(painter.RenderHint.LosslessImageRendering)
         painter.setRenderHint(painter.RenderHint.TextAntialiasing)
         painter.drawPixmap(self.rect(), self.background, self.rect())
-        self.current_value_label.setText(str(self.slider.value()) + " " + "%")
-        self.object_name_label.setText(str(self.name))
         painter.end()
 
     def _setup_ui(self) -> None:
