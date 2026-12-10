@@ -25,6 +25,7 @@ class RoutineCheckPage(QtWidgets.QWidget):
     )
 
     HOMED_AXES = frozenset("xyz")
+    HEATER_CHECK_TARGET = 60
 
     @dataclass(frozen=True)
     class Step:
@@ -32,6 +33,7 @@ class RoutineCheckPage(QtWidgets.QWidget):
         prompt: str
         gcode: str
         cleanup: str = ""
+        heater: str = ""
 
     @dataclass(frozen=True)
     class AxisLimits:
@@ -55,6 +57,7 @@ class RoutineCheckPage(QtWidgets.QWidget):
 
         self.fans: list[str] = []
         self.axis_limits: dict[str, RoutineCheckPage.AxisLimits] = {}
+        self.temperatures: dict[str, float] = {}
 
         self._steps: list[RoutineCheckPage.Step] = []
         self._index: int = -1
@@ -110,6 +113,31 @@ class RoutineCheckPage(QtWidgets.QWidget):
 
         if self._home_dropped and not self._home_settle.isActive():
             self._home_settle.start()
+
+    @QtCore.pyqtSlot(str, name="on_klippy_state")
+    def on_klippy_state(self, state: str) -> None:
+        """Drop a running routine when Klipper stops being ready."""
+        if state == "ready":
+            return
+        self._home_settle.stop()
+        self._home_guard.stop()
+        if self._homing:
+            self.call_load_panel.emit(False, "", False)
+        self._homing = False
+        self._home_dropped = False
+        self.answerPopup.hide()
+        self._reset()
+
+    @QtCore.pyqtSlot(str, str, float, name="on_heater_update")
+    def on_heater_update(self, name: str, field: str, value: float) -> None:
+        """Track heater temperatures and refresh the open heater check."""
+        if field != "temperature":
+            return
+        self.temperatures[name] = value
+        if self._awaiting and not self._homing:
+            step = self._steps[self._index]
+            if step.heater == name:
+                self._ask(step)
 
     def start_fan(self) -> None:
         """Check every fan this printer reports, one at a time."""
@@ -208,7 +236,11 @@ class RoutineCheckPage(QtWidgets.QWidget):
             self._ask(step)
 
     def _ask(self, step: Step) -> None:
-        self.answerPopup.set_message(step.prompt)
+        message = step.prompt
+        if step.heater:
+            temp = self.temperatures.get(step.heater, 0.0)
+            message += f"\n{temp:.0f}/{self.HEATER_CHECK_TARGET}°C"
+        self.answerPopup.set_message(message)
         self.answerPopup.show()
 
     @classmethod
@@ -243,11 +275,16 @@ class RoutineCheckPage(QtWidgets.QWidget):
                 cls.Step(
                     label=label,
                     prompt=(
-                        f"Please check if the {label} reaches 60°C.\n"
+                        f"Please check if the {label} reaches "
+                        f"{cls.HEATER_CHECK_TARGET}°C.\n"
                         "It may take a few moments."
                     ),
-                    gcode=f"SET_HEATER_TEMPERATURE HEATER={heater} TARGET=60\nM400",
+                    gcode=(
+                        f"SET_HEATER_TEMPERATURE HEATER={heater} "
+                        f"TARGET={cls.HEATER_CHECK_TARGET}\nM400"
+                    ),
                     cleanup="TURN_OFF_HEATERS",
+                    heater=heater,
                 )
             )
         return steps
@@ -470,5 +507,5 @@ class RoutineCheckPage(QtWidgets.QWidget):
 
         self.rp_button_1.setText(_translate("routinePage", "Fans"))
         self.rp_button_2.setText(_translate("routinePage", "Axis"))
-        self.rp_button_3.setText(_translate("routinePage", "extruder"))
+        self.rp_button_3.setText(_translate("routinePage", "Extruder"))
         self.rp_button_4.setText(_translate("routinePage", "Bed Heater"))
