@@ -110,6 +110,7 @@ class ControlTab(QtWidgets.QStackedWidget):
         self.sliderPage = SliderPage(self)
         self.addWidget(self.sliderPage)
         self.sliderPage.request_back.connect(self.request_back_button)
+        self.fans_page.live_value.connect(self.sliderPage.follow)
 
         self.axis_page = AxisPage(self)
         self.addWidget(self.axis_page)
