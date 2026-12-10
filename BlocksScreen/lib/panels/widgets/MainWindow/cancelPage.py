@@ -1,5 +1,6 @@
 import logging
 import typing
+from pathlib import Path
 
 from lib.utils.blocks_button import BlocksCustomButton
 from lib.utils.blocks_frame import BlocksCustomFrame
@@ -8,6 +9,11 @@ from lib.utils.blocks_label import BlocksLabel
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 logger = logging.getLogger(__name__)
+
+# Relative to this file, not the CWD: a CWD-relative path loads a null pixmap.
+_LOGO = str(
+    Path(__file__).resolve().parents[3] / "ui/resources/media/logoblocks400x300.png"
+)
 
 
 class CancelPage(QtWidgets.QWidget):
@@ -124,9 +130,7 @@ class CancelPage(QtWidgets.QWidget):
         pixmap = gcode_loader.cached_pixmap(gcode_path)
         if pixmap is not None:
             return pixmap
-        return QtGui.QPixmap(
-            "BlocksScreen/lib/ui/resources/media/logoblocks400x300.png"
-        )
+        return QtGui.QPixmap(_LOGO)
 
     def _setup_ui(self) -> None:
         """Setup widget ui"""

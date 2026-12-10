@@ -103,6 +103,12 @@ class SensorWidget(QtWidgets.QWidget):
             return
         if self.filament_state != state:
             self.filament_state = state
+            if self._icon_label:
+                self._icon_label.setPixmap(
+                    self.icon_pixmap_fp
+                    if state == self.FilamentState.PRESENT
+                    else self.icon_pixmap_fnp
+                )
             self.update()
 
     def toggle_button_state(self, state: ToggleAnimatedButton.State) -> None:
@@ -139,12 +145,6 @@ class SensorWidget(QtWidgets.QWidget):
         style_painter.setRenderHint(
             style_painter.RenderHint.LosslessImageRendering, True
         )
-        if self._icon_label:
-            self._icon_label.setPixmap(
-                self.icon_pixmap_fp
-                if self.filament_state == self.FilamentState.PRESENT
-                else self.icon_pixmap_fnp
-            )
         _font = QtGui.QFont()
         _font.setPointSize(20)
         style_painter.setFont(_font)

@@ -558,9 +558,17 @@ class Printer(QtCore.QObject):
         if "power" in value:
             self.heater_bed_update.emit(heater_name, "power", value["power"])
 
+    def _fan_speed(self, section: str, speed: float) -> float:
+        """Requested speed (0-1): Klipper reports it multiplied by the fan's max_power."""
+        settings = self.configfile.get("settings", {}).get(section.lower(), {})
+        max_power = float(settings.get("max_power") or 1.0)
+        return min(1.0, float(speed) / max_power)
+
     def _fan_object_updated(self, value: dict, fan_name: str = "fan") -> None:
         if "speed" in value:
-            self.fan_update[str, str, float].emit("fan", "speed", value["speed"])
+            self.fan_update[str, str, float].emit(
+                "fan", "speed", self._fan_speed("fan", value["speed"])
+            )
         if "rpm" in value:
             self.fan_update[str, str, int].emit("fan", "rpm", value["rpm"])
 
@@ -569,7 +577,7 @@ class Printer(QtCore.QObject):
         object_name = " ".join(_names)
         if "speed" in value:
             self.fan_update[str, str, float].emit(
-                object_name, "speed", value.get("speed")
+                object_name, "speed", self._fan_speed(object_name, value["speed"])
             )
         if "rpm" in value:
             self.fan_update[str, str, int].emit(object_name, "rpm", value.get("rpm"))
@@ -579,7 +587,7 @@ class Printer(QtCore.QObject):
         object_name = " ".join(_names)
         if "speed" in value:
             self.fan_update[str, str, float].emit(
-                object_name, "speed", value.get("speed")
+                object_name, "speed", self._fan_speed(object_name, value["speed"])
             )
         elif "rpm" in value:
             self.fan_update[str, str, int].emit(object_name, "rpm", value.get("rpm"))

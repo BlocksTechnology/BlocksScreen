@@ -43,6 +43,7 @@ def _load_entry_module():
     panels = _stub("lib.panels")
     panels.__path__ = []  # type: ignore[attr-defined]
     _stub("lib.panels.mainWindow", MainWindow=MagicMock())
+    _stub("lib.klipper_message_filter", Severity=MagicMock())
 
     _stub(
         "logger",

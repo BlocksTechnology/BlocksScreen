@@ -1,4 +1,5 @@
 import typing
+from functools import partial
 
 from lib.utils.blocks_slider import BlocksSlider
 from lib.utils.icon_button import IconButton
@@ -17,6 +18,9 @@ class SliderPage(QtWidgets.QWidget):
     )
     min_value = 0
     max_value = 100
+    STEP = 5
+    # M106 waits behind queued moves while printing, so a send can take seconds to report.
+    HOLD_MS = 2500
 
     def __init__(self, parent) -> None:
         super().__init__(parent)
@@ -36,29 +40,61 @@ class SliderPage(QtWidgets.QWidget):
         self.back_button.clicked.connect(self.request_back.emit)
         self.back_button.clicked.connect(self.value_selected.disconnect)
         self.slider.sliderReleased.connect(self.on_slider_value_change)
-        self.increase_button.pressed.connect(
-            lambda: {
-                (self.slider.setSliderPosition(self.slider.sliderPosition() + 5)),
-                self.on_slider_value_change(),
-            }
-        )
-        self.decrease_button.pressed.connect(
-            lambda: {
-                (
-                    self.slider.setSliderPosition(self.slider.sliderPosition() - 5),
-                    self.on_slider_value_change(),
-                )
-            }
-        )
+        self.slider.valueChanged.connect(self._show_value)
+        self._show_value(self.slider.value())
+        self.increase_button.pressed.connect(partial(self._step, self.STEP))
+        self.decrease_button.pressed.connect(partial(self._step, -self.STEP))
+        self._live: int | None = None
+        self._pending: int | None = None
+        self._hold = QtCore.QTimer(self)
+        self._hold.setSingleShot(True)
+        self._hold.setInterval(self.HOLD_MS)
+        self._hold.timeout.connect(self._end_hold)
         self.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
 
     def on_slider_value_change(self) -> None:
-        """Handles slider position changes"""
-        self.value_selected.emit(self.name, self.slider.value())
+        """Send the slider value and hold off Klipper reports until it is applied."""
+        self._pending = self.slider.value()
+        self._live = None
+        self._hold.start()
+        self.value_selected.emit(self.name, self._pending)
+
+    def _step(self, delta: int) -> None:
+        """Step from the shown value; setSliderPosition clamps to the range."""
+        self.slider.setSliderPosition(self.slider.value() + delta)
+        self.on_slider_value_change()
+
+    def follow(self, name: str, value: int) -> None:
+        """Track Klipper's value for the open name unless the user is changing it."""
+        if name != self.name:
+            return
+        self._live = int(value)
+        if self._hold.isActive():
+            if self._live != self._pending:
+                return
+            self._hold.stop()
+            self._pending = None
+        if not self.slider.isSliderDown():
+            self.slider.setSliderPosition(self._live)
+
+    def _end_hold(self) -> None:
+        """Show a value Klipper reported instead (clamp, off_below); else keep the send."""
+        # No report means the send still waits behind queued moves; the next report is followed.
+        self._pending = None
+        if self._live is not None and not self.slider.isSliderDown():
+            self.slider.setSliderPosition(self._live)
 
     def set_name(self, name: str) -> None:
         """Sets the header name for the page"""
         self.name = name
+        self.object_name_label.setText(str(name))
+        self._hold.stop()
+        self._pending = None
+        self._live = None
+
+    def _show_value(self, value: int) -> None:
+        """Show the slider value in the value label."""
+        self.current_value_label.setText(f"{value} %")
 
     def set_slider_position(self, value: int) -> None:
         """Set slider position from value, updates the widget"""
@@ -79,8 +115,6 @@ class SliderPage(QtWidgets.QWidget):
         painter.setRenderHint(painter.RenderHint.LosslessImageRendering)
         painter.setRenderHint(painter.RenderHint.TextAntialiasing)
         painter.drawPixmap(self.rect(), self.background, self.rect())
-        self.current_value_label.setText(str(self.slider.value()) + " " + "%")
-        self.object_name_label.setText(str(self.name))
         painter.end()
 
     def _setup_ui(self) -> None:
