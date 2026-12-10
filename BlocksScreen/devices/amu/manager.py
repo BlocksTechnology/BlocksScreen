@@ -225,7 +225,6 @@ class AMUManager(QtCore.QObject):
     @staticmethod
     def _busy_refusal(state: MMUState) -> str:
         """Return why the MMU cannot take a command now, or "" when it is idle."""
-        # No print guard: HH v3 parks and restores the toolhead around these mid-print.
         if not state.enabled:
             return "MMU is disabled."
         if state.is_busy:
@@ -295,11 +294,15 @@ class AMUManager(QtCore.QObject):
         return True
 
     def unload(self, eject: bool = False) -> bool:
-        """Unload via MMU_UNLOAD, or MMU_EJECT when *eject*; True if sent."""
+        """Unload via MMU_UNLOAD, or MMU_EJECT when *eject*, pausing a running print first."""
         if reason := self.unload_refusal():
             logger.warning("Ignoring unload: %s", reason)
             return False
-        self.run_gcode_signal.emit("MMU_EJECT" if eject else "MMU_UNLOAD")
+        command = "MMU_EJECT" if eject else "MMU_UNLOAD"
+        # Unpaused, HH restores the toolhead after the unload and the print runs on empty.
+        if self._print_state == "printing":
+            command = f"PAUSE\n{command}"
+        self.run_gcode_signal.emit(command)
         return True
 
     def select_gate(self, gate: int) -> None:

@@ -256,7 +256,11 @@ class BasicFilamentPanel(QtWidgets.QStackedWidget):
             )
         if not self.mmu_configured:
             self.call_load_panel.emit(True, "Unloading", True)
-            self.run_gcode.emit("UNLOAD_FILAMENT")
+            # RF50 UNLOAD_FILAMENT refuses while printing; pause first, as the MMU path does.
+            if self.state == "printing":
+                self.run_gcode.emit("PAUSE\nUNLOAD_FILAMENT")
+            else:
+                self.run_gcode.emit("UNLOAD_FILAMENT")
         elif self.load_popup is not None:
             self.load_popup.show()
 

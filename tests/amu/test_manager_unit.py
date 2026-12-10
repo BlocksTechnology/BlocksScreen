@@ -473,6 +473,24 @@ class TestGcodeSignals:
             assert manager.unload() is True
         assert blocker.args == ["MMU_UNLOAD"]
 
+    # Unpaused, Happy-Hare restores the toolhead after the unload and prints on empty.
+    @pytest.mark.parametrize(
+        ("print_stats", "gcode"),
+        [
+            ("printing", "PAUSE\nMMU_EJECT"),
+            ("paused", "MMU_EJECT"),
+            ("standby", "MMU_EJECT"),
+        ],
+    )
+    def test_unload_pauses_a_running_print(
+        self, manager, qtbot, print_stats, gcode
+    ) -> None:
+        manager.update_mmu_state(_FULL_STATUS_WITH_SPOOLMAN)
+        manager.on_object_updated("print_stats", "", {"state": print_stats})
+        with qtbot.waitSignal(manager.run_gcode_signal) as blocker:
+            assert manager.unload(eject=True) is True
+        assert blocker.args == [gcode]
+
     def test_eject_gate(self, manager, qtbot) -> None:
         manager.update_mmu_state(_status(filament_pos=0))
         with qtbot.waitSignal(manager.run_gcode_signal) as blocker:

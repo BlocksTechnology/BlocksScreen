@@ -251,3 +251,18 @@ def test_unload_goes_through_manager(mmu_panel, monkeypatch, sent):
         )
     assert mmu_panel.load_popup.show.called is sent
     assert [g.startswith("SAVE_VARIABLE") for g in emitted] == ([True] if sent else [])
+
+
+@pytest.mark.parametrize(
+    ("print_state", "gcode"),
+    [("printing", "PAUSE\nUNLOAD_FILAMENT"), ("paused", "UNLOAD_FILAMENT")],
+)
+def test_unload_without_mmu_pauses_a_running_print(panel, print_state, gcode):
+    panel.mmu_configured = False
+    panel.show()
+    panel.filament_state = panel.FilamentStates.LOADED
+    panel.on_print_stats_update("state", print_state)
+    emitted = []
+    panel.run_gcode.connect(emitted.append)
+    panel.unload_filament()
+    assert emitted == [gcode]
