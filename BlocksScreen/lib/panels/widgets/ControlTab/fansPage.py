@@ -16,6 +16,7 @@ class FansPage(QtWidgets.QWidget):
         str, int, "PyQt_PyObject", int, int, name="on_slidePage_request"
     )
     request_back = QtCore.pyqtSignal(name="request-back")
+    live_value = QtCore.pyqtSignal(str, int, name="live_value")
 
     run_gcode_signal: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
         str, name="run-gcode"
@@ -94,6 +95,7 @@ class FansPage(QtWidgets.QWidget):
         if fan_card:
             value_percent = new_value * 100 if new_value <= 1 else new_value
             fan_card.secondtext.setText(f"{value_percent:.0f}%")
+            self.live_value.emit(name, round(value_percent))
 
     @QtCore.pyqtSlot(str, int, name="on_slider_change")
     def on_slider_change(self, name: str, new_value: int) -> None:

@@ -37,6 +37,9 @@ class TuneWidget(QtWidgets.QWidget):
     run_gcode: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
         str, name="run_gcode"
     )
+    live_value: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
+        str, int, name="live_value"
+    )
     speed_factor_override: float = 1.0
     extruder_target: int = 0
     bed_target: int = 0
@@ -179,6 +182,7 @@ class TuneWidget(QtWidgets.QWidget):
                 return
             _display_button.update({"speed": int(round(new_value * 100))})
             _display_button.get("display_button").setText(f"{new_value * 100:.0f}%")
+            self.live_value.emit(name, _display_button["speed"])
 
     def create_display_button(self, name: str) -> DisplayButton:
         """Create and return a DisplayButton
@@ -204,6 +208,7 @@ class TuneWidget(QtWidgets.QWidget):
         if "speed_factor" in field:
             self.speed_factor_override = value
             self._show_speed()
+            self.live_value.emit("Speed", self._speed_percent())
 
     @QtCore.pyqtSlot(str, str, float, name="on_extruder_update")
     def on_extruder_temperature_change(
