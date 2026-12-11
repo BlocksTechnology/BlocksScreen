@@ -4,7 +4,6 @@ import configparser
 import filecmp
 import hashlib
 import logging
-import os
 import pathlib
 import re
 import shutil  # nosec
@@ -93,40 +92,13 @@ def is_git_dirty(path: pathlib.Path | str):
 
 
 def ensure_dir(path: pathlib.Path | str) -> pathlib.Path:
-    """Create the directory if it does not exist."""
+    """Create the directory and its parents if missing; always return it as a Path."""
+    path = pathlib.Path(path)
     try:
-        if not isinstance(path, pathlib.Path):
-            path = pathlib.Path(path)
-        if not path.exists() and not path.is_dir():
-            os.makedirs(path)
-            _logger.info("Created missing directory %s" % path)
-            return path
-    except PermissionError as e:
-        _logger.error(
-            "Caught exception while ensuring directory %s : %s" % (path, e),
-            exc_info=True,
-        )
-    except FileExistsError as e:
-        _logger.error(
-            "Caught exception, directory already exists %s" % e, exc_info=True
-        )
-    except FileNotFoundError as e:
-        _logger.error("Caught exception  %s" % e, exc_info=True)
-    return pathlib.Path(path)
-
-
-def check_broken_symlinks(dir: pathlib.Path) -> list[pathlib.Path]:
-    """Return the broken symlinks in the directory."""
-    try:
-        if not (dir.exists() or dir.is_dir()):
-            return []
-        broken: list[pathlib.Path] = []
-        for path in dir.rglob("*"):
-            if path.is_symlink() and not path.exists():
-                broken.append(path)
-        return broken
-    except Exception:
-        return []
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        _logger.error("Could not create directory %s: %s", path, e)
+    return path
 
 
 def _atomic_symlink(src: pathlib.Path, target: pathlib.Path) -> None:

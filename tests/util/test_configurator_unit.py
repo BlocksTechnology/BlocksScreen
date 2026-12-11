@@ -27,7 +27,6 @@ from BlocksScreen.tools.configuration_manager.configurator import (  # noqa: E40
     SAVE_CONFIG_BACKUPS_KEPT,
     SV_CONFIG_MARKER,
     ConfigManager,
-    check_broken_symlinks,
     copy_file_simple,
     ensure_dir,
     get_file_checksum,
@@ -127,42 +126,6 @@ class TestEnsureDir:
         target.write_text("x")
         result = ensure_dir(target)
         assert result == target
-
-
-class TestCheckBrokenSymlinks:
-    def test_empty_dir(self, tmp_path):
-        assert check_broken_symlinks(tmp_path) == []
-
-    def test_no_symlinks(self, tmp_path):
-        _write(tmp_path / "a.cfg", "a")
-        assert check_broken_symlinks(tmp_path) == []
-
-    def test_valid_symlink(self, tmp_path):
-        real = _write(tmp_path / "real.txt", "content")
-        link = tmp_path / "link.txt"
-        link.symlink_to(real)
-        broken = check_broken_symlinks(tmp_path)
-        assert link not in broken
-
-    def test_broken_symlink(self, tmp_path):
-        link = tmp_path / "broken"
-        link.symlink_to(tmp_path / "ghost")
-        broken = check_broken_symlinks(tmp_path)
-        assert link in broken
-        assert len(broken) == 1
-
-    def test_mixed(self, tmp_path):
-        real = _write(tmp_path / "real.txt", "ok")
-        valid = tmp_path / "valid_link"
-        valid.symlink_to(real)
-        broken = tmp_path / "broken_link"
-        broken.symlink_to(tmp_path / "nowhere")
-        result = check_broken_symlinks(tmp_path)
-        assert valid not in result
-        assert broken in result
-
-    def test_not_exist(self, tmp_path):
-        assert check_broken_symlinks(tmp_path / "ghost") == []
 
 
 class TestGetFileChecksum:
