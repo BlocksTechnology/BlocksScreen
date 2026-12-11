@@ -139,16 +139,15 @@ class BannerPopup(QtWidgets.QWidget):
             message_type = message_entry.get("type")
 
             message = "Unknown Event"
-            icon = ":ui/media/btn_icons/info.svg"
+            icon = ":/ui/media/btn_icons/info.svg"
 
-            # TODO: missing usb icons
             match message_type:
                 case BannerPopup.MessageType.CONNECT:
                     message = "Usb Connected"
-                    # icon = ""
+                    icon = ":/ui/media/btn_icons/usb_icon.svg"
                 case BannerPopup.MessageType.DISCONNECT:
                     message = "Usb Disconnected"
-                    # icon = ""
+                    icon = ":/ui/media/btn_icons/usb_icon.svg"
                 case BannerPopup.MessageType.CORRUPTED:
                     message = "Usb Corrupted"
                     icon = ":/ui/media/btn_icons/troubleshoot.svg"

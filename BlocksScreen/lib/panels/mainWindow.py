@@ -794,59 +794,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.utilitiesPanel.up_update_btn.setShowNotification(state)
         self.repaint()
 
-    def enable_tab_bar(self) -> bool:
-        """Enables the tab bar
+    def _set_tab_bar_enabled(self, enabled: bool) -> None:
+        """Enable or disable the Control and Utilities tabs; the Print tab stays enabled."""
+        for tab in (self.controlTab, self.utilitiesTab):
+            self.main_content_widget.setTabEnabled(
+                self.main_content_widget.indexOf(tab), enabled
+            )
 
-            `This method is only used when a print job is ongoing, so the printTab is never disabled`
+    def enable_tab_bar(self) -> None:
+        """Unlock tab switching once a print job ends."""
+        self._set_tab_bar_enabled(True)
 
-        Returns:
-            bool: True if the TabBar was disabled
-        """
-
-        self.main_content_widget.setTabEnabled(
-            self.main_content_widget.indexOf(self.controlTab), True
-        )
-        self.main_content_widget.setTabEnabled(
-            self.main_content_widget.indexOf(self.utilitiesTab), True
-        )
-        return all(
-            [
-                not self.main_content_widget.isTabEnabled(
-                    self.main_content_widget.indexOf(self.controlTab)
-                ),
-                not self.main_content_widget.isTabEnabled(
-                    self.main_content_widget.indexOf(self.utilitiesTab)
-                ),
-            ]
-        )
-
-    def disable_tab_bar(self) -> bool:
-        """Disables the tab bar so to not change the tab.
-
-        `This method is only used when a print job is ongoing, so the printTab is never disabled`
-
-
-        ---
-
-        Returns:
-            boolean: True if the TabBar was disabled
-        """
-        self.main_content_widget.setTabEnabled(
-            self.main_content_widget.indexOf(self.controlTab), False
-        )
-        self.main_content_widget.setTabEnabled(
-            self.main_content_widget.indexOf(self.utilitiesTab), False
-        )
-        return all(
-            [
-                not self.main_content_widget.isTabEnabled(
-                    self.main_content_widget.indexOf(self.controlTab)
-                ),
-                not self.main_content_widget.isTabEnabled(
-                    self.main_content_widget.indexOf(self.utilitiesTab)
-                ),
-            ]
-        )
+    def disable_tab_bar(self) -> None:
+        """Lock tab switching to the Print tab while a print job runs."""
+        self._set_tab_bar_enabled(False)
 
     @QtCore.pyqtSlot(list, name="on-device-config-confirmation-required")
     def on_device_confirmation_required(self, profiles: list) -> None:
