@@ -33,7 +33,9 @@ def _entries(unit: Path) -> tuple[set[str], set[str]]:
     return needed, guarded
 
 
-@pytest.mark.parametrize("unit", sorted(_SCRIPTS.glob("*.service")), ids=lambda p: p.name)
+@pytest.mark.parametrize(
+    "unit", sorted(_SCRIPTS.glob("*.service")), ids=lambda p: p.name
+)
 def test_unit_entry_points_are_guarded(unit: Path) -> None:
     needed, guarded = _entries(unit)
     assert needed - guarded - set(_REQUIRED_TREE_PATHS) == set()
@@ -44,6 +46,7 @@ def test_contract_sees_the_known_entry_points() -> None:
     for unit in _SCRIPTS.glob("*.service"):
         seen |= _entries(unit)[0]
     assert {"updater/__main__.py", "scripts/BlocksScreen-start.sh"} <= seen
-    assert "scripts/bs-splash-holder.py" in _entries(
-        _SCRIPTS / "BlocksScreen-splash-holder.service"
-    )[1]
+    assert (
+        "scripts/bs-splash-holder.py"
+        in _entries(_SCRIPTS / "BlocksScreen-splash-holder.service")[1]
+    )

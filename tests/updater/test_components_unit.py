@@ -68,7 +68,7 @@ class TestLoadComponents:
         """load_components() second element is poll interval in seconds."""
         with patch("builtins.open", mock_open(read_data=BUNDLE_YAML)):
             _, poll = load_components()
-        assert poll == 1440 * 60.0  # 1440 minutes → seconds
+        assert poll == 1440 * 60.0  # 1440 minutes in seconds
 
     def test_missing_override_file_silently_ignored(self):
         with (

@@ -211,8 +211,6 @@ class Harness:
         self.dbus_g: dict = {}
         self.mp = mp
 
-    # -- git -----------------------------------------------------------------
-
     def git(self, *args: str, cwd: Path | None = None) -> str:
         """Run git as the test author; return stripped stdout."""
         out = subprocess.run(
@@ -247,8 +245,6 @@ class Harness:
         """Checked-out branch of the installed component."""
         return self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=self.home / name)
 
-    # -- components.yaml -----------------------------------------------------
-
     def component(self, name: str, **fields: object) -> dict:
         """Register a git component pointing at HOME/<name> and its origin."""
         entry = {
@@ -275,8 +271,6 @@ class Harness:
     def patch_daemon(self, **values: object) -> None:
         """Patch dbus_service globals through the rename guard."""
         _patch(self.mp, self.dbus_g, **values)
-
-    # -- hooks, fakes, observations ------------------------------------------
 
     def power_cut(self, name: str = "klipper") -> str:
         """Leave *name* pulled to a new commit with its in-flight marker; return the old head."""
