@@ -99,10 +99,6 @@ class TestHandlePrintState:
         with qtbot.waitSignal(widget.show_request, timeout=500):
             widget._handle_print_state("printing")
 
-    # def test_paused_emits_show_request(self, widget, qtbot):
-    #    with qtbot.waitSignal(widget.show_request, timeout=500):
-    #        widget._handle_print_state("paused")
-
     def test_complete_emits_print_finish(self, widget, qtbot):
         with qtbot.waitSignal(widget.print_finish, timeout=500):
             widget._handle_print_state("complete")
@@ -487,7 +483,7 @@ class TestStartPurgeHold:
         ("first_layer_height", "z_offset", "expected"),
         [
             (0.2, 0.0, ["0", "0", "1", "2", "3", "10", "50"]),
-            # Mainsail's formula is one layer high in these two, as before this PR
+            # Mainsail's formula is one layer high in these two
             (None, 0.0, ["0", "0", "2", "3", "4", "11", "51"]),
             (0.2, 0.01, ["0", "0", "2", "3", "4", "11", "51"]),
             (0.2, 0.6, ["0", "0", "4", "5", "6", "13", "53"]),

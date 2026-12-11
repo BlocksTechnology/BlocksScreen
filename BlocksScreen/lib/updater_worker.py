@@ -33,7 +33,7 @@ _RECONNECT_DELAYS = (5.0, 15.0, 30.0, 60.0)
 
 # Max silence from a busy daemon; progress signals refresh the deadline.
 _BUSY_IDLE_LIMIT = 360.0
-# Silence a daemon still answering busy may keep: a full deploy hold plus the idle limit.
+# Silence a busy daemon may keep: a full deploy hold plus the idle limit.
 _BUSY_SILENT_MAX = DEPLOY_HOLD_CAP_S + _BUSY_IDLE_LIMIT
 
 _DAEMON_BUS_NAME = "com.blockscreen.Updater"
@@ -99,7 +99,7 @@ class UpdaterWorker(QtCore.QObject):
             self._thread.start()
 
     def _track_task(self, task: asyncio.Task) -> asyncio.Task:
-        """Hold a strong ref until done: the loop's own task set is weak and can collect it mid-await."""
+        """Hold a strong reference until done; the loop only keeps weak ones."""
         self._bg_tasks.add(task)
         task.add_done_callback(self._bg_tasks.discard)
         return task
@@ -153,7 +153,7 @@ class UpdaterWorker(QtCore.QObject):
         ).start()
 
     async def _async_initialize(self, expect_owner: str = "") -> None:
-        """Serialized (re)connect; ``expect_owner`` skips a resync for an already-connected owner."""
+        """Serialized (re)connect; ``expect_owner`` skips resyncing a live owner."""
         async with self._init_lock:
             if expect_owner and expect_owner == self._daemon_owner:
                 _log.debug("owner %s already connected - skipping resync", expect_owner)
@@ -252,7 +252,7 @@ class UpdaterWorker(QtCore.QObject):
             _log.info("provisioning signal beat the connect-time poll; keeping it")
 
     async def _get_provisioning(self) -> bool:
-        """Daemons predating get_provisioning answer with an error: treat as not provisioning."""
+        """Return the provisioning flag; False on error, timeout or an older daemon."""
         try:
             async with asyncio.timeout(5):
                 return await self._proxy.get_provisioning()
@@ -267,7 +267,7 @@ class UpdaterWorker(QtCore.QObject):
             self._last_committed = polled
 
     async def _get_committed(self) -> bool:
-        """Daemons predating get_committed answer with an error: treat as not committed."""
+        """Return the committed flag; False on error, timeout or an older daemon."""
         try:
             async with asyncio.timeout(5):
                 return await self._proxy.get_committed()
@@ -282,7 +282,7 @@ class UpdaterWorker(QtCore.QObject):
             self._last_recovering = polled
 
     async def _get_recovering(self) -> str:
-        """Daemons predating get_recovering answer with an error: treat as no recovery."""
+        """Return the recovery state; "" on error, timeout or an older daemon."""
         try:
             async with asyncio.timeout(5):
                 return await self._proxy.get_recovering()
@@ -290,7 +290,7 @@ class UpdaterWorker(QtCore.QObject):
             return ""
 
     def _on_listener_done(self, task: asyncio.Task) -> None:
-        """Emit daemon_unavailable and schedule reconnect if a listener exits unexpectedly."""
+        """Emit daemon_unavailable and reconnect if a listener exits unexpectedly."""
         if task.cancelled():
             return
         exc = task.exception()
@@ -400,7 +400,7 @@ class UpdaterWorker(QtCore.QObject):
                 await asyncio.sleep(10.0)
 
     async def _name_owner(self) -> str:
-        """Unique-name owner of the daemon bus name, empty when unowned or unreachable."""
+        """Return the daemon bus name's unique owner, or "" if none or unreachable."""
         try:
             async with asyncio.timeout(5):
                 return await _dbus_daemon(self._system_bus).get_name_owner(
@@ -462,7 +462,7 @@ class UpdaterWorker(QtCore.QObject):
             )
 
     def _require_proxy(self) -> bool:
-        """Return True if the D-Bus proxy is ready; emit daemon_unavailable and return False otherwise."""
+        """Return True if the proxy is ready, else emit daemon_unavailable."""
         if self._proxy is None:
             self.daemon_unavailable.emit()
             return False
@@ -502,7 +502,7 @@ class UpdaterWorker(QtCore.QObject):
         self._submit(self._call_bless(name))
 
     def shutdown(self) -> None:
-        """Cancel all tasks and stop the event loop; close() runs in _run_loop after stop."""
+        """Cancel all tasks and stop the loop; _run_loop closes it after the stop."""
         self._shutting_down = True
 
         def _cancel_and_stop() -> None:
@@ -520,14 +520,14 @@ class UpdaterWorker(QtCore.QObject):
             _log.warning(
                 "shutdown: loop already closed (crashed during restart window)"
             )
-        # Bounded: a callback still running at interpreter exit can emit into destroyed widgets.
+        # Bounded: a callback alive at interpreter exit can emit into destroyed widgets.
         if self._thread.is_alive() and self._thread is not threading.current_thread():
             self._thread.join(timeout=2.0)
             if self._thread.is_alive():
                 _log.warning("shutdown: UpdaterAsyncLoop still alive after 2 s")
 
     def _submit(self, coro: Coroutine[Any, Any, None]) -> None:
-        """Submit a coroutine to the asyncio loop, emit daemon_unavailable if loop is closed."""
+        """Submit a coroutine to the loop; emit daemon_unavailable if it is closed."""
         try:
             asyncio.run_coroutine_threadsafe(coro, self._loop)
         except RuntimeError:
@@ -543,7 +543,7 @@ class UpdaterWorker(QtCore.QObject):
         self._schedule_reconnect()
 
     async def _call_update_all(self) -> None:
-        """Call update_all on the proxy; log a warning if the daemon rejects it as busy."""
+        """Call update_all; log a warning if the daemon rejects it as busy."""
         try:
             accepted = await self._proxy.update_all()
             if not accepted:
@@ -641,7 +641,7 @@ class UpdaterWorker(QtCore.QObject):
             self.recover_done.emit(name, success)
 
     async def _listen_busy_changed(self) -> None:
-        """Forward busy_changed signals and manage the busy_false_event + watchdog task."""
+        """Forward busy_changed and manage busy_false_event and the watchdog task."""
         if self._busy_false_event is None:
             _msg = "_busy_false_event not initialized"
             raise RuntimeError(_msg)
@@ -705,7 +705,7 @@ class UpdaterWorker(QtCore.QObject):
                     self.busy_changed.emit(False)
                     return
                 if busy and idle < _BUSY_SILENT_MAX:
-                    # A deploy hold sends no progress; re-probe without refreshing the deadline.
+                    # A deploy hold sends no progress: re-probe, keep the deadline.
                     remaining = min(_BUSY_IDLE_LIMIT, _BUSY_SILENT_MAX - idle)
                 else:
                     _log.error(

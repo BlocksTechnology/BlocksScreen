@@ -1,16 +1,12 @@
 #!/usr/bin/env python3 -S
 """Boot-time splash holder for tty8.
 
-Activates tty8 immediately at boot (VT switch does not require fb0), then
-watches for /dev/fb0 and the splash cache from the main loop, writing the
-splash as soon as both exist and re-writing it whenever the cache changes
-(bs-splash.py regenerates it at xorg startup).  No deadline: on Pi 5 KMS,
-/dev/fb0 can appear ~90 s after boot, well after any sensible startup
-timeout, so the holder simply keeps watching for as long as it runs.
+Activates tty8 at boot, then writes the splash once /dev/fb0 and the splash cache
+exist, rewriting it whenever bs-splash.py regenerates the cache. No deadline: on
+Pi 5 KMS, /dev/fb0 can appear ~90 s after boot.
 
-KDSETMODE is intentionally NOT called: setting tty8 to KD_GRAPHICS+VT_AUTO
-would cause VT_ACTIVATE(7) to return -EINVAL when bs-splash.py tries to switch
-FROM tty8 at startup.
+KDSETMODE is not called: KD_GRAPHICS+VT_AUTO on tty8 makes the VT_ACTIVATE(7) in
+bs-splash.py fail with EINVAL.
 """
 
 import fcntl
@@ -108,9 +104,8 @@ def _on_sigterm(_sig: int, _frame: object) -> None:
 
 signal.signal(signal.SIGTERM, _on_sigterm)
 
-# Switch to tty8 immediately - VT switch does not require fb0. Skip when X is
-# already up (first-install start lands mid-session): stealing the VT from the
-# live GUI on tty7 would look like a bricked screen until a power cycle.
+# Skip when X is already up (first install starts mid-session): taking the VT from
+# the live GUI on tty7 would look like a bricked screen until a power cycle.
 if _x_session_live():
     _log("X session present - not activating tty8")
 else:

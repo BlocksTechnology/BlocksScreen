@@ -29,7 +29,7 @@ class SensorsWindow(QtWidgets.QWidget):
         self.fs_back_button.clicked.connect(self.request_back)
 
     def reset_view_model(self) -> None:
-        """Clears items from ListView and removes existing sensor widgets."""
+        """Clear the list view and remove the sensor widgets."""
         self.model.clear()
         self.entry_delegate.clear()
         for widget in self.sensor_tracking_widget.values():
@@ -41,7 +41,7 @@ class SensorsWindow(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(dict, name="handle_available_fil_sensors")
     def handle_available_fil_sensors(self, sensors: dict) -> None:
-        """Handle available filament sensors, create `SensorWidget` for each detected sensor"""
+        """Create a `SensorWidget` for each detected filament sensor."""
         if not isinstance(sensors, dict):
             return
         self.reset_view_model()
@@ -64,7 +64,7 @@ class SensorsWindow(QtWidgets.QWidget):
     def handle_fil_state_change(
         self, sensor_name: str, parameter: str, value: bool
     ) -> None:
-        """Handle Klipper signals for filament sensor changes"""
+        """Forward a Klipper filament sensor change to its widget."""
         _item = self.sensor_tracking_widget.get(sensor_name)
         if _item:
             if parameter == "filament_detected":
@@ -73,14 +73,12 @@ class SensorsWindow(QtWidgets.QWidget):
                 _item.toggle_button_state(SensorWidget.SensorState(value))
 
     def showEvent(self, event: QtGui.QShowEvent | None) -> None:
-        """Re-add clients to update list"""
+        """Forward the show event to the base class."""
         return super().showEvent(event)
 
     @QtCore.pyqtSlot(ListItem, name="on-item-clicked")
     def on_item_clicked(self, item: ListItem) -> None:
-        """Setup information for the currently clicked list item on the info box.
-        Keeps track of the list item
-        """
+        """Show the clicked sensor's widget in the info box."""
         if not item:
             return
 
@@ -95,11 +93,7 @@ class SensorsWindow(QtWidgets.QWidget):
         self.current_widget.show()
 
     def create_sensor_widget(self, name: str) -> SensorWidget:
-        """Creates a sensor row to be added to the QListWidget
-
-        Args:
-            name (str): The name of the filament sensor object
-        """
+        """Create the info box widget of filament sensor *name*."""
         _item_widget = SensorWidget(self.infobox_frame, name)
         self.info_box_layout.addWidget(_item_widget)
 
@@ -129,7 +123,7 @@ class SensorsWindow(QtWidgets.QWidget):
         return _item_widget
 
     def _setup_ui(self) -> None:
-        """Setup UI for updatePage"""
+        """Build the sensors panel UI."""
         font_id = QtGui.QFontDatabase.addApplicationFont(
             ":/font/media/fonts for text/Momcake-Bold.ttf"
         )

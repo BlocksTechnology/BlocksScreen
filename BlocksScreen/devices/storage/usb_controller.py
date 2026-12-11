@@ -69,7 +69,7 @@ class USBManager(QtCore.QObject):
         self.udisks.start(self.udisks.Priority.InheritPriority)
 
     def close(self) -> None:
-        """Close usb monitoring tool"""
+        """Close the USB monitor."""
         # A queued `finished` must not restart the thread deleteLater destroys (qFatal).
         self._closing = True
         self.udisks.close()
@@ -83,7 +83,7 @@ class USBManager(QtCore.QObject):
 
     @QtCore.pyqtSlot(str, str, name="device-mounted")
     def handle_mounted_device(self, path, symlink) -> None:
-        """Handle new mounted device"""
+        """Handle a mounted device."""
         pass
 
     @QtCore.pyqtSlot(str, name="device-unmounted")
@@ -92,20 +92,20 @@ class USBManager(QtCore.QObject):
 
     @QtCore.pyqtSlot(str, dict, name="device-added")
     def handle_new_device(self, path, interface) -> None:
-        """Handle new device"""
+        """Handle a new device."""
         pass
 
     @QtCore.pyqtSlot(str, name="device-removed")
     def handle_rem_device(self, path) -> None:
-        """Handle device removed"""
+        """Handle a removed device."""
         pass
 
     @QtCore.pyqtSlot(str, name="hardware_detected")
     def handle_new_hardware(self, path: str) -> None:
-        """Handle new usb device hardware"""
+        """Handle new USB hardware."""
         self.banner.new_message(self.banner.MessageType.CONNECT)
 
     @QtCore.pyqtSlot(str, name="hardware_removed")
     def handle_rem_hardware(self, path: str) -> None:
-        """Handle usb device hardware removed"""
+        """Handle removed USB hardware."""
         self.banner.new_message(self.banner.MessageType.DISCONNECT)

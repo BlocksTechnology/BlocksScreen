@@ -8,25 +8,25 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 class SensorWidget(QtWidgets.QWidget):
     class SensorType(enum.Enum):
-        """Filament sensor type"""
+        """Filament sensor type."""
 
         SWITCH = enum.auto()
         MOTION = enum.auto()
 
     class SensorFlags(enum.Flag):
-        """Filament sensor flags"""
+        """Filament sensor flags."""
 
         CLICKABLE = enum.auto()
         DISPLAY = enum.auto()
 
     class FilamentState(enum.Enum):
-        """Current filament state, sensor has or does not have filament"""
+        """Whether the sensor detects filament."""
 
         MISSING = 0
         PRESENT = 1
 
     class SensorState(enum.IntEnum):
-        """Current sensor filament state, if it's turned on or not"""
+        """Whether the sensor is enabled."""
 
         OFF = False
         ON = True
@@ -70,7 +70,7 @@ class SensorWidget(QtWidgets.QWidget):
 
     @property
     def type(self) -> SensorType:
-        """Sensor type"""
+        """The sensor type."""
         return self._sensor_type
 
     @type.setter
@@ -79,7 +79,7 @@ class SensorWidget(QtWidgets.QWidget):
 
     @property
     def flags(self) -> SensorFlags:
-        """Current filament sensor flags"""
+        """The current filament sensor flags."""
         return self._flags
 
     @flags.setter
@@ -88,7 +88,7 @@ class SensorWidget(QtWidgets.QWidget):
 
     @property
     def text(self) -> str:
-        """Filament sensor text"""
+        """The filament sensor text."""
         return self._text
 
     @text.setter
@@ -112,7 +112,7 @@ class SensorWidget(QtWidgets.QWidget):
             self.update()
 
     def toggle_button_state(self, state: ToggleAnimatedButton.State) -> None:
-        """Called when the Klipper firmware reports an update to the filament sensor state"""
+        """Sync the toggle to the enabled state Klipper reported."""
         self.toggle_button.setDisabled(False)
         if state.value != self.sensor_state.value:
             self.sensor_state = self.SensorState(state.value)
@@ -132,11 +132,11 @@ class SensorWidget(QtWidgets.QWidget):
             self.update()
 
     def resizeEvent(self, a0: QtGui.QResizeEvent) -> None:
-        """Handle widget resize events."""
+        """Forward the resize event to the base class."""
         return super().resizeEvent(a0)
 
     def paintEvent(self, a0: QtGui.QPaintEvent) -> None:
-        """Re-implemented method, paint widget"""
+        """Paint the sensor row."""
         style_painter = QtWidgets.QStylePainter(self)
         style_painter.setRenderHint(style_painter.RenderHint.Antialiasing, True)
         style_painter.setRenderHint(

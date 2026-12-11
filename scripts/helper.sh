@@ -26,9 +26,6 @@ function configure_hostname_setter(){
 	echo_info "Starting hostname setter tool..."
     
 	has_file "$SERVICE_TEMPLATE_NAME"
-	# Add service to system 
-    # echo "${SCRIPTS_PATH}${SERVICE_TEMPLATE_NAME}"
-	# chmod +x "${SCRIPTS_PATH}${SERVICE_TEMPLATE_NAME}"
 	sudo cp "${SCRIPTS_PATH}${SERVICE_TEMPLATE_NAME}" /etc/systemd/system/
 	sudo systemctl enable "$SERVICE_TEMPLATE_NAME"
 

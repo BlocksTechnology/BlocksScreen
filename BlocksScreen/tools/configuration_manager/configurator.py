@@ -60,7 +60,7 @@ def _save_config_backup_stamp(name: str) -> datetime | None:
 
 
 def is_git_repo(path: pathlib.Path) -> bool:
-    """Check if path is a git repository by looking for the .git directory"""
+    """Return True if *path* holds a .git directory."""
     try:
         if not path.exists() or not path.is_dir():
             return False
@@ -75,11 +75,11 @@ def _run_git(path: pathlib.Path, args: list[str]) -> subprocess.CompletedProcess
         raise NotADirectoryError(f"Not a directory: {path}")
     return subprocess.run(
         ["git", "-C", str(path)] + args, capture_output=True, text=True, timeout=2
-    )  # nosec B603 — path validated above, no shell=True
+    )  # nosec B603  # path validated above, no shell=True
 
 
 def is_git_dirty(path: pathlib.Path | str):
-    """Checks if a git repository is broken/dirty"""
+    """Return True if the git repository is dirty or broken."""
     try:
         if not isinstance(path, pathlib.Path):
             path = pathlib.Path(path)
@@ -114,11 +114,7 @@ def _atomic_symlink(src: pathlib.Path, target: pathlib.Path) -> None:
 
 
 def get_file_checksum(file: pathlib.Path | str) -> str:
-    """Get file checksum
-
-    Returns:
-        str: digested file checksum
-    """
+    """Return the file checksum."""
     if not isinstance(file, pathlib.Path):
         file = pathlib.Path(file)
     if not file.exists():
@@ -135,7 +131,7 @@ def get_file_checksum(file: pathlib.Path | str) -> str:
 
 
 def copy_file_simple(orig: pathlib.Path | str, dest: pathlib.Path | str):
-    """Copies a file from `orig` to `dest`"""
+    """Copy a file from *orig* to *dest*."""
     if not isinstance(orig, pathlib.Path):
         orig = pathlib.Path(orig)
     if not isinstance(dest, pathlib.Path):
@@ -237,11 +233,7 @@ class ConfigManager:
         self.sync()
 
     def ensure_base_files(self, repo_dir) -> bool:
-        """Check if the repository with printer configurations has
-        the appropriate structure to be used in klipper.
-
-        In this case if the repo directory has `printer.cfg` file
-        and `variables.cfg` on the upper dir"""
+        """Check the config repo has printer.cfg and, one level up, variables.cfg."""
         path = pathlib.Path(repo_dir)
         mandatory_files = ["printer.cfg", "variables.cfg", "moonraker.cfg"]
         validated = [
@@ -251,7 +243,7 @@ class ConfigManager:
 
     @classmethod
     def cleanup_broken_symlinks(cls, root: pathlib.Path | str) -> bool:
-        """Cleans up broken symlinks on specified `root` directory"""
+        """Clean up broken symlinks under *root*."""
         _cleanup_root = pathlib.Path(root)
         try:
             for i in _cleanup_root.rglob("*"):
@@ -287,7 +279,7 @@ class ConfigManager:
             current = first
 
     def get_file_stat(self, root, file):
-        """Get file stat"""
+        """Return the file stat."""
         _root = pathlib.Path(root)
         if not _root.is_dir():
             raise NotADirectoryError("Provided root directory for file does not exist")
@@ -319,8 +311,7 @@ class ConfigManager:
     def _build_file_index(
         self, root: pathlib.Path
     ) -> tuple[dict[str, list[pathlib.Path]], dict[str, pathlib.Path]]:
-        """Creates two lookup internal lookup tables for O(1) lookup
-        of the current files"""
+        """Build the two lookup tables of the current files."""
         tname: dict[str, list[pathlib.Path]] = {}
         trelpath: dict[str, pathlib.Path] = {}
         for f in root.rglob("*"):
@@ -339,7 +330,6 @@ class ConfigManager:
         """Link repo configs into the machine config dir; returns the local files replaced."""
         replaced: list[pathlib.PurePath] = []
         try:
-            # symlinks each file, ensure correct directories
             if not mode:
                 repo_real = self.repo.resolve()
                 config_real = self.config_dir.resolve()
@@ -535,21 +525,21 @@ class ConfigManager:
                             i for i, line in enumerate(tfl_lines) if marker in line
                         )
                         tgt_header = tfl_lines[:idx]
-                        tgt_save = tfl_lines[idx:]  # keep as lines for merging
+                        tgt_save = tfl_lines[idx:]
 
-                        # Split source at marker too (it may or may not have one)
+                        # The source may have no marker.
                         if marker in _sfl:
                             sfl_lines = _sfl.splitlines(keepends=True)
                             src_idx = next(
                                 i for i, line in enumerate(sfl_lines) if marker in line
                             )
                             src_header_lines = sfl_lines[:src_idx]
-                            src_save = sfl_lines[src_idx:]  # source's SAVE_CONFIG block
+                            src_save = sfl_lines[src_idx:]
                         else:
                             src_header_lines = _sfl.splitlines(keepends=True)
                             src_save = []
 
-                        # --- Merge the header (before marker) ---
+                        # Header from source; target keeps its [mcu*] and [beacon*].
                         src_blocks = self._section_blocks(src_header_lines)
                         tgt_blocks = self._section_blocks(tgt_header)
 
@@ -572,15 +562,12 @@ class ConfigManager:
                             else:
                                 merged_header_lines.extend(block)
 
-                        # --- Merge the SAVE_CONFIG block (after marker) ---
-                        # Strategy: target wins for existing keys/sections,
-                        # source contributes only new sections or new keys.
+                        # SAVE_CONFIG: target wins; source only adds new sections/keys.
                         tgt_sc_sections = self._parse_save_config(tgt_save)
                         src_sc_sections = (
                             self._parse_save_config(src_save) if src_save else []
                         )
 
-                        # Build a lookup of target sections by name
                         tgt_sc_map = {
                             n: block for n, block in tgt_sc_sections if n is not None
                         }
@@ -590,14 +577,12 @@ class ConfigManager:
 
                         merged_save_lines = []
 
-                        # First: emit all target sections (they take priority)
                         for name, block in tgt_sc_sections:
                             if name is None:
-                                # This is the preamble (marker line + comments)
+                                # None is the preamble: marker line and comments.
                                 merged_save_lines.extend(block)
                             else:
                                 merged_save_lines.extend(block)
-                                # Check if source has extra keys not in target for this section
                                 if name in src_sc_map:
                                     tgt_keys = self._parse_save_config_keys(block)
                                     src_keys = self._parse_save_config_keys(
@@ -607,7 +592,6 @@ class ConfigManager:
                                         if k not in tgt_keys:
                                             merged_save_lines.append(f"#*# {k} = {v}\n")
 
-                        # Then: append any sections that exist only in source
                         for name, block in src_sc_sections:
                             if name is not None and name not in tgt_sc_map:
                                 merged_save_lines.extend(block)
@@ -712,8 +696,7 @@ class ConfigManager:
             return False
 
     def _cpy_cfg_files(self) -> None:
-        """Compares copy files with their version on the machines configuration
-        if they differ, copy the updated file preserving klipper configurations"""
+        """Merge or copy repo files that differ, keeping Klipper's saved state."""
 
         try:
             if not self.cpy_files:
@@ -745,7 +728,6 @@ class ConfigManager:
                     if chk_src == chk_target:
                         continue
 
-                # Files are different so they need merging
                 ok = False
                 if f == "variables.cfg":
                     # Klipper rewrites it from memory: new keys go in via SAVE_VARIABLE
@@ -859,7 +841,7 @@ class ConfigManager:
         return _cmp
 
     def check_nested(self) -> bool:
-        """Checks if machines printer directory has nested config dirs"""
+        """Return True if the machine's printer directory has nested config dirs."""
         depth = 0
         current = self.config_dir
         for _ in range(10):
@@ -953,7 +935,7 @@ class ConfigManager:
                 _logger.warning("Cannot remove SAVE_CONFIG backup %s: %s", old.name, e)
 
     def sync(self) -> None:
-        """Synchronizes configuration repo with the machines configuration"""
+        """Synchronize the config repo with the machine configuration."""
         # Every step only writes on a difference, so none is gated.
         try:
             # A crash mid _atomic_symlink leaves its temp link, which would count as linked.

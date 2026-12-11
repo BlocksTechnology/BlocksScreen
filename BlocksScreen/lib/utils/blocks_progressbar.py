@@ -4,15 +4,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 
 class CustomProgressBar(QtWidgets.QProgressBar):
-    """Custom circular progress bar for tracking print jobs
-
-    Args:
-        QtWidgets (QtWidget): Parent widget
-
-    Raises:
-        ValueError: Thrown when setting bar color is not between 0 and 255.
-
-    """
+    """Circular progress bar for print jobs; a tap inside emits thumbnail_clicked."""
 
     thumbnail_clicked: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
         name="thumbnail-clicked"
@@ -48,38 +40,28 @@ class CustomProgressBar(QtWidgets.QProgressBar):
         )
 
     def set_inner_pixmap(self, pixmap: QtGui.QPixmap) -> None:
-        """Set the inner icon pixmap on the progress bar
-        circumference.
-        """
+        """Set the pixmap shown inside the ring."""
         self._pixmap = pixmap
         self._scale_pixmap()
 
     def resizeEvent(self, a0) -> None:
-        """Reimplemented method, handle widget resize Events
-
-        Currently rescales the set pixmap so it has the optimal
-        size.
-        """
+        """Rescale the inner pixmap to the new size."""
         self._scale_pixmap()
         self.update()
 
     def sizeHint(self) -> QtCore.QSize:
-        """Re-implemented method, preferable widget size"""
+        """Return the preferred size; also caches the inner rect."""
         self._inner_rect = self._calculate_inner_geometry()
         return QtCore.QSize(100, 100)
 
     def mousePressEvent(self, a0: QtGui.QMouseEvent) -> None:
-        """Re-implemented method, check if thumbnail was clicked,
-        filter clicks inside inner section of the widget,
-        if a mouse event happens there we know that the thumbnail
-        was pressed.
-        """
+        """Emit thumbnail_clicked on a press inside the ring."""
         if self._inner_rect.contains(a0.pos().x(), a0.pos().y()):
             self.thumbnail_clicked.emit()
         return super().mousePressEvent(a0)
 
     def minimumSizeHint(self) -> QtCore.QSize:
-        """Re-implemented method, minimum widget size"""
+        """Return the minimum size."""
         self._inner_rect = self._calculate_inner_geometry()
         return QtCore.QSize(100, 100)
 
@@ -95,16 +77,7 @@ class CustomProgressBar(QtWidgets.QProgressBar):
         self.update()
 
     def set_bar_color(self, red: int, green: int, blue: int) -> None:
-        """Set widget progress bar color
-
-        Args:
-            red (int): red component value between 0 and 255
-            green (int): green component value between 0 and 255
-            blue (int): blue component value between 0 and 255
-
-        Raises:
-            ValueError: Raised if any provided argument value is not between 0 and 255
-        """
+        """Set the bar color; raise ValueError if a component is outside 0-255."""
         if not (0 <= red <= 255 and 0 <= green <= 255 and 0 <= blue <= 255):
             raise ValueError("Color values must be between 0 and 255.")
         self._bar_color = QtGui.QColor(red, green, blue)
@@ -124,7 +97,7 @@ class CustomProgressBar(QtWidgets.QProgressBar):
     def _draw_cached_pixmap(
         self, painter: QtGui.QPainter, pixmap: QtGui.QPixmap, inner_rect: QtCore.QRectF
     ) -> None:
-        """Internal method draw already scaled pixmap on the widget inner section"""
+        """Draw the already-scaled pixmap in the inner section."""
         if pixmap.isNull():
             return
         scaled_width = pixmap.width()
@@ -181,7 +154,7 @@ class CustomProgressBar(QtWidgets.QProgressBar):
         painter.drawText(text_rect, QtCore.Qt.AlignmentFlag.AlignCenter, progress_text)
 
     def paintEvent(self, _) -> None:
-        """Re-implemented method, paint widget"""
+        """Paint the widget."""
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         self._draw_circular_bar(painter)

@@ -86,7 +86,7 @@ class TemperaturePage(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(str, int, name="on-numpad-change")
     def on_numpad_change(self, name: str, new_value: int) -> None:
-        """Handles inputted numpad values"""
+        """Set the target temperature of the heater the numpad was opened for."""
         if "bed" in name.lower():
             name = "heater_bed"
         elif "extruder" in name.lower():
@@ -99,7 +99,7 @@ class TemperaturePage(QtWidgets.QWidget):
     def on_extruder_update(
         self, extruder_name: str, field: str, new_value: float
     ) -> None:
-        """Handles updates from extruder printer object"""
+        """Handle updates from the extruder printer object."""
         if extruder_name == "extruder" and field == "temperature":
             self.extruder_temp_display.setText(f"{new_value:.1f}")
         if extruder_name == "extruder" and field == "target":
@@ -107,7 +107,7 @@ class TemperaturePage(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(str, str, float, name="on-heater-bed-update")
     def on_heater_bed_update(self, name: str, field: str, new_value: float) -> None:
-        """Handles updated from heater_bed printer object"""
+        """Handle updates from the heater_bed printer object."""
         if field == "temperature":
             self.bed_temp_display.setText(f"{new_value:.1f}")
         if field == "target":
