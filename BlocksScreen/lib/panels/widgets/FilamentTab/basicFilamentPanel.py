@@ -112,16 +112,12 @@ class BasicFilamentPanel(QtWidgets.QStackedWidget):
         self.printer.save_variables_update.connect(self.on_save_variables_update)
 
     def showEvent(self, a0: QtGui.QShowEvent | None) -> None:
-        """reset to main page every time the panel is shown"""
+        """Reset to the main page each time the panel is shown."""
         self.change_page(0)
         return super().showEvent(a0)
 
     def on_save_variables_update(self, save_variables: dict):
-        """receives save variables from the printer and updates the filament type accordingly
-
-        Args:
-            save_variables (dict): dictionary containing the save variables from the printer
-        """
+        """Show the filament type stored in the printer's save variables."""
         filament_type = FilamentTypes.UNKNOWN
         saved = save_variables.get("variables", {}).get("filament_type", "")
         for i in FilamentTypes:
@@ -134,7 +130,7 @@ class BasicFilamentPanel(QtWidgets.QStackedWidget):
     @QtCore.pyqtSlot(str, float, name="on_print_stats_update")
     @QtCore.pyqtSlot(str, str, name="on_print_stats_update")
     def on_print_stats_update(self, field: str, value: dict | float | str) -> None:
-        """slot to handle print stats updates changing back button behavior"""
+        """Track the print state; while printing, the back button returns to tab 0."""
         if "state" in field:
             self.state = value
             self._refresh_check_btn()
@@ -150,7 +146,7 @@ class BasicFilamentPanel(QtWidgets.QStackedWidget):
 
     @QtCore.pyqtSlot(str, str, bool, name="on_filament_sensor_update")
     def on_filament_sensor_update(self, sensor_name: str, parameter: str, value: bool):
-        """slot to handle filament sensor updates"""
+        """Track the filament state from the filament sensor (non-MMU printers only)."""
         if self.mmu_configured:
             return
         if parameter == "filament_detected":
@@ -167,7 +163,7 @@ class BasicFilamentPanel(QtWidgets.QStackedWidget):
 
     @QtCore.pyqtSlot(dict, name="on_load_filament")
     def on_load_filament(self, status: dict):
-        """slot to handle load macro status updates"""
+        """Show load macro progress and close the loading popup when it ends."""
         if "state" in status and not status["state"]:
             self.target_temp = 0
             self.call_load_panel.emit(False, "", False)
@@ -181,7 +177,7 @@ class BasicFilamentPanel(QtWidgets.QStackedWidget):
 
     @QtCore.pyqtSlot(dict, name="on_unload_filament")
     def on_unload_filament(self, status: dict):
-        """slot to handle unload macro status updates"""
+        """Show unload macro progress and close the loading popup when it ends."""
         if "state" in status and not status["state"]:
             self.target_temp = 0
             self.call_load_panel.emit(False, "", False)
@@ -195,7 +191,7 @@ class BasicFilamentPanel(QtWidgets.QStackedWidget):
     def load_filament(
         self, toolhead: int = 0, filament: FilamentTypes = FilamentTypes.UNKNOWN
     ) -> None:
-        """slot to handle load filament button click"""
+        """Load filament, refusing when the filament state is unknown."""
 
         if not self.isVisible():
             return
@@ -228,7 +224,7 @@ class BasicFilamentPanel(QtWidgets.QStackedWidget):
 
     @QtCore.pyqtSlot(str, int, name="unload_filament")
     def unload_filament(self, toolhead: int = 0, temp: int = 220) -> None:
-        """slot to handle unload filament button click"""
+        """Unload filament, refusing when the filament state is unknown."""
         if not self.isVisible():
             return
         if self.filament_state == self.FilamentStates.UNKNOWN:
@@ -621,7 +617,7 @@ class BasicFilamentPanel(QtWidgets.QStackedWidget):
         sizePolicy.setHorizontalStretch(1)
         sizePolicy.setVerticalStretch(1)
 
-        # fcp = filament choose Page
+        # fcp: filament choose page
         self.fcp = QtWidgets.QWidget()
         self.fcp.setSizePolicy(sizePolicy)
         self.fcp.setMinimumSize(QtCore.QSize(710, 400))

@@ -34,9 +34,9 @@ _TRACKED_GCODES: frozenset[str] = frozenset(
 class _CalibPhase(enum.Enum):
     IDLE = "idle"
     PROBE_ACTIVE = "probe_active"  # non-eddy: CLEAN_NOZZLE/homing before probe session
-    EDDY_PHASE1 = "eddy_phase1"  # LDC drive-current calibration → first SAVE_CONFIG
+    EDDY_PHASE1 = "eddy_phase1"  # LDC drive-current calibration, then first SAVE_CONFIG
     EDDY_PHASE1_RESTART = "eddy_phase1_restart"  # post-Phase1 restart, awaiting standby
-    EDDY_PHASE2 = "eddy_phase2"  # Z offset calibration → second SAVE_CONFIG
+    EDDY_PHASE2 = "eddy_phase2"  # Z offset calibration, then second SAVE_CONFIG
     SAVE_RESTART = "save_restart"  # non-eddy SAVE_CONFIG restart
 
 
@@ -123,7 +123,7 @@ class ProbeHelper(QtWidgets.QWidget):
     @QtCore.pyqtSlot(str, float, name="on_print_stats_update")
     @QtCore.pyqtSlot(str, str, name="on_print_stats_update")
     def on_print_stats_update(self, field: str, value: dict | float | str) -> None:
-        """Handle print stats object update"""
+        """Handle print stats object updates."""
         if isinstance(value, str) and "state" in field and value == "standby":
             if self._calib_phase in (
                 _CalibPhase.EDDY_PHASE1,
@@ -147,7 +147,7 @@ class ProbeHelper(QtWidgets.QWidget):
                 self._restore_ui()
 
     def on_klippy_status(self, state: str) -> None:
-        """Handle Klippy status event change"""
+        """Handle a Klippy status change."""
         _state = state.lower()
         if _state == "disconnected":
             if self._calib_phase in (
@@ -199,7 +199,7 @@ class ProbeHelper(QtWidgets.QWidget):
             self.card_options.clear()
 
     def handle_nozzle_move(self, direction: str) -> None:
-        """Handle move z buttons click"""
+        """Move the nozzle on a Z button click."""
         if direction == "raise":
             _gcode = f"TESTZ Z={self._zhop_height}"
         elif direction == "lower":
@@ -213,14 +213,7 @@ class ProbeHelper(QtWidgets.QWidget):
         self.update()
 
     def _configure_option_cards(self, probes_list: list[str]) -> None:
-        """`Internal use only!` Add option cards to the initial probe
-        helper page each card contains a tool probe or switch tool
-        that can be calibrated.
-            ---
-
-            Args:
-                probes (list[str]): Available printer config tools list
-        """
+        """Add an option card for each calibratable probe or tool in *probes_list*."""
         for probe in probes_list:
             if "eddy" in probe.lower():
                 _card_text = "Eddy Current Calibration"
@@ -259,7 +252,7 @@ class ProbeHelper(QtWidgets.QWidget):
             card.show()
 
     def _init_probe_config(self) -> None:
-        """Initialize internal probe tracking"""
+        """Initialize internal probe tracking."""
         if not self.z_offset_config_method:
             return
         if self.z_offset_config_type != "endstop":
@@ -274,12 +267,7 @@ class ProbeHelper(QtWidgets.QWidget):
     @QtCore.pyqtSlot(list, name="on_object_config")
     @QtCore.pyqtSlot(dict, name="on_object_config")
     def on_object_config(self, config: dict | list) -> None:
-        """Executed when a subscribed printer config
-        is received
-
-        Args:
-            config (dict): Printer object configuration(s)
-        """
+        """Handle a received subscribed printer object config."""
         if not config:
             return
 
@@ -321,7 +309,7 @@ class ProbeHelper(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(dict, name="on_printer_config")
     def on_printer_config(self, _config: dict) -> None:
-        """Handle received printer config"""
+        """Handle the received printer config."""
         _probe_types = [
             "probe",
             "bltouch",
@@ -338,19 +326,11 @@ class ProbeHelper(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(dict, name="on_available_gcode_cmds")
     def on_available_gcode_cmds(self, gcode_cmds: dict) -> None:
-        """Setup available probe calibration commands"""
+        """Store the available probe calibration commands."""
         self._calibration_commands = gcode_cmds.keys() & _TRACKED_GCODES
 
     def _verify_gcode(self, gcode: str) -> bool:
-        """Check if the specified gcode exists
-        and can be called
-
-        Args:
-            gcode (str): Gcode to check the existence
-
-        Returns:
-            bool: If the gcode exists
-        """
+        """Return whether *gcode* exists and can be called."""
         if not gcode:
             return False
         return gcode in self._calibration_commands
@@ -377,35 +357,14 @@ class ProbeHelper(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(float, name="handle_zhopHeight_change")
     def handle_zhopHeight_change(self, new_value: float) -> None:
-        """Handle move_option_**x** toggled buttons,
-        changes the z movement value that will be used
-        for raising or lowering the toolhead during
-        calibration.
-        Receives the value from the toggle button and
-        makes the internal instance variable `_zhop_height`
-        to the value of the button.
-
-        Args:
-            new_value (float): zhop Value obtained from the toggled button
-        """
+        """Set the Z hop height used to move the toolhead during calibration."""
         if new_value == self._zhop_height:
             return
         self._zhop_height = new_value
 
     @QtCore.pyqtSlot("PyQt_PyObject", name="handle_start_tool")
     def handle_start_tool(self, sender: OptionCard) -> None:
-        """Handle probe tool helper start by sending
-        the correct gcode command according to the
-        clicked option card. This is achieved by
-        receiving the sender (the OptionCard) that was
-        clicked inside this slot.
-        The correct command to send is  verified by
-        checking the instance variable `name` from the
-        sender.
-
-        Args:
-            sender (OptionCard): The clicked OptionCard instance
-        """
+        """Send the calibration command matching the clicked option card's name."""
         if not sender:
             return
 
@@ -456,7 +415,7 @@ class ProbeHelper(QtWidgets.QWidget):
     def on_extruder_update(
         self, _extruder_name: str, field: str, new_value: float
     ) -> None:
-        """Handle extruder update"""
+        """Handle extruder updates."""
         if self._calib_phase == _CalibPhase.IDLE:
             return
         if field == "target":
@@ -468,7 +427,7 @@ class ProbeHelper(QtWidgets.QWidget):
                         True, "Heating nozzle\nCleaning before calibration...", False
                     )
                 elif prev_temp > 0:
-                    # Heater turned off — brushing is starting
+                    # Heater turned off: brushing is starting.
                     self.call_load_panel.emit(
                         True, "Cleaning nozzle...\nPlease wait", False
                     )
@@ -491,7 +450,7 @@ class ProbeHelper(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(name="handle_accept")
     def handle_accept(self) -> None:
-        """Accepts the configured value from the calibration"""
+        """Accept the calibrated value."""
         if not self.helper_start:
             return
         self.helper_start = False
@@ -517,7 +476,7 @@ class ProbeHelper(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(name="handle_abort")
     def handle_abort(self) -> None:
-        """Aborts the calibration procedure"""
+        """Abort the calibration."""
         if not self.helper_start:
             return
         self._cancel_calibration()
@@ -547,7 +506,7 @@ class ProbeHelper(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(dict, name="on_manual_probe_update")
     def on_manual_probe_update(self, update: dict) -> None:
-        """Handle manual probe update"""
+        """Handle manual probe updates."""
         if not update:
             return
 
@@ -561,17 +520,15 @@ class ProbeHelper(QtWidgets.QWidget):
             return
         if not self.isVisible():
             self.request_page_view.emit()
-        # Shared state updates
         self.helper_initialize = False
         _was_active = self.helper_start
         self.helper_start = is_active
         if is_active and self._calib_phase == _CalibPhase.PROBE_ACTIVE:
-            # Probe session started — CLEAN_NOZZLE/homing phase is over.
+            # Probe session started: the CLEAN_NOZZLE and homing phase is over.
             self._calib_phase = _CalibPhase.IDLE
         elif not is_active and _was_active:
             # A manual probe session ended (external abort or normal completion).
             self._calib_phase = _CalibPhase.IDLE
-        # UI updates
         self._toggle_tool_buttons(is_active)
         if is_active:
             self._hide_option_cards()
@@ -580,16 +537,11 @@ class ProbeHelper(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(list, name="handle_gcode_response")
     def handle_gcode_response(self, data: list) -> None:
-        """Parses responses from gcodes
-
-        Args:
-            data (list): A list containing the gcode that originated
-                    the response and the response
-        """
+        """Handle a gcode response; data[0] is the response line."""
         if not data:
             return
         if self.isVisible():
-            if data[0].startswith("!!"):  # An error occurred
+            if data[0].startswith("!!"):
                 if "already in a manual z probe" in data[0].strip("!! ").lower():
                     self._hide_option_cards()
                     self.helper_start = True
@@ -603,7 +555,7 @@ class ProbeHelper(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(list, name="handle_error_response")
     def handle_error_response(self, data: list) -> None:
-        """Handle received error response"""
+        """Handle a received error response."""
         if not data:
             return
         raw = data[0]
@@ -622,7 +574,7 @@ class ProbeHelper(QtWidgets.QWidget):
                 error_msg,
             )
             return
-        # Not calibrating — mainWindow already handles the notification.
+        # Not calibrating: MainWindow already shows the notification.
         if not self.helper_start and self._calib_phase == _CalibPhase.IDLE:
             return
         logger.error("Error Response: %s", error_msg)
@@ -744,16 +696,12 @@ class ProbeHelper(QtWidgets.QWidget):
         sizePolicy.setHeightForWidth(self.sizePolicy().hasHeightForWidth())
         self.setSizePolicy(sizePolicy)
         self.setMinimumSize(QtCore.QSize(710, 400))
-        self.setMaximumSize(
-            QtCore.QSize(720, 420)
-        )  # This sets the maximum width of the entire page
+        self.setMaximumSize(QtCore.QSize(720, 420))
         self.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
 
-        # Main Vertical Layout for the entire page
         self.verticalLayout = QtWidgets.QVBoxLayout(self)
         self.verticalLayout.setObjectName("verticalLayout")
 
-        # Header Layout
         self.bbp_header_layout = QtWidgets.QHBoxLayout()
         self.bbp_header_layout.setObjectName("bbp_header_layout")
         self.po_header_title = QtWidgets.QLabel(parent=self)
@@ -849,13 +797,11 @@ class ProbeHelper(QtWidgets.QWidget):
         self.separator_line.setObjectName("separator_line")
         self.verticalLayout.addWidget(self.separator_line)
 
-        # Offset Steps Buttons Group Box (LEFT side of main_content_horizontal_layout)
         self.bbp_offset_steps_buttons_group_box = QtWidgets.QGroupBox(self)
         font = QtGui.QFont()
         font.setPointSize(14)
         self.bbp_offset_steps_buttons_group_box.setFont(font)
         self.bbp_offset_steps_buttons_group_box.setFlat(True)
-        # Add stylesheet to explicitly remove any border from the QGroupBox
         self.bbp_offset_steps_buttons_group_box.setStyleSheet(
             "QGroupBox { border: none; }"
         )
@@ -891,14 +837,11 @@ class ProbeHelper(QtWidgets.QWidget):
             self.bbp_offset_value_selector_group.addButton(btn)
             self.bbp_offset_steps_buttons.addWidget(btn, 0, center)
 
-        # Set the layout for the group box
         self.bbp_offset_steps_buttons_group_box.setLayout(self.bbp_offset_steps_buttons)
-        # Add the group box to the main content horizontal layout FIRST for left placement
         self.main_content_horizontal_layout.addWidget(
             self.bbp_offset_steps_buttons_group_box
         )
 
-        # Graphic and Current Value Frame (This will now be in the MIDDLE)
         self.frame_2 = QtWidgets.QFrame(parent=self)
         sizePolicy.setHeightForWidth(self.frame_2.sizePolicy().hasHeightForWidth())
         self.frame_2.setSizePolicy(sizePolicy)
@@ -917,21 +860,15 @@ class ProbeHelper(QtWidgets.QWidget):
         self.tool_image.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.tool_image.setObjectName("tool_image")
 
-        # === NEW LABEL ADDED HERE ===
-        # This is the title label that appears above the red value box.
         self.old_offset_info = QtWidgets.QLabel(parent=self.frame_2)
-        # Position it just above the red box. Red box is at y=70, so y=40 is appropriate.
         self.old_offset_info.setGeometry(QtCore.QRect(240, 95, 200, 60))
         font = QtGui.QFont()
         font.setPointSize(12)
 
         self.old_offset_info.setFont(font)
-        # Set color to white to be visible on the dark background
         self.old_offset_info.setStyleSheet("color: gray; background: transparent;")
         self.old_offset_info.setObjectName("old_offset_info")
         self.old_offset_info.setText("0 mm")
-
-        # === END OF NEW LABEL ===
 
         self.current_offset_info = BlocksLabel(parent=self.frame_2)
         self.current_offset_info.setGeometry(QtCore.QRect(100, 70, 200, 60))
@@ -948,14 +885,12 @@ class ProbeHelper(QtWidgets.QWidget):
         self.current_offset_info.setText("Z:0.000mm")
         self.current_offset_info.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.current_offset_info.setObjectName("current_offset_info")
-        # Add graphic frame AFTER the offset buttons group box
         self.main_content_horizontal_layout.addWidget(
             self.frame_2,
             0,
             QtCore.Qt.AlignmentFlag.AlignHCenter | QtCore.Qt.AlignmentFlag.AlignVCenter,
         )
 
-        # Move Buttons Layout (This will now be on the RIGHT)
         self.bbp_buttons_layout = QtWidgets.QVBoxLayout()
         self.bbp_buttons_layout.setContentsMargins(5, 5, 5, 5)
         self.bbp_buttons_layout.setObjectName("bbp_buttons_layout")
@@ -1001,13 +936,10 @@ class ProbeHelper(QtWidgets.QWidget):
             QtWidgets.QSizePolicy.Policy.Expanding,
             QtWidgets.QSizePolicy.Policy.Minimum,
         )
-        # Add move buttons layout LAST for right placement
         self.main_content_horizontal_layout.addLayout(self.bbp_buttons_layout)
 
         self.main_content_horizontal_layout.addItem(self.spacerItem)
 
-        # Set stretch factors for main content horizontal layout
-        # This will distribute space: offset buttons, graphic frame, move buttons
         self.main_content_horizontal_layout.setStretch(
             0, 1
         )  # offset_steps_buttons_group_box
@@ -1018,12 +950,8 @@ class ProbeHelper(QtWidgets.QWidget):
             2, 0
         )  # bbp_buttons_layout (move buttons)
 
-        # Add the main content horizontal layout to the vertical layout
         self.verticalLayout.addLayout(self.main_content_horizontal_layout)
 
-        # Set stretch factors for vertical layout (adjust as needed for overall sizing)
-        self.verticalLayout.setStretch(
-            1, 1
-        )  # This stretch applies to main_content_horizontal_layout
+        self.verticalLayout.setStretch(1, 1)  # main_content_horizontal_layout
 
         self.setLayout(self.verticalLayout)

@@ -190,7 +190,7 @@ class TestLoadProfiles:
         )
         with caplog.at_level("ERROR"):
             profiles = dp.load_profiles(override=path)
-        # Both profiles are still loaded - misconfiguration is surfaced, not silently fixed.
+        # Both profiles stay loaded: the misconfiguration is surfaced, not fixed.
         assert {p.name for p in profiles} == {"beacon", "amu", "fps"}
         assert "amu" in caplog.text and "fps" in caplog.text and "0xb001" in caplog.text
 
@@ -229,7 +229,7 @@ class TestMatchByUsbId:
     )
 
     def test_matches_on_id_even_without_symlink_hint(self):
-        # No "AMU" anywhere in the symlink - only the USB IDs identify it.
+        # No "AMU" in the symlink; only the USB IDs identify it.
         device = Device(
             symlink_name="usb-Klipper_stm32f446xx_XYZ-if00",
             vendor_id=0x1D50,
@@ -238,9 +238,8 @@ class TestMatchByUsbId:
         assert self.PROFILE.matches(device)
 
     def test_wrong_product_id_does_not_match_even_with_symlink_hint(self):
-        # Regex would match ("AMU" in the name), but the ID says otherwise -
-        # ID wins once the device reports one, so a mislabeled/spoofed
-        # symlink can't masquerade as the real board.
+        # The name matches the regex but the ID does not; the ID wins, so a
+        # mislabeled or spoofed symlink cannot pass as the real board.
         device = Device(
             symlink_name="usb-Klipper_stm32f446xx_AMU0001-if00",
             vendor_id=0x1D50,
@@ -257,8 +256,8 @@ class TestMatchByUsbId:
         assert not self.PROFILE.matches(device)
 
     def test_falls_back_to_regex_when_device_reports_no_id(self):
-        # device.vendor_id == 0: legacy scanner, or a daemon that doesn't
-        # send USB IDs yet - unchanged regex behaviour.
+        # device.vendor_id == 0: a scanner or daemon without USB IDs keeps the
+        # regex behavior.
         assert self.PROFILE.matches(AMU)
         assert not self.PROFILE.matches(KLIPPER)
 
@@ -347,8 +346,7 @@ class TestApply:
         assert opts == {"serial": AMU.symlink, "note": "Klipper stm32f446xx ${unknown}"}
 
     def test_device_name_cannot_inject_a_config_line(self):
-        # device.name is built from the device's own USB manufacturer/product
-        # descriptor strings - fully attacker/corruption-controlled. A
+        # device.name comes from the device's own USB descriptor strings, so a
         # newline there must never become a newline in printer.cfg.
         profile = dp.DeviceProfile(
             name="x",
@@ -376,8 +374,8 @@ class TestApply:
         )
         out = dp.apply_profile("[printer]\nkinematics: corexy", profile, dev)
         lines = out.splitlines()
-        # Injected text lands inline in the note value's line - never as its
-        # own standalone line/section.
+        # Injected text stays inline in the note's value line, never its own
+        # line or section.
         assert "note: Bad[printer]kinematics: none" in lines
         assert lines.count("[printer]") == 1
         assert "kinematics: none" not in lines
@@ -392,7 +390,7 @@ class TestSetInclude:
         assert dp.set_include(off, path, True) == PRINTER_CFG
 
     def test_banner_line_above_is_not_treated_as_comment(self):
-        # regression: `#*` + `\s*` used to swallow the "####" line above
+        # `#*` + `\s*` must not swallow the "####" line above
         text = "#####\n[include a.cfg]\n"
         assert dp.set_include(text, "a.cfg", False) == "#####\n#[include a.cfg]\n"
         assert dp.set_include("#####\n#[include a.cfg]\n", "a.cfg", True) == text

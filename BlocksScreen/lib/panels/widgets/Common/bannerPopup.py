@@ -7,7 +7,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 class BannerPopup(QtWidgets.QWidget):
     class MessageType(enum.Enum):
-        """Popup Message type (level)"""
+        """Popup message level."""
 
         CONNECT = enum.auto()
         DISCONNECT = enum.auto()
@@ -61,18 +61,18 @@ class BannerPopup(QtWidgets.QWidget):
         return super().event(a0)
 
     def on_slide_in_finished(self):
-        """Handle slide in animation finished"""
+        """Start the timeout once the popup has slid in."""
         self.timeout_timer.start()
 
     def on_slide_out_finished(self):
-        """Handle slide out animation finished"""
+        """Hide the popup and show the next queued message."""
         self.hide()
         self.isShown = False
         self.timeout_timer.stop()
         self._add_popup()
 
     def _calculate_target_geometry(self) -> QtCore.QRect:
-        """Calculate on end posisition rect for popup"""
+        """Return the popup's final rect inside the main window."""
         app_instance = QtWidgets.QApplication.instance()
         main_window = app_instance.activeWindow() if app_instance else None
         if main_window is None and app_instance:
@@ -90,27 +90,21 @@ class BannerPopup(QtWidgets.QWidget):
         return QtCore.QRect(x, y, width, height)
 
     def updateMask(self) -> None:
-        """Update widget mask properties"""
+        """Mask the widget to its rounded rect."""
         path = QtGui.QPainterPath()
         path.addRoundedRect(self.rect().toRectF(), 50, 70)
         region = QtGui.QRegion(path.toFillPolygon(QtGui.QTransform()).toPolygon())
         self.setMask(region)
 
     def mousePressEvent(self, a0: QtGui.QMouseEvent | None) -> None:
-        """Re-implemented method, handle mouse press events"""
+        """Ignore mouse presses on the banner."""
         return
 
     def new_message(
         self,
         message_type: MessageType = MessageType.CONNECT,
     ):
-        """Create new popup message
-
-        Args:
-            message_type (MessageType, optional): Message Level, See `MessageType` Types. Defaults to MessageType.CONNECT .
-        Returns:
-            _type_: _description_
-        """
+        """Queue a popup message of *message_type*."""
         if len(self.messages) == 4:
             return
 
@@ -122,7 +116,7 @@ class BannerPopup(QtWidgets.QWidget):
         return self._add_popup()
 
     def _add_popup(self) -> None:
-        """Add popup to queue"""
+        """Show the next queued popup unless one is already shown."""
         if self.isShown:
             if self.oneshot.isActive():
                 return
@@ -141,14 +135,12 @@ class BannerPopup(QtWidgets.QWidget):
             message = "Unknown Event"
             icon = ":ui/media/btn_icons/info.svg"
 
-            # TODO: missing usb icons
+            # TODO: add USB connect and disconnect icons.
             match message_type:
                 case BannerPopup.MessageType.CONNECT:
                     message = "Usb Connected"
-                    # icon = ""
                 case BannerPopup.MessageType.DISCONNECT:
                     message = "Usb Disconnected"
-                    # icon = ""
                 case BannerPopup.MessageType.CORRUPTED:
                     message = "Usb Corrupted"
                     icon = ":/ui/media/btn_icons/troubleshoot.svg"
@@ -166,18 +158,18 @@ class BannerPopup(QtWidgets.QWidget):
             self.show()
 
     def showEvent(self, a0: QtGui.QShowEvent | None) -> None:
-        """Re-implementation, widget show"""
+        """Show the widget."""
         self.slide_in_animation.start()
         self.isShown = True
         super().showEvent(a0)
 
     def resizeEvent(self, a0: QtGui.QResizeEvent) -> None:
-        """Re-implementation, handle resize event"""
+        """Update the mask on resize."""
         self.updateMask()
         super().resizeEvent(a0)
 
     def paintEvent(self, a0: QtGui.QPaintEvent) -> None:
-        """Re-implemented method, paint widget"""
+        """Paint the widget."""
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
 

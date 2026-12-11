@@ -1,10 +1,7 @@
-"""tests/panels/conftest.py — stub MainWindow's heavy dependency tree.
+"""Stub MainWindow's heavy imports so its guards can be unit-tested.
 
-MainWindow pulls in nearly every subsystem (devices, tabs, updater, D-Bus
-comms, generated UI/resource modules) purely to build the widget tree.
-None of that is needed to unit-test a single guard condition in
-``_on_klippy_state``, so every non-PyQt6 import is stubbed as a MagicMock
-module before the real module is imported.
+Every non-PyQt6 import (devices, tabs, updater, D-Bus, generated UI) becomes a
+MagicMock module before the real module is imported.
 """
 
 import sys
@@ -18,10 +15,8 @@ _BS_DIR = str(_project_root / "BlocksScreen")
 if _BS_DIR not in sys.path:
     sys.path.append(_BS_DIR)
 
-# Other test directories (e.g. tests/lib/conftest.py) leak a bare
-# ``MagicMock()`` stub for "lib.utils" into sys.modules with no teardown,
-# which breaks the real ``lib.utils.*`` imports below on a full-suite run.
-# Clear any stale "lib"/"lib.*" entries before rebuilding our own stubs.
+# Other test dirs leak a bare MagicMock for "lib.utils" with no teardown, which
+# breaks the real lib.utils imports below; clear stale lib.* entries first.
 for _stale in list(sys.modules):
     if (_stale == "lib" or _stale.startswith("lib.")) and isinstance(
         sys.modules[_stale], MagicMock
@@ -72,14 +67,11 @@ for _name in _STUB_MODULES:
     _mod.__path__ = []  # marks it as a package so submodule imports resolve
     sys.modules[_name] = _mod
 
-# "lib.utils" is deliberately NOT in _STUB_MODULES: blocks_tabwidget,
-# display_button, and icon_button are plain PyQt6 widgets with no heavy
-# deps, so let them load for real from disk instead of stubbing them.
+# lib.utils is not stubbed: its widgets have no heavy deps and load from disk.
 sys.modules["lib"].__path__ = [str(_project_root / "BlocksScreen" / "lib")]
 
-# events.* is referenced as a bare attribute in type annotations
-# (e.g. ``event: events.WebSocketMessageReceived``), evaluated eagerly at
-# class-definition time — needs to resolve any attribute, not just a fixed set.
+# Annotations like ``event: events.WebSocketMessageReceived`` run at class
+# definition, so events must resolve any attribute.
 sys.modules["events"] = MagicMock()
 
 sys.modules["configfile"].BlocksScreenConfig = MagicMock

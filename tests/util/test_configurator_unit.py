@@ -1,8 +1,4 @@
-"""Unit tests for BlocksScreen.tools.configuration_manager.
-
-Tests module-level functions and ConfigManager methods using tmp_path
-for all filesystem operations, no Qt dependencies needed.
-"""
+"""Unit tests for BlocksScreen.tools.configuration_manager, all on tmp_path."""
 
 import configparser
 import hashlib
@@ -17,9 +13,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-# configurator.py imports top-level packages (`from devices...`) the way the
-# app runs it, with BlocksScreen/ on sys.path. Appended so the `BlocksScreen`
-# package isn't shadowed by the BlocksScreen/BlocksScreen.py entry script.
+# configurator.py imports top-level packages with BlocksScreen/ on sys.path;
+# appended so the BlocksScreen/BlocksScreen.py script cannot shadow the package.
 _BS_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "BlocksScreen")
 )
@@ -40,11 +35,6 @@ from BlocksScreen.tools.configuration_manager.configurator import (  # noqa: E40
 )
 
 
-# =========================================================================
-# Helpers
-# =========================================================================
-
-
 def _write(path: pathlib.Path, content: str) -> pathlib.Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
@@ -52,11 +42,7 @@ def _write(path: pathlib.Path, content: str) -> pathlib.Path:
 
 
 def _make_manager(tmp_path: pathlib.Path, **attrs) -> ConfigManager:
-    """Create a ConfigManager bypassing the heavy __init__ side effects.
-
-    Builds repo / config / backup dirs underneath tmp_path.
-    Override any attribute via **attrs.
-    """
+    """Create a ConfigManager without __init__ side effects; **attrs overrides."""
     repo = tmp_path / "repo"
     config_dir = tmp_path / "config"
     backup = tmp_path / "backup"
@@ -100,11 +86,6 @@ def mock_home(tmp_path, monkeypatch):
     home.mkdir(parents=True)
     monkeypatch.setattr(pathlib.Path, "home", lambda _cls: home)
     return home
-
-
-# =========================================================================
-# Module-level helpers
-# =========================================================================
 
 
 class TestIsGitRepo:
@@ -258,11 +239,6 @@ class TestCopyFileSimple:
         assert not list(tmp_path.glob(".dest.cfg.*"))
 
 
-# =========================================================================
-# _build_file_index
-# =========================================================================
-
-
 class TestBuildFileIndex:
     def test_empty(self, tmp_path):
         mgr = _make_manager(tmp_path)
@@ -309,11 +285,6 @@ class TestBuildFileIndex:
         n, r = mgr._build_file_index(tmp_path)
         assert "sub" not in n
         assert "sub/file.cfg" in r
-
-
-# =========================================================================
-# _get_missing_symlinks
-# =========================================================================
 
 
 class TestGetMissingSymlinks:
@@ -401,11 +372,6 @@ class TestGetMissingSymlinks:
         cfg_dir = mgr.config_dir
         with pytest.raises(NotADirectoryError):
             mgr._get_missing_symlinks(cfg_dir, tmp_path / "ghost")
-
-
-# =========================================================================
-# _symlink_config
-# =========================================================================
 
 
 class TestSymlinkConfig:
@@ -570,11 +536,6 @@ class TestSymlinkConfig:
         assert list(mgr.backup_dir.iterdir()) == []
 
 
-# =========================================================================
-# merge_cfg — configparser merge (no marker, variables.cfg style)
-# =========================================================================
-
-
 class TestMergeCfgParser:
     def test_all_options_present_no_change(self, tmp_path):
         mgr = _make_manager(tmp_path)
@@ -699,11 +660,6 @@ class TestMergeCfgParser:
         result.read_string(tgt.read_text())
         assert result.get("a", "files").split() == ["p.cfg", "m.conf"]
         assert result.options("b") == ["z"]
-
-
-# =========================================================================
-# merge_cfg — marker-aware (printer.cfg, SAVE_CONFIG)
-# =========================================================================
 
 
 class TestMergeCfgMarker:
@@ -865,7 +821,7 @@ class TestMergeCfgMarker:
         )
         assert mgr.merge_cfg(src, target_file=tgt, marker=SV_CONFIG_MARKER) is True
         merged = tgt.read_text()
-        # target has no SAVE_CONFIG yet — copy source verbatim, preserving everything
+        # Target has no SAVE_CONFIG yet: copy the source verbatim.
         assert "[header]" in merged
         assert SV_CONFIG_MARKER in merged
         assert "#*# saved: val" in merged
@@ -992,11 +948,6 @@ class TestMergeCfgMarker:
         assert tgt.read_text() == merged
 
 
-# =========================================================================
-# _cpy_cfg_files
-# =========================================================================
-
-
 class TestCpyCfgFiles:
     def test_no_cpy_files_returns_immediately(self, tmp_path):
         mgr = _make_manager(tmp_path, cpy_files=[])
@@ -1014,7 +965,7 @@ class TestCpyCfgFiles:
         mgr.config_dir = mock_home / "config"
         mgr.config_dir.mkdir(parents=True, exist_ok=True)
         src = _write(mgr.repo / "printer.cfg", "content")
-        # The method uses relative_to(home) — put repo under home too
+        # The method uses relative_to(home), so the repo goes under home too.
         home = mock_home
         mgr.repo = home / "repo"
         mgr.repo.mkdir(parents=True, exist_ok=True)
@@ -1166,11 +1117,6 @@ class TestVariableDefaults:
         mgr.repo_fi_name = {"moonraker.conf": [src]}
         mgr._cpy_cfg_files()
         assert (mgr.config_dir / "moonraker.conf").read_text() == "[server]\n"
-
-
-# =========================================================================
-# sync — smoke test
-# =========================================================================
 
 
 class TestSync:
