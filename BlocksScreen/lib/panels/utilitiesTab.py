@@ -110,6 +110,9 @@ class UtilitiesTab(QtWidgets.QStackedWidget):
             self.routines_page.on_printer_config_received
         )
         self.on_object_list.connect(self.routines_page.on_object_list)
+        self.ws.klippy_state_signal.connect(self.routines_page.on_klippy_state)
+        self.printer.extruder_update.connect(self.routines_page.on_heater_update)
+        self.printer.heater_bed_update.connect(self.routines_page.on_heater_update)
 
         # --- Axis Maintenance ---
         self.axes_page.call_load_panel.connect(self.call_load_panel)

@@ -352,7 +352,7 @@ class Printer(QtCore.QObject):
     def _check_callback(self, name: str, values: dict) -> bool:
         _split: list = name.split(" ", 1)  # Only need the first " " separation
         _object_type, _object_name = tuple(_split + [""] * max(0, 2 - len(_split)))
-        if name.startswith("extruder"):
+        if name.startswith("extruder") or name == "heater_bed":
             _object_name = name
         if _object_type in self._callbacks:
             self._callbacks[_object_type](values, _object_name)
