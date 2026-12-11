@@ -135,34 +135,6 @@ class WebSocketClose(QEvent):
         return QEvent.Type(WebSocketClose.WebsocketCloseEvent)
 
 
-class KlippyShutdown(QEvent):
-    """Event for Klipper Shutdown
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
-
-    KlippyShutdownEvent = QEvent.Type(QEvent.registerEventType())
-
-    def __init__(self, data, *args, **kwargs):
-        QEvent.__instancecheck__(self)
-        super().__init__(KlippyShutdown.KlippyShutdownEvent)
-        self.data = data
-        self.args = args
-        self.kwargs = kwargs
-
-    @staticmethod
-    def type() -> QEvent.Type:
-        """Return event type"""
-        return KlippyShutdown.KlippyShutdownEvent
-
-    # def __instancecheck__(self, instance: Any) -> bool:
-    #     return True if self.KlippyShutdownEvent in QEvent.Type else False
-    # return True
-
-    # return super().__instancecheck__(instance)
-
-
 class KlippyReady(QEvent):
     """Klipper ready event
 
@@ -401,27 +373,6 @@ class NetworkAdded(QEvent):
     def type() -> QEvent.Type:
         """Return event type"""
         return QEvent.Type(NetworkAdded.NetworkAddedEvent)
-
-
-class NetworkDeleted(QEvent):
-    """Network deleted event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
-
-    NetworkDeletedEvent = QEvent.Type(QEvent.registerEventType())
-
-    def __init__(self, data, *args, **kwargs):
-        super().__init__(NetworkDeleted.NetworkDeletedEvent)
-        self.data = data
-        self.args = args
-        self.kwargs = kwargs
-
-    @staticmethod
-    def type() -> QEvent.Type:
-        """Return event type"""
-        return QEvent.Type(NetworkDeleted)
 
 
 class NetworkScan(QEvent):

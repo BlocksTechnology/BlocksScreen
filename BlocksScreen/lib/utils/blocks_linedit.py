@@ -15,7 +15,6 @@ class BlocksCustomLinEdit(QtWidgets.QLineEdit):
         self._placeholder_str = "Type here"
         self._name = ""
         self._secret = False  # True = show bullets, False = show text
-        self._show_toggle = False
         self._is_password_visible = False
 
         # Pre-allocated colors (avoid allocation in paint)
@@ -49,10 +48,6 @@ class BlocksCustomLinEdit(QtWidgets.QLineEdit):
         """Set placeholder text displayed when empty."""
         self._placeholder_str = text
         self.update()
-
-    def showToggleButton(self) -> bool:
-        """Check if toggle button is enabled."""
-        return self._show_toggle
 
     def setHidden(self, hidden: bool) -> None:
         """

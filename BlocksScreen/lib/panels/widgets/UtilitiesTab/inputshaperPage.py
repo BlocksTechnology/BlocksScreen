@@ -372,10 +372,6 @@ class InputShaperPage(QtWidgets.QStackedWidget):
         self.reset_view_model()
         return super().deleteLater()
 
-    def showEvent(self, a0: QtGui.QShowEvent | None) -> None:
-        """Re-add clients to update list"""
-        return super().showEvent(a0)
-
     def build_model_list(self) -> None:
         """Builds the model list (`self.model`) containing updatable clients"""
         if self.logic:

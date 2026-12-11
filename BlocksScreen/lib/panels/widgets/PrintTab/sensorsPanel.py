@@ -72,10 +72,6 @@ class SensorsWindow(QtWidgets.QWidget):
             elif parameter == "enabled":
                 _item.toggle_button_state(SensorWidget.SensorState(value))
 
-    def showEvent(self, event: QtGui.QShowEvent | None) -> None:
-        """Re-add clients to update list"""
-        return super().showEvent(event)
-
     @QtCore.pyqtSlot(ListItem, name="on-item-clicked")
     def on_item_clicked(self, item: ListItem) -> None:
         """Setup information for the currently clicked list item on the info box.
