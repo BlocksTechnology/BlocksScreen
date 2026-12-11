@@ -205,6 +205,20 @@ class TestBuildCards:
         assert isinstance(args[0], QLabel)
         assert "up to date" in args[0].text().lower()
 
+    def test_reboot_needed_waits_for_print_end_and_fires_once(self, page):
+        fired = []
+        page.reboot_needed.connect(lambda: fired.append(1))
+        page._statuses = {
+            "system": _make_status(name="system", kind="apt", reboot_required=True)
+        }
+        page._announce_reboot()  # print state still unknown
+        page.set_printing_state("state", "printing")
+        assert fired == []
+        page.set_printing_state("state", "complete")
+        page.set_printing_state("state", "standby")
+        page._announce_reboot()
+        assert fired == [1]
+
     def test_pending_reboot_replaces_up_to_date(self, page):
         page._statuses = {
             "klipper": _make_status(),
@@ -214,6 +228,35 @@ class TestBuildCards:
         label = page._cards_layout.addWidget.call_args[0][0]
         assert label.text() == "Reboot the printer to finish the update"
         page.reboot_btn.show.assert_called_once()
+
+    def test_pending_reboot_shown_alongside_updates(self, page):
+        page._statuses = {
+            "klipper": _make_status(commits_behind=3),
+            "system": _make_status(name="system", kind="apt", reboot_required=True),
+        }
+        page.build_cards()
+        page.update_all_btn.setVisible.assert_called_with(True)
+        page.reboot_btn.show.assert_called_once()
+        texts = [
+            c.args[0].text()
+            for c in page._cards_layout.addWidget.call_args_list
+            if hasattr(c.args[0], "text")
+        ]
+        assert "Reboot the printer to finish the update" in texts
+
+    def test_pending_reboot_shown_when_a_check_fails(self, page):
+        page._statuses = {
+            "klipper": _make_status(error=_NET_ERR),
+            "system": _make_status(name="system", kind="apt", reboot_required=True),
+        }
+        page.build_cards()
+        page.reboot_btn.show.assert_called_once()
+        texts = [
+            c.args[0].text()
+            for c in page._cards_layout.addWidget.call_args_list
+            if hasattr(c.args[0], "text")
+        ]
+        assert texts[0].endswith("\nReboot the printer to finish the update")
 
     @pytest.mark.parametrize(
         ("other", "text"),

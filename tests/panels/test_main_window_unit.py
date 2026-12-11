@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from BlocksScreen.lib.panels.mainWindow import MainWindow
+from BlocksScreen.lib.panels.mainWindow import MainWindow, UpdatePage
 
 
 def _make_fake_window(
@@ -159,6 +159,13 @@ class TestPrintTabInvariant:
         win = _make_nav_window("paused")
         win.reset_tab_indexes()
         win.printPanel.setCurrentIndex.assert_called_once_with(_JOB_STATUS_IDX)
+
+    def test_reset_tab_indexes_keeps_update_page_open(self) -> None:
+        win = _make_nav_window("standby")
+        for name in ("controlPanel", "utilitiesPanel", "networkPanel", "update_page"):
+            setattr(win, name, MagicMock())
+        win.reset_tab_indexes()
+        win.update_page.hide.assert_not_called()
 
 
 def _make_device_window(**state) -> SimpleNamespace:
@@ -764,3 +771,15 @@ class TestSelfhealFaultNotice:
         assert text.startswith(
             "The screen kept restarting and automatic recovery stopped."
         )
+
+
+@pytest.mark.parametrize("conn_visible", [False, True])
+def test_reboot_notice_opens_update_page_above_connection_page(conn_visible) -> None:
+    win = SimpleNamespace(
+        show_notifications=MagicMock(),
+        show_update_page=MagicMock(),
+        conn_window=SimpleNamespace(isVisible=lambda: conn_visible),
+    )
+    MainWindow.on_reboot_needed(win)
+    assert win.show_notifications.emit.call_args.args[1] == UpdatePage.REBOOT_NOTE
+    win.show_update_page.assert_called_once_with(conn_visible)
