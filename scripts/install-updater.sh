@@ -402,7 +402,8 @@ else
 fi
 
 # Restart the daemon last, --no-block, after this run ends: it may provision new
-# components and touch the deploy flag, which ExecStartPost would drop mid-run.
+# components and touch the deploy flag, which the deploy unit's ExecStopPost would
+# then delete.
 # Same root filesystem: persists the units and the guard installed above.
 sync -f "$BS_PATH" || true
 sudo systemctl --no-block restart BlocksScreen-updater.service || true
