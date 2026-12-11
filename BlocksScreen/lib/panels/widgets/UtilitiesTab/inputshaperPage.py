@@ -368,10 +368,6 @@ class InputShaperPage(QtWidgets.QStackedWidget):
         self.reset_view_model()
         return super().deleteLater()
 
-    def showEvent(self, a0: QtGui.QShowEvent | None) -> None:
-        """Show the page."""
-        return super().showEvent(a0)
-
     def build_model_list(self) -> None:
         """Select the first list entry and show its details."""
         if self.logic:

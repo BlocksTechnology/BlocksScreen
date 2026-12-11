@@ -6,8 +6,6 @@ from PyQt6 import QtCore
 from .udisks2 import UDisksDBusAsync
 from lib.panels.widgets.Common.bannerPopup import BannerPopup
 
-ResType: typing.TypeAlias = typing.Literal["always", "none"]
-
 
 class USBManager(QtCore.QObject):
     usb_add: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
@@ -36,6 +34,8 @@ class USBManager(QtCore.QObject):
         str, name="device-unmounted"
     )
 
+    _RESTART_DELAY_MS: typing.ClassVar[int] = 2000
+
     def __init__(self, parent: QtCore.QObject, gcodes_dir: str | None) -> None:
         super().__init__(parent)
 
@@ -45,16 +45,19 @@ class USBManager(QtCore.QObject):
             else pathlib.Path.home() / "printer_data" / "gcodes"
         )
 
-        if not (self.gcodes_dir.is_dir() and self.gcodes_dir.exists()):
+        if not self.gcodes_dir.is_dir():
             logging.info("Provided gcodes directory does not exist.")
 
         self.udisks: UDisksDBusAsync = UDisksDBusAsync(
             parent=self, gcodes_dir=self.gcodes_dir
         )
         self.banner = BannerPopup()
-        self._restart_type: ResType = "always"
         self._closing: bool = False
-        self.udisks.start(self.udisks.Priority.InheritPriority)
+        # Delayed so a failing system D-Bus doesn't restart the monitor in a tight loop
+        self._restart_timer = QtCore.QTimer(self)
+        self._restart_timer.setSingleShot(True)
+        self._restart_timer.setInterval(self._RESTART_DELAY_MS)
+        self._restart_timer.timeout.connect(self._restart_monitor)
         self.udisks.hardware_detected.connect(self.handle_new_hardware)
         self.udisks.hardware_detected.connect(self.usb_hardware_detected)
         self.udisks.hardware_removed.connect(self.handle_rem_hardware)
@@ -69,55 +72,28 @@ class USBManager(QtCore.QObject):
         self.udisks.device_unmounted.connect(self.usb_unmounted)
         self.udisks.started.connect(self.usb_monitor_started)
         self.udisks.finished.connect(self.usb_monitor_finished)
-        self.need_restart: bool = False
-        self.udisks.finished.connect(self._handle_full_restart)
-        if self.restart_type == "always":
-            self.udisks.finished.connect(self._handle_monitor_finished)
-
-    def restart(self) -> None:
-        """Restart the USB monitor."""
-        if self._closing:
-            return
-        if not self.udisks.active:
-            self.udisks.start(self.udisks.Priority.InheritPriority)
-            return
-        self.udisks.close()
-        self.need_restart = True
+        self.udisks.finished.connect(self._handle_monitor_finished)
+        self.udisks.start(self.udisks.Priority.InheritPriority)
 
     def close(self) -> None:
         """Close the USB monitor."""
         # A queued `finished` must not restart the thread deleteLater destroys (qFatal).
         self._closing = True
+        self._restart_timer.stop()
         self.udisks.close()
         self.deleteLater()
 
-    def _handle_full_restart(self) -> None:
-        if self.need_restart and not self._closing:
-            self.udisks.start(self.udisks.Priority.InheritPriority)
-            self.need_restart = False
-
-    @property
-    def restart_type(self) -> ResType:
-        return self._restart_type
-
-    @restart_type.setter
-    def restart_type(self, type: ResType) -> None:
-        """Set the restart policy: "always" restarts on every stop, "none" never."""
-        if type not in ("always", "none"):
-            logging.info("Unknown restart type %s", (type,))
-        if type == "always":
-            if not self._restart_type == "always":
-                self.udisks.finished.connect(self._handle_monitor_finished)
-        else:
-            try:
-                self.udisks.finished.disconnect(self._handle_monitor_finished)
-            except TypeError:
-                pass
-        self._restart_type = type
-
     @QtCore.pyqtSlot(name="monitor-finished")
     def _handle_monitor_finished(self) -> None:
-        self.restart()
+        """Schedule a monitor restart whenever it stops, unless the manager is closing."""
+        if not self._closing:
+            self._restart_timer.start()
+
+    @QtCore.pyqtSlot(name="restart-monitor")
+    def _restart_monitor(self) -> None:
+        """Start the monitor thread again, unless the manager closed meanwhile."""
+        if not self._closing:
+            self.udisks.start(self.udisks.Priority.InheritPriority)
 
     @QtCore.pyqtSlot(str, str, name="device-mounted")
     def handle_mounted_device(self, path, symlink) -> None:
