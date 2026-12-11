@@ -432,10 +432,29 @@ class TestRestartOverlay:
         feed.server_info("ready")
         assert not feed.page.manual_restart_pending
 
-    def test_closes_on_link_loss(self, feed):
+    def test_holds_through_short_link_loss(self, feed):
         self._start_restart(feed)
         feed.status.on_connection_lost("gone")
+        assert feed.page.manual_restart_pending
+        feed.status.on_connected()
+        feed.server_info("ready")
         assert not feed.page.manual_restart_pending
+
+    def test_link_still_down_ends_restart_after_escalation(self, feed):
+        self._start_restart(feed)
+        feed.status.on_connection_lost("gone")
+        feed.page._on_restart_30s_elapsed()
+        assert feed.page.manual_restart_pending
+        feed.page._on_restart_30s_elapsed()
+        assert not feed.page.owns_overlay
+
+    def test_capped_restart_with_klipper_down_drops_stale_shutdown(self, feed):
+        self._start_restart(feed)
+        feed.notify("disconnected")
+        assert feed.page._state == ConnectionState.KLIPPER_SHUTDOWN
+        feed.page._finish_restart()
+        assert feed.page._state == ConnectionState.KLIPPER_DISCONNECTED
+        assert "not responding" in feed.page.status_label.text()
 
     def test_closes_on_new_failure(self, feed):
         self._start_restart(feed)
@@ -483,22 +502,50 @@ class TestKlippyStateRegressions:
             page._on_restart_30s_elapsed()
         assert not page.manual_restart_pending
 
-    def test_klipper_restart_times_out_without_escalating(self, feed, qtbot):
+    def test_slow_startup_holds_until_cap(self, feed, qtbot):
         feed.server_info("disconnected")
         page = feed.page
         page._on_restart_clicked()
-        assert page.manual_restart_pending
+        feed.server_info("startup")
         with qtbot.assertNotEmitted(page.restart_klipper_clicked):
             page._on_restart_30s_elapsed()
-        assert not page.manual_restart_pending
+        assert page.manual_restart_pending
+        assert page._restart_cap_timer.interval() == 120_000
+        page._restart_cap_timer.start(0)
+        qtbot.waitUntil(lambda: not page.manual_restart_pending, timeout=1000)
 
-    def test_link_loss_after_escalation_stops_timers(self, feed):
+    def test_firmware_restart_in_startup_does_not_escalate(self, feed, qtbot):
+        feed.webhooks("shutdown", self.TIMER_TOO_CLOSE)
+        page = feed.page
+        page._on_restart_clicked()
+        feed.server_info("startup")
+        with qtbot.assertNotEmitted(page.restart_klipper_clicked):
+            page._on_restart_30s_elapsed()
+        assert page.manual_restart_pending
+
+    def test_show_during_restart_keeps_overlay(self, shown_page, qtbot):
+        shown_page._on_restart_clicked()
+        shown_page.hide()
+        with qtbot.assertNotEmitted(shown_page.call_load_panel):
+            shown_page.show()
+
+    def test_unchanged_failure_closes_at_30s(self, feed):
+        feed.webhooks("error", _CONFIG_ERROR)
+        page = feed.page
+        page._on_restart_clicked()
+        page._on_restart_30s_elapsed()
+        assert not page.manual_restart_pending
+        assert page._NOT_CLEARED in page.status_label.text()
+
+    def test_cap_after_escalation_stops_timers(self, feed, qtbot):
         feed.webhooks("shutdown", self.TIMER_TOO_CLOSE)
         page = feed.page
         page._on_restart_clicked()
         page._on_restart_30s_elapsed()
         feed.status.on_connection_lost("gone")
-        assert not page.manual_restart_pending
+        assert page.manual_restart_pending
+        page._restart_cap_timer.start(0)
+        qtbot.waitUntil(lambda: not page.manual_restart_pending, timeout=1000)
         assert not page._restart_10s_timer.isActive()
         assert not page._restart_30s_timer.isActive()
 
@@ -550,6 +597,32 @@ class TestConfigErrorRestart:
         assert feed.page.restart_klipper_button.text() == "Firmware Restart"
         with qtbot.waitSignal(feed.page.firmware_restart_clicked):
             feed.page._on_restart_clicked()
+
+    def test_repeated_error_holds_overlay_and_says_not_cleared(self, feed, qtbot):
+        feed.webhooks("error", _CONFIG_ERROR)
+        page = feed.page
+        page._on_restart_clicked()
+        feed.server_info("startup")
+        with qtbot.assertNotEmitted(page.call_load_panel):
+            feed.server_info("error")
+        assert not page.manual_restart_pending
+        assert page.owns_overlay  # other hiders must wait out the hold
+        with qtbot.assertNotEmitted(page.call_load_panel):
+            page.hide()
+            page.show()
+        feed.printer_info("error", _CONFIG_ERROR)  # reason lands one poll later
+        assert page._NOT_CLEARED in page.status_label.text()
+        with qtbot.waitSignal(page.call_load_panel, timeout=3000) as blocker:
+            pass
+        assert blocker.args == [False, "", False]
+
+    def test_new_error_after_restart_is_not_flagged(self, feed):
+        feed.webhooks("error", _CONFIG_ERROR)
+        page = feed.page
+        page._on_restart_clicked()
+        feed.server_info("startup")
+        feed.webhooks("error", _MCU_CONNECT_ERROR)
+        assert page._NOT_CLEARED not in page.status_label.text()
 
     def test_label_and_action_agree_when_restart_times_out(self, feed, qtbot):
         feed.webhooks("error", _CONFIG_ERROR)

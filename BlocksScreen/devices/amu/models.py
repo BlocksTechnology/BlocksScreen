@@ -10,6 +10,13 @@ from enum import IntEnum, StrEnum
 
 logger = logging.getLogger(__name__)
 
+_ACTION_LABELS: dict[str, str] = {
+    "Loading Ext": "Loading Extruder",
+    "Exiting Ext": "Unloading Extruder",
+    "Selecting": "Selecting Gate",
+    "Unknown": "MMU Error",
+}
+
 
 def _rgb(value: Sequence[float]) -> tuple[float, float, float]:
     """Coerce a colour sequence to a fixed 3-tuple, padding a short one with zeroes."""
@@ -170,6 +177,11 @@ class MMUState:
     def is_busy(self) -> bool:
         """Return True while an action runs; "Unknown" is Happy-Hare's error state."""
         return self.action not in ("", "Idle", "Unknown")
+
+    @property
+    def action_label(self) -> str:
+        """Return the action as shown to the user, e.g. "Loading Extruder"."""
+        return _ACTION_LABELS.get(self.action, self.action)
 
     @property
     def current_gate_info(self) -> GateInfo | None:
