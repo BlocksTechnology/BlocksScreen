@@ -61,9 +61,6 @@ class Printer(QtCore.QObject):
         str, str, bool, name="filament_motion_sensor_update"
     )
     output_pin_update = QtCore.pyqtSignal(str, str, float, name="output_pin_update")
-    bed_mesh_update = QtCore.pyqtSignal(
-        str, list, list, list, list, name="bed_mesh_update"
-    )
     gcode_macro_update = QtCore.pyqtSignal(str, dict, name="gcode_macro_update")
     webhooks_update = QtCore.pyqtSignal(str, str, name="webhooks_update")
 
@@ -71,17 +68,8 @@ class Printer(QtCore.QObject):
     unload_filament_update = QtCore.pyqtSignal(dict, name="unload_filament_update")
 
     query_printer_object = QtCore.pyqtSignal(dict, name="query_printer_object")
-    save_config_pending: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
-        name="save_config_pending"
-    )
     printer_config: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
         dict, name="printer_config"
-    )
-    configfile_update: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
-        dict, name="configfile_update"
-    )
-    z_tilt_update: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
-        str, bool, name="z_tilt_update"
     )
     config_subscription: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
         [dict],
@@ -147,6 +135,8 @@ class Printer(QtCore.QObject):
         self._webhooks_state: str = ""
         self._webhooks_state_message: str = ""
         self._display_message: str | None = None
+        # Last full load/unload_filament status; Moonraker sends only changed fields
+        self._routine_status: dict[str, dict] = {}
 
     @property
     def uses_true_zero_offset(self) -> bool:
@@ -166,6 +156,7 @@ class Printer(QtCore.QObject):
         self.available_gcode_commands.clear()
         self.available_objects.clear()
         self.configfile.clear()
+        self._routine_status.clear()
         self._display_message = None
         self.printing = False
         self.printing_state = ""
@@ -564,43 +555,23 @@ class Printer(QtCore.QObject):
         max_power = float(settings.get("max_power") or 1.0)
         return min(1.0, float(speed) / max_power)
 
-    def _fan_object_updated(self, value: dict, fan_name: str = "fan") -> None:
+    def _emit_fan(self, object_name: str, value: dict) -> None:
+        """Emit the fan speed (0-1) and, when a tachometer reports it, the rpm."""
         if "speed" in value:
             self.fan_update[str, str, float].emit(
-                "fan", "speed", self._fan_speed("fan", value["speed"])
+                object_name, "speed", self._fan_speed(object_name, value["speed"])
             )
-        if "rpm" in value:
-            self.fan_update[str, str, int].emit("fan", "rpm", value["rpm"])
+        if value.get("rpm") is not None:  # float, or None without a tachometer
+            self.fan_update[str, str, int].emit(object_name, "rpm", round(value["rpm"]))
+
+    def _fan_object_updated(self, value: dict, fan_name: str = "") -> None:
+        self._emit_fan("fan", value)
 
     def _fan_generic_object_updated(self, value: dict, fan_name: str = "") -> None:
-        _names = ["fan_generic", fan_name]
-        object_name = " ".join(_names)
-        if "speed" in value:
-            self.fan_update[str, str, float].emit(
-                object_name, "speed", self._fan_speed(object_name, value["speed"])
-            )
-        if "rpm" in value:
-            self.fan_update[str, str, int].emit(object_name, "rpm", value.get("rpm"))
+        self._emit_fan(f"fan_generic {fan_name}", value)
 
     def _controller_fan_object_updated(self, value: dict, fan_name: str = "") -> None:
-        _names = ["controller_fan", fan_name]
-        object_name = " ".join(_names)
-        if "speed" in value:
-            self.fan_update[str, str, float].emit(
-                object_name, "speed", self._fan_speed(object_name, value["speed"])
-            )
-        elif "rpm" in value:
-            self.fan_update[str, str, int].emit(object_name, "rpm", value.get("rpm"))
-
-    def _heater_fan_object_updated(self, value: dict, fan_name: str = "") -> None:
-        # Associated with a heater, on when heater is active
-        # Parameters same as a normal fan
-        _names = ["heater_fan", fan_name]
-        # object_name = " ".join(_names)
-
-    def _z_tilt_object_updated(self, value: dict, name: str = "") -> None:
-        if value.get("applied"):
-            self.z_tilt_update[str, bool].emit("applied", value["applied"])
+        self._emit_fan(f"controller_fan {fan_name}", value)
 
     def _idle_timeout_object_updated(
         self, value: dict, name: str = "idle_timeout"
@@ -781,10 +752,6 @@ class Printer(QtCore.QObject):
         if "value" in values:
             self.output_pin_update.emit(output_pin_name, "value", values["value"])
 
-    def _bed_mesh_object_updated(self, values: dict, name: str = "bed_mesh") -> None:
-        # TODO
-        pass
-
     def _gcode_macro_object_updated(self, values: dict, gcode_macro_name: str) -> None:
         # * values argument can come with many different types for this macro so handle them in another place
 
@@ -796,19 +763,6 @@ class Printer(QtCore.QObject):
         self.configfile.update(values)
         if "config" in values:
             self.printer_config.emit(values["config"])
-        if "settings" in values:
-            # TODO
-            ...
-        if "save_config_pending" in values:
-            self.save_config_pending.emit()
-        if "save_config_pending_items" in values:
-            # TODO
-            ...
-        if "warnings" in values:
-            # TODO
-            ...
-
-        self.configfile_update.emit(values)  # Signal config update
 
     def _gcode_object_updated(self, values: dict, name: str = "gcode_object") -> None:
         if not values.get("commands"):
@@ -820,29 +774,21 @@ class Printer(QtCore.QObject):
     def _manual_probe_object_updated(self, values: dict, name: str) -> None:
         self.manual_probe_update[dict].emit(values)
 
-    def _probe_object_updated(self, values: dict, name: str) -> None:
-        # TODO
-        ...
+    def _routine_update(self, key: str, values: dict) -> dict | None:
+        """Merge a partial routine status; None when neither state nor step changed."""
+        status = self._routine_status.setdefault(key, {"state": False, "step": ""})
+        status.update(values)
+        if "state" not in values and "step" not in values:
+            return None
+        step = status["step"]
+        return status | {"step": "" if step in (None, "None") else str(step)}
 
-    def _bltouch_object_updated(self, values: dict, name: str) -> None:
-        # TODO:
-        ...
-
-    def _probe_eddy_current_object_updated(self, values: dict, name: str) -> None:
-        # TODO
-        pass
-
-    def _axis_twist_compensation_object_updated(self, values: dict, name: str) -> None:
-        # TODO
-        ...
-
-    def _temperature_probe_object_updated(self, values: dict, name: str) -> None:
-        pass
-
-    # TODO: testing needed here idk if does work
     def _unload_filament_object_updated(self, values: dict, name: str) -> None:
-        self.unload_filament_update[dict].emit(values)
+        status = self._routine_update(f"unload_filament {name}", values)
+        if status is not None:
+            self.unload_filament_update[dict].emit(status)
 
     def _load_filament_object_updated(self, values: dict, name: str) -> None:
-        if "state" in values:
-            self.load_filament_update[dict].emit(values)
+        status = self._routine_update(f"load_filament {name}", values)
+        if status is not None:
+            self.load_filament_update[dict].emit(status)
