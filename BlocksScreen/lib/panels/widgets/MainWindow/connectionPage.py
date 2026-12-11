@@ -402,8 +402,7 @@ class ConnectionPage(QtWidgets.QFrame):
             self._end_restart_on_failure()
         if mapped == ConnectionState.KLIPPER_DISCONNECTED and (
             self.manual_restart_pending
-            or self._state == ConnectionState.KLIPPER_SHUTDOWN
-            and state != prev
+            or (self._state == ConnectionState.KLIPPER_SHUTDOWN and state != prev)
         ):
             # Keep the shutdown screen during a restart (#220)
             return

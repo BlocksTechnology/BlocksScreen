@@ -497,13 +497,10 @@ class MainWindow(QtWidgets.QMainWindow):
                     QtCore.QTimer.singleShot(0, self._try_device_config_restart)
             elif _sender is self.conn_window and not show:
                 QtCore.QTimer.singleShot(0, self._retry_device_restart_after_manual)
-            if (
-                not show
-                and self._post_update_reconnect
-                or not show
-                and self._update_in_progress
-                or not show
-                and self._klipper_auto_restart_pending
+            if not show and (
+                self._post_update_reconnect
+                or self._update_in_progress
+                or self._klipper_auto_restart_pending
             ):
                 return
             # Only the connection page may hide its restart overlay
