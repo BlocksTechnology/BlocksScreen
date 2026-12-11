@@ -43,18 +43,14 @@ profiles:
       serial: ${serial}
 
   - name: amu
-    # vendor_id/product_id: the standard AMU board ID (USB_IDS.md); an AMU
-    # on Klipper's stock ID is not recognised. match: only used when no ID
-    # is reported (legacy scan, older daemon) - must match the USB serial
-    # string the AMU firmware is flashed with.
+    # vendor_id/product_id: the standard AMU board ID (USB_IDS.md), not Klipper's
+    # stock ID. match is the fallback when no ID is reported: the firmware's USB serial.
     match: 'AMU'
     vendor_id: '0x1d50'
     product_id: '0xb001'
     confirm: true
-    # Happy Hare's mmu.cfg (config/variant_mmu/base, included below) declares
-    # [mcu mmu] with a placeholder serial and all MMU pins use the `mmu:`
-    # prefix, so the real serial must go into that same section. printer.cfg
-    # places it after the include, so this serial overrides the placeholder.
+    # Happy Hare's mmu.cfg declares [mcu mmu] with a placeholder serial, and
+    # printer.cfg places this section after that include, so the real serial wins.
     section: mcu mmu
     options:
       serial: ${serial}

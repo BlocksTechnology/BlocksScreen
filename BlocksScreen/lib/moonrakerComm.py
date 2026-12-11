@@ -1,4 +1,3 @@
-# Moonraker api
 import json
 import logging
 import socket
@@ -20,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 class OneShotTokenError(Exception):
-    """Raised when unable to get oneshot token to connect to a websocket"""
+    """Raised when the websocket oneshot token cannot be fetched."""
 
     def __init__(self, message="Unable to get oneshot token", errors=None) -> None:
         super().__init__(message)
@@ -29,7 +28,7 @@ class OneShotTokenError(Exception):
 
 
 class MoonWebSocket(QtCore.QObject, threading.Thread):
-    """MoonWebSocket class object for creating a websocket connection to Moonraker."""
+    """Websocket connection to Moonraker."""
 
     QUERY_KLIPPY_TIMEOUT: int = 2
     timeout = 3
@@ -59,7 +58,7 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
         self.daemon = True
 
         self.connected = False
-        # Set once on shutdown: ws callbacks must not touch Qt while widgets are destroyed.
+        # Set on shutdown: callbacks must not touch Qt widgets being destroyed.
         self._closing = False
         self._reconnect_count = 0
         self._klippy_state: str | None = None
@@ -92,7 +91,7 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
 
     @property
     def moonRest(self) -> MoonRest:
-        """Returns the current moonrestAPI object"""
+        """The MoonRest HTTP client."""
         return self._moonRest
 
     @QtCore.pyqtSlot(name="retry_wb_conn")
@@ -102,12 +101,12 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
 
     @QtCore.pyqtSlot(name="try_connection")
     def try_connection(self) -> None:
-        """Arm the reconnect watchdog and attempt a connection now, off the GUI thread"""
+        """Arm the reconnect watchdog and connect now, off the GUI thread."""
         if self._retry_timer is None:
             self._retry_timer = RepeatedTimer(self.timeout, self.reconnect)
         else:
             self._retry_timer.startTimer()
-        # connect() does a blocking oneshot-token GET (3 s timeout); callers are Qt slots
+        # connect() blocks on the oneshot-token GET (3 s timeout); callers are Qt slots
         threading.Thread(
             target=self.reconnect, name="moonraker.connect", daemon=True
         ).start()
@@ -150,7 +149,7 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
             )
             return False
 
-        # The token GET can outlast wb_disconnect; a socket opened now outlives its owner
+        # The token GET may outlast wb_disconnect; a new socket would outlive its owner
         if self._closing:
             return False
         _url = f"ws://{self._host}:{self._port}/websocket?token={_oneshot_token}"
@@ -180,7 +179,7 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
         return True
 
     def wb_disconnect(self) -> None:
-        """Stop the timers and the websocket thread before the widget tree is destroyed"""
+        """Stop the timers and websocket thread before the widget tree is destroyed."""
         self._closing = True
         self.query_klippy_status_timer.stopTimer()
         if self._retry_timer is not None:
@@ -190,7 +189,7 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
             self._connect_lock.release()
         if self._wst is not None and self.ws is not None:
             self.ws.keep_running = False
-            # ws.close() frees the fd under the dispatcher's epoll (it sleeps ping_timeout); SHUT_RD wakes it
+            # close() frees the fd under the dispatcher's epoll sleep; SHUT_RD wakes it
             _raw = getattr(self.ws.sock, "sock", None)
             try:
                 if _raw is not None:
@@ -204,18 +203,14 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
             logger.info("Websocket closed")
 
     def on_error(self, *args) -> None:
-        """Websocket error callback"""
+        """Log a websocket error."""
         # First argument is ws second is error message
         _error = args[1] if len(args) == 2 else args[0]
         # Raising callbacks land here with the socket open; real drops end in on_close.
         logger.error("Websocket error: %s", _error)
 
     def on_close(self, *args) -> None:
-        """Websocket on close callback
-
-        Raises:
-            TypeError: When websocket Events cannot be sent because QApplication.instance `is` None
-        """
+        """Handle a websocket close; raise TypeError without a QApplication."""
         # First argument is ws, second is close status code, third is close message
         if self.ws is None:
             return
@@ -263,11 +258,7 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
         self.query_server_info_signal.emit()
 
     def on_open(self, *args) -> None:
-        """Websocket on open callback
-
-        Raises:
-            TypeError: When QApplication.instance `is` None
-        """
+        """Handle a websocket open; raise TypeError without a QApplication."""
         _ws = args[0] if len(args) == 1 else None
         if self._closing:
             return
@@ -290,11 +281,7 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
         logger.info("Connection to websocket achieved on %s", _ws)
 
     def on_message(self, *args) -> None:
-        """Websocket on message callback
-
-        Raises:
-            TypeError: Raised when events cannot be sent because QApplication.instance is None
-        """
+        """Handle a websocket message; raise TypeError without a QApplication."""
         if self._closing:
             return
         _message = (
@@ -330,7 +317,7 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
                     # Poll repeats the state; consumers act on transitions only
                     self._klippy_state = _klippy_state
                     if _klippy_state == "ready":
-                        self.api.update_status()  # Request update status immediately after klippy ready DEVDEBT
+                        self.api.update_status()
                     self.klippy_state_signal.emit(_klippy_state)
                 # After klippy_state_signal so listeners already hold the new state
                 self.klippy_connected_signal.emit(
@@ -363,7 +350,7 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
                     )
         elif "method" in response:
             method = response["method"]
-            # Ready while still polling: query now, as KlipperScreen's _klippy_ready does
+            # Ready mid-poll: query now, as KlipperScreen's _klippy_ready does
             ready_mid_poll = (
                 method == "notify_klippy_ready"
                 and self.query_klippy_status_timer.running
@@ -408,19 +395,11 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
     def send_request(
         self, method: str, params: dict | None = None, callback=None
     ) -> bool:
-        """Send a request over the websocket
+        """Send a request; on False it was not sent and *callback* never runs.
 
-        Args:
-            method (str): Websocket method name
-            params (dict, optional): parameters for the websocket method. Defaults to None.
-            callback (callable, optional): Called once on the GUI thread with
-            ``response["result"]``, or with ``{"error": {"code": int, "message": str}}``
-            on a JSON-RPC error or a disconnect (code -1); check for ``"error"``
-            before reading the result. If None, the response is routed as a
-            ``WebSocketMessageReceived`` event to the parent widget. Defaults to None.
-        Returns:
-            bool: True if sent; the callback then runs exactly once. False if not
-            sent; the callback never runs, so the caller handles the failure.
+        *callback* runs once on the GUI thread with ``response["result"]``, or with
+        ``{"error": {"code": int, "message": str}}`` on an RPC error or a disconnect
+        (code -1). With no callback the reply is posted as WebSocketMessageReceived.
         """
         if params is None:
             params = {}
@@ -544,7 +523,7 @@ class MoonAPI(QtCore.QObject):
 
     @QtCore.pyqtSlot(name="stop_print")
     def cancel_print(self, callback=None):
-        """Cancel the print job; the reply comes once the CANCEL_PRINT macro has returned."""
+        """Cancel the print; the reply comes once CANCEL_PRINT has returned."""
         return self._ws.send_request(method="printer.print.cancel", callback=callback)
 
     def machine_shutdown(self):
@@ -569,12 +548,7 @@ class MoonAPI(QtCore.QObject):
 
     @QtCore.pyqtSlot(name="firmware_restart")
     def firmware_restart(self):
-        """`POST MoonrakerAPI` /printer/firmware_restart
-        Firmware restart to Klipper
-
-        Returns:
-            str: Returns an 'ok' from Moonraker
-        """
+        """Restart the Klipper firmware (printer.firmware_restart)."""
         return self._ws.send_request(method="printer.firmware_restart")
 
     def stop_service(self, service):
@@ -673,16 +647,7 @@ class MoonAPI(QtCore.QObject):
 
     @QtCore.pyqtSlot(str, str, name="api-file_download")
     def download_file(self, root: str, filename: str):
-        """Retrieves file *filename* at root *root*, the filename must include the relative path if
-        it is not in the root folder
-
-        Args:
-            root (str): root directory where the file lies
-            filename (str): file to download
-
-        Returns:
-            _type_: _description_
-        """
+        """Download *filename* from *root*; *filename* includes any subdirectory."""
         if not isinstance(filename, str) or not isinstance(root, str):
             return False
 
@@ -779,7 +744,7 @@ class MoonAPI(QtCore.QObject):
         return self._ws.send_request(method="server.announcements.feeds")
 
     def post_announcement_feed(self, announcement_name: str):
-        """Post annoucement feeds"""
+        """Post announcement feeds"""
         if isinstance(announcement_name, str) is False or announcement_name is None:
             return False
         return self._ws.send_request(
@@ -801,7 +766,7 @@ class MoonAPI(QtCore.QObject):
         return self._ws.send_request(method="server.webcams.list")
 
     def get_webcam_info(self, uid: str):
-        """Get webcamera information"""
+        """Get webcam information"""
         if isinstance(uid, str) is False or uid is None:
             return False
         return self._ws.send_request(
@@ -809,7 +774,7 @@ class MoonAPI(QtCore.QObject):
         )
 
     def add_update_webcam(self, cam_name: str, snapshot_url: str, stream_url: str):
-        """Add or update webcamera"""
+        """Add or update a webcam"""
         if (
             isinstance(cam_name, str) is False
             or isinstance(snapshot_url, str) is False
@@ -829,7 +794,7 @@ class MoonAPI(QtCore.QObject):
         )
 
     def delete_webcam(self, uid: str):
-        """Delete webcamera"""
+        """Delete a webcam"""
         if isinstance(uid, str) is False or uid is None:
             return False
         return self._ws.send_request(
@@ -837,7 +802,7 @@ class MoonAPI(QtCore.QObject):
         )
 
     def test_webcam(self, uid: str):
-        """Test webcamera connection"""
+        """Test a webcam connection"""
         if isinstance(uid, str) is False or uid is None:
             return False
         return self._ws.send_request(method="server.webcams.test", params={"uid": uid})
@@ -937,8 +902,6 @@ class MoonAPI(QtCore.QObject):
         """Request delete job history"""
         raise NotImplementedError
 
-    #   ---------------------------------AMU----------------------------------
-
     def spoolman_proxy(
         self,
         request_method: str,
@@ -979,7 +942,7 @@ class MoonAPI(QtCore.QObject):
         )
 
     def set_spool_id(self, spool_id: int | None, callback=None) -> bool:
-        """Set the active spool ID (server.spoolman.post_spool_id). Pass None to unset."""
+        """Set the active spool ID (server.spoolman.post_spool_id); None unsets it."""
         return self._ws.send_request(
             method="server.spoolman.post_spool_id",
             params={"spool_id": spool_id},

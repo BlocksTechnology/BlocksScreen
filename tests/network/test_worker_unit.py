@@ -1,15 +1,7 @@
 """Unit tests for BlocksScreen.lib.network.worker.NetworkManagerWorker.
 
-All D-Bus modules are mocked via conftest.py: these tests run
-without NetworkManager or a system bus.
-
-Architecture: Tests target the sdbus_async worker API.
-Async coroutines are tested directly via ``pytest-asyncio``: NO daemon
-thread, NO ``_run_sync``, NO ``run_coroutine_threadsafe``.
-
-The ``_make_worker`` helper bypasses ``__init__`` so the asyncio daemon
-thread is never started; each ``@pytest.mark.asyncio`` test drives the
-coroutine on the test's own event loop.
+D-Bus is mocked in conftest.py. ``_make_worker`` bypasses ``__init__`` so no
+thread starts; each asyncio test drives coroutines on its own event loop.
 """
 
 import asyncio
@@ -34,7 +26,6 @@ from BlocksScreen.lib.network.models import (
 )
 from BlocksScreen.lib.network.worker import NetworkManagerWorker
 
-# Import conftest helpers
 from tests.network.conftest import AsyncProxyMock, _ProxyFactory, _run
 
 
@@ -55,12 +46,7 @@ class _PropSeq:
 
 
 def _make_worker(qapp, *, running=True, with_wifi=True, with_wired=False):
-    """Create a NetworkManagerWorker WITHOUT starting the asyncio thread.
-
-    Bypasses ``__init__`` entirely so no ``threading.Thread`` is created
-    and no D-Bus connection is opened.  Sets up a minimal internal state
-    suitable for testing individual async methods with ``pytest-asyncio``.
-    """
+    """Create a NetworkManagerWorker without its asyncio thread or D-Bus link."""
     with patch.object(
         NetworkManagerWorker, "__init__", lambda self: QObject.__init__(self)
     ):
