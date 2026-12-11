@@ -1,17 +1,4 @@
-"""tests/network/conftest.py: shared fixtures for network tests.
-
-Mocks the D-Bus modules (sdbus, sdbus_async) BEFORE any network package
-import so that tests run without NetworkManager or a system bus.
-
-Provides ``AsyncProxyMock``: a mock for sdbus_async D-Bus proxies where
-property access returns awaitables (matching the real sdbus_async
-protocol) and method access returns ``AsyncMock`` callables.
-
-Widget stub modules export **real Qt base classes** (not ``MagicMock``)
-so that class inheritance in networkWindow.py works at import time.
-(``class IPAddressLineEdit(BlocksCustomLinEdit)`` requires a real type
-as its base: ``MagicMock`` triggers ``TypeError: metaclass conflict``.)
-"""
+"""Shared network test fixtures; sdbus is mocked before any network package import."""
 
 import asyncio
 import enum
@@ -72,24 +59,20 @@ _mock_dbus_nm.ConnectionStateReason = _ConnectionStateReason
 
 sys.modules["sdbus"] = _mock_sdbus
 
-# sdbus_block (legacy: kept for any residual imports)
+# sdbus_block is mocked too in case any module still imports it.
 _mock_sdbus_block = MagicMock()
 _mock_sdbus_block.networkmanager = _mock_dbus_nm
 sys.modules["sdbus_block"] = _mock_sdbus_block
 sys.modules["sdbus_block.networkmanager"] = _mock_dbus_nm
 
-# sdbus_async (current worker import target)
 _mock_sdbus_async = MagicMock()
 _mock_sdbus_async.networkmanager = _mock_dbus_nm
 sys.modules["sdbus_async"] = _mock_sdbus_async
 sys.modules["sdbus_async.networkmanager"] = _mock_dbus_nm
 
 
-# Widget stub modules: REAL Qt base classes (not MagicMock)
-# networkWindow.py subclasses imported widgets:
-#     class IPAddressLineEdit(BlocksCustomLinEdit): ...
-# A MagicMock cannot be used as a class base: it triggers a TypeError.
-# We create lightweight stub modules whose exports are real Qt types.
+# networkWindow.py subclasses these widgets and a MagicMock base raises TypeError,
+# so the stub modules export real Qt types.
 
 
 def _make_stub_module(name: str, attrs: dict) -> types.ModuleType:
@@ -202,7 +185,7 @@ class _NetworkWidgetbuttonsStub(QtWidgets.QWidget):
 
 
 class _BlocksCustomCheckButtonStub(QtWidgets.QCheckBox):
-    """BlocksCustomCheckButton stand-in — adds setFlat() used in _setup_ui."""
+    """BlocksCustomCheckButton stand-in with the setFlat() that _setup_ui calls."""
 
     def setFlat(self, v: bool) -> None:
         pass
@@ -290,17 +273,14 @@ for _mod_name, _attrs in _STUB_MODULES.items():
     sys.modules["BlocksScreen." + _mod_name] = _stub
 
 
-# Mock lib.qrcode_gen (short path only): networkWindow.py imports it as
-# ``from lib.qrcode_gen import generate_wifi_qrcode``.  The BlocksScreen.*
-# path is intentionally NOT registered here so test_qrcode_gen_unit.py can
-# still import the real module via ``BlocksScreen.lib.qrcode_gen``.
+# Short path only: networkWindow.py imports lib.qrcode_gen, while
+# test_qrcode_gen_unit.py needs the real BlocksScreen.lib.qrcode_gen.
 _mock_qrcode_mod = _make_stub_module(
     "lib.qrcode_gen", {"generate_wifi_qrcode": MagicMock(return_value=None)}
 )
 sys.modules["lib.qrcode_gen"] = _mock_qrcode_mod
 
-# Mock configfile - used by worker.py for hotspot config persistence.
-# Tests must not read/write real config files.
+# worker.py persists the hotspot config; tests must not touch real config files.
 _mock_cfg_instance = MagicMock()
 _mock_cfg_instance.has_section.return_value = False
 _mock_cfg_instance.get.return_value = ""
@@ -323,9 +303,6 @@ from BlocksScreen.lib.network.models import (  # noqa: E402
 
 # Alias so ``from lib.network import ...`` works.
 sys.modules["lib.network"] = sys.modules["BlocksScreen.lib.network"]
-
-
-# AsyncProxyMock: sdbus_async D-Bus proxy mock
 
 
 class _AwaitableProp:
@@ -428,7 +405,6 @@ def _run(coro):
         loop.close()
 
 
-# QApplication singleton
 @pytest.fixture(scope="session")
 def qapp():
     """Session-scoped QApplication: created once for all tests."""
@@ -436,9 +412,6 @@ def qapp():
     if app is None:
         app = QtWidgets.QApplication([])
     yield app
-
-
-# Model factories (updated for NetworkStatus enum + slots dataclasses)
 
 
 @pytest.fixture
@@ -525,15 +498,8 @@ def preserve_labels():
     _STATUS_LABELS.update(original)
 
 
-# NetworkControlWindow fixture (``win``)
-
-
 class _ToggleButtonStub(QtCore.QObject):
-    """Lightweight stand-in for the toggle button.
-
-    Supports ``QSignalBlocker`` (real QObject) and provides the
-    ``State.ON`` / ``State.OFF`` constants that production code reads.
-    """
+    """Toggle button stub: a real QObject (QSignalBlocker) with State.ON/OFF."""
 
     class State:
         ON = True
@@ -546,11 +512,7 @@ class _ToggleButtonStub(QtCore.QObject):
 
 @pytest.fixture
 def win(qapp):
-    """Return ``(window, mock_nm)`` with all external deps mocked.
-
-    ``window`` is a real ``NetworkControlWindow`` instance.
-    ``mock_nm`` is the mock ``NetworkManager`` instance injected into it.
-    """
+    """Return ``(window, mock_nm)`` with every external dependency mocked."""
     import traceback
     from unittest.mock import MagicMock, patch
 
@@ -565,7 +527,7 @@ def win(qapp):
     try:
         from BlocksScreen.lib.panels.networkWindow import NetworkControlWindow
 
-        # Create instance: init QStackedWidget C++ backend only
+        # Skip the real __init__; only the QStackedWidget base is initialized.
         def _stub_init(self, *_a, **_kw):
             QtWidgets.QStackedWidget.__init__(self)
 
@@ -588,18 +550,15 @@ def win(qapp):
         window._cached_scan_networks = []
         window._last_state_summary = None
 
-        # Refactored list-cache instance variables
         window._item_cache = {}
         window._separator_item = None
         window._hidden_network_item = None
 
-        # Internal stubs
         window._popup = MagicMock()
         _load_timer = QtCore.QTimer()
         _load_timer.setSingleShot(True)
         window._load_timer = _load_timer
 
-        # Widget stubs (QLabel / QWidget / QFrame / QComboBox)
         window.loadingwidget = QtWidgets.QWidget(parent)
         window.loadingwidget.setVisible(False)
 
@@ -620,7 +579,6 @@ def win(qapp):
         window.netlist_vlans_combo = QtWidgets.QComboBox(parent)
         window.netlist_vlans_combo.setVisible(False)
 
-        # Hotspot input fields
         window.hotspot_name_input_field = QtWidgets.QLineEdit(parent)
         window.hotspot_password_input_field = QtWidgets.QLineEdit(parent)
 
@@ -639,7 +597,6 @@ def win(qapp):
         window.vlan_dns1_field = QtWidgets.QLineEdit(parent)
         window.vlan_dns2_field = QtWidgets.QLineEdit(parent)
 
-        # Toggle-capable button stubs
         for attr in ("wifi_button", "hotspot_button", "ethernet_button"):
             btn = QtWidgets.QPushButton(parent)
             btn.toggle_button = _ToggleButtonStub(btn)
@@ -647,7 +604,6 @@ def win(qapp):
             setattr(window, attr, btn)
         window.ethernet_button.setVisible(False)
 
-        # Pages for QStackedWidget
         window.main_network_page = QtWidgets.QWidget()
         window.network_list_page = QtWidgets.QWidget()
         window.addWidget(window.main_network_page)
@@ -665,7 +621,7 @@ def win(qapp):
         window._right_arrow_icon = QtGui.QPixmap()
         window._hiden_network_icon = QtGui.QPixmap()
 
-        # Missing instance variables (from _init_instance_variables)
+        # Attributes that _init_instance_variables would set
         window._initial_priority = ConnectionPriority.MEDIUM
         window._initial_password = ""
         window._password_ssid = ""
@@ -692,7 +648,6 @@ def win(qapp):
             window.addWidget(page)
             setattr(window, page_attr, page)
 
-        # Saved-connection page widgets
         window.saved_connection_network_name = QtWidgets.QLabel(parent)
         window.snd_name = QtWidgets.QLabel(parent)
         window.saved_connection_change_password_field = QtWidgets.QLineEdit(parent)
@@ -704,14 +659,12 @@ def win(qapp):
         window.sn_info = QtWidgets.QLabel(parent)
         window.frame = QtWidgets.QFrame(parent)
 
-        # Add-network page widgets
         window.frame_2 = QtWidgets.QFrame(parent)
         window.add_network_network_label = QtWidgets.QLabel(parent)
         window.add_network_password_field = QtWidgets.QLineEdit(parent)
         window.add_network_validation_button = QtWidgets.QPushButton(parent)
         window.add_network_validation_button.setEnabled(True)
 
-        # Priority radio buttons + button group
         window.high_priority_btn = QtWidgets.QRadioButton(parent)
         window.med_priority_btn = QtWidgets.QRadioButton(parent)
         window.low_priority_btn = QtWidgets.QRadioButton(parent)
@@ -721,11 +674,9 @@ def win(qapp):
         window.priority_btn_group.addButton(window.med_priority_btn)
         window.priority_btn_group.addButton(window.low_priority_btn)
 
-        # Hidden-network page widgets
         window.hidden_network_ssid_field = QtWidgets.QLineEdit(parent)
         window.hidden_network_password_field = QtWidgets.QLineEdit(parent)
 
-        # Wi-Fi static IP page widgets
         window.wifi_sip_title = QtWidgets.QLabel(parent)
         for _f in (
             "wifi_sip_ip_field",

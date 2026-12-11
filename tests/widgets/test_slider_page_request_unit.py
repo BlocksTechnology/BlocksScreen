@@ -1,15 +1,8 @@
 """on_slidePage_request must set the slider's range before its position.
 
-Regression coverage for: pressing a control (e.g. Fan, range 0-100) right
-after adjusting Speed (range 10-300) during printing showed the wrong
-value, because the position was applied while the slider still held the
-previous control's range and got clamped.
-
-Uses the real ``SliderPage``/``QSlider`` (this is a Qt range-clamping bug,
-not something a stub could reproduce) with the tab classes' unbound
-``on_slidePage_request`` called against a minimal stand-in ``self`` --
-constructing a full ``PrintTab``/``ControlTab`` pulls in unrelated heavy
-UI dependencies (fonts, generated Ui_* files) that this test doesn't need.
+Otherwise the position is clamped to the previous control's range (e.g. Fan 0-100
+after Speed 10-300). Uses the real SliderPage with the tabs' unbound method on a
+minimal ``self``, since a full PrintTab/ControlTab pulls in heavy UI deps.
 """
 
 import sys
@@ -31,11 +24,8 @@ sys.modules["lib.printer"].Printer = MagicMock
 # QPushButton stand-in the widgets conftest installs for other tests.
 sys.modules.pop("lib.utils.icon_button", None)
 
-# tests/panels/conftest.py permanently stubs these as MagicMock/empty-package
-# stand-ins in sys.modules at collection time; when that directory collects
-# first, the stubs outlive it for the rest of the session. Evict them so the
-# real classes -- and controlTab's real lib.ui.controlStackedWidget_ui import
-# -- resolve here instead of hitting the empty stub package.
+# tests/panels/conftest.py stubs these for the whole session; evict them so
+# the real classes and controlTab's real Ui import resolve here.
 sys.modules.pop("lib.panels.printTab", None)
 sys.modules.pop("lib.panels.controlTab", None)
 sys.modules.pop("lib.ui", None)
@@ -63,8 +53,8 @@ class TestOnSlidePageRequestRangeOrdering:
     def test_position_not_clamped_by_stale_range(self, slider_stub, tab_class):
         # Fan slider opened first: range 0-100.
         tab_class.on_slidePage_request(slider_stub, "Fan", 100, lambda v: None, 0, 100)
-        # Speed slider opened next: range 10-300, value 150 (outside the
-        # stale 0-100 range that must no longer be in effect).
+        # Speed slider opened next: range 10-300, value 150, outside the old
+        # 0-100 range.
         tab_class.on_slidePage_request(
             slider_stub, "Speed", 150, lambda v: None, 10, 300
         )

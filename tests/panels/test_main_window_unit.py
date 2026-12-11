@@ -655,7 +655,7 @@ def test_update_overlay_before_first_show_waits_for_window() -> None:
 
 @pytest.mark.parametrize("state", ["ready", "shutdown", "disconnected"])
 def test_notify_klippy_reaches_klippy_status(state) -> None:
-    # Old route rebound api_reference to a str, so [0] gave "n": _handle_n_message
+    # api_reference must stay a list; as a str, [0] dispatched to _handle_n_message
     win = SimpleNamespace(klippy_status=MagicMock())
     win._handle_notify_klippy_message = MethodType(
         MainWindow._handle_notify_klippy_message, win
@@ -718,7 +718,7 @@ def test_forget_pages_collapses_back_to_the_same_page() -> None:
     [("machine.update.status", True), ("machine.update.refresh", False)],
 )
 def test_only_status_reply_emits(method, emits) -> None:
-    # Pins the old ("status" or "refresh") behaviour, which never matched refresh
+    # Pins current behavior: only the status reply emits; refresh never matches
     win = SimpleNamespace(on_update_message=MagicMock())
     MainWindow._handle_machine_message(win, method, {"version_info": {}}, None)
     assert win.on_update_message.emit.called is emits

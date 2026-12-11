@@ -1,8 +1,4 @@
-"""Unit tests for CustomQwertyKeyboard (keyboardPage.py).
-
-Tests cover layout switching, value insertion, signal emission,
-the dedicated dot button, and layout array length invariants.
-"""
+"""Unit tests for CustomQwertyKeyboard (keyboardPage.py)."""
 
 import sys
 import types

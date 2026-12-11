@@ -41,7 +41,7 @@ class RepeatedTimer:
                 logger.exception("RepeatedTimer %s callback raised", self.name)
 
     def startTimer(self) -> None:
-        """Start timer"""
+        """Start the timer."""
         with self._lock:
             if self.running:
                 return
@@ -59,7 +59,7 @@ class RepeatedTimer:
             self.running = True
 
     def stopTimer(self) -> None:
-        """Stop timer"""
+        """Stop the timer."""
         with self._lock:
             if self._timer is None or not self.running:
                 return

@@ -159,9 +159,8 @@ bs_heal_moonraker_conf() {
     return 1
 }
 
-# Point Moonraker at a locally-provisioned Spoolman so the UI's spoolman_proxy
-# works. Idempotent; only acts when Spoolman is installed and [spoolman] is
-# absent. Returns 0 only on change, so the caller restarts moonraker.
+# Point Moonraker at a local Spoolman when installed and [spoolman] is absent.
+# Idempotent; returns 0 only on change, so the caller restarts moonraker.
 bs_ensure_spoolman_moonraker() {
     local conf="$1" tag="${2:-bs-common}"
     [ -f "$conf" ] || return 1
@@ -524,7 +523,7 @@ bs_install_unit() {
     return 0
 }
 
-# Sync repo unit files → /etc/systemd/system, reload on change, ensure X.Org is
+# Sync repo unit files to /etc/systemd/system, reload on change, ensure X.Org is
 # enabled+running. Idempotent. $1 = repo scripts dir, $2 = log tag.
 bs_sync_service_files() {
     local src_dir="$1" tag="${2:-bs-common}" unit
@@ -536,7 +535,7 @@ bs_sync_service_files() {
     done
     if [ "$BS_UNITS_CHANGED" = 1 ]; then
         sudo systemctl daemon-reload || true
-        # reenable to refresh the WantedBy symlink (e.g. multi-user → sysinit target)
+        # reenable refreshes the WantedBy symlink (e.g. multi-user to sysinit target).
         [ -f "$dir"/BlocksScreen-splash-holder.service ] &&
             sudo systemctl reenable BlocksScreen-splash-holder.service 2>/dev/null || true
     fi

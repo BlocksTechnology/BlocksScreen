@@ -150,7 +150,7 @@ class Printer(QtCore.QObject):
 
     @property
     def uses_true_zero_offset(self) -> bool:
-        """Return True if the active probe uses true-zero offset (no persistent z-offset needed)."""
+        """Return True if the active probe uses a true-zero offset, not a saved one."""
         return self.force_true_zero_offset or bool(
             self._TRUE_ZERO_PROBES & set(self.available_objects)
         )
@@ -189,7 +189,7 @@ class Printer(QtCore.QObject):
     def __inject_callback(
         self, object_type: str, callback: typing.Callable[[dict, str], None]
     ) -> None:
-        """Internal: insert a validated callback into the dispatch table."""
+        """Insert a validated callback into the dispatch table."""
         if not object_type or not callable(callback):
             logger.warning(
                 "register_callback: invalid args object_type=%r callable=%s",
@@ -202,25 +202,17 @@ class Printer(QtCore.QObject):
     def register_callback(
         self, object_type: str, callback: typing.Callable[[dict, str], None]
     ) -> None:
-        """Register an external callback for a Moonraker object type.
+        """Call ``callback(values, name)`` directly on each update of *object_type*.
 
-        When Moonraker sends an update for ``object_type``, ``callback(values, name)``
-        is called directly — no intermediate signal required.
-
-        Args:
-            object_type: Moonraker object key, e.g. ``"mmu"`` or ``"filament_switch_sensor"``.
-            callback: Callable with signature ``(values: dict, name: str) -> None``.
+        *object_type* is a Moonraker object key, such as ``"mmu"``.
         """
         self.__inject_callback(object_type, callback)
 
     @QtCore.pyqtSlot(str, name="on_klippy_status")
     def on_klippy_status(self, state: str):
-        """Handles klippy update status
-
-        States include `"startup", "error", "ready", "shutdown", "disconnect"`
-        """
+        """Handle a Klippy state: startup, error, ready, shutdown or disconnect."""
         if state.lower() == "ready":
-            self.request_available_objects_signal.emit()  # request available objects
+            self.request_available_objects_signal.emit()
             # Klipper replies in request order: heater state before print_stats.
             _query_request: dict = {
                 "extruder": ["target", "power"],
@@ -241,21 +233,12 @@ class Printer(QtCore.QObject):
 
     @QtCore.pyqtSlot(list, name="on_object_list")
     def on_object_list(self, object_list: list):
-        """Handle receiving Printer object list"""
+        """Handle the received printer object list."""
         self.available_objects = dict.fromkeys(object_list, None)
         self.request_object_subscription_signal[dict].emit(self.available_objects)
 
     def has_config_keyword(self, section: str) -> bool:
-        """Check if a section exists on the printers available object configurations
-
-            **`Does not accept prefixes`**
-
-        Args:
-            section (str): Name of the section to check its existence
-
-        Returns:
-            bool: Whether or not a configuration exists for the specified section
-        """
+        """Return whether config *section* exists; prefixes are not accepted."""
         if not section:
             return False
         _printer_config = self.configfile.get("config", None)
@@ -264,17 +247,7 @@ class Printer(QtCore.QObject):
         return bool(section in _printer_config)
 
     def fetch_config_by_keyword(self, section: str) -> list:
-        """Retrieve a section or sections from the printers configfile
-        with prefix or with full section name
-
-        Args:
-            section (str): Name of the section
-            name (str, optional): Name of the section object. Defaults to "".
-
-        Returns:
-            list: The entire section with the section as key or None if
-                            nothing is found
-        """
+        """Return the config sections named *section* or prefixed by it."""
         if not self.configfile or not section:
             return []
         _printer_config = self.configfile.get("config")
@@ -285,20 +258,9 @@ class Printer(QtCore.QObject):
             for key in _printer_config
             if key.startswith(str(section + " ")) or key == section
         ]
-        # Iterates over every key and checks if it starts
-        # with the prefix -> Complexity O(n*s)
-        # Simple but becomes costly for large n values
-        # since the dictionary is not exactly big, it should be ok
 
     def get_config(self, section_name: str) -> dict:
-        """Gets a printer config section, does not accept prefixes
-
-        Args:
-            section_name (str): Name of the printer object
-
-        Returns:
-            dict: The config dictionary of the printer object
-        """
+        """Return config section *section_name*; prefixes are not accepted."""
         if not section_name:
             return {}
         if not self.has_config_keyword(section_name):
@@ -309,17 +271,7 @@ class Printer(QtCore.QObject):
     def search_config_list(
         self, search_list: list[str], _objects: list | None = None
     ) -> list:
-        """
-        Search a list of printer objects recursively
-
-        Args:
-                search_list (list): A list of objects to search for.
-                _objects (list, optional): Internal list, should not be directly set or modified.
-        ---
-
-        Returns:
-            list: A list containing the found objects with their configuration
-        """
+        """Return the configs of the objects in *search_list*, searched recursively."""
         if not _objects:
             _objects = []
         if not search_list:
@@ -331,13 +283,7 @@ class Printer(QtCore.QObject):
     @QtCore.pyqtSlot(str, "PyQt_PyObject", name="on_subscribe_config")
     @QtCore.pyqtSlot(list, "PyQt_PyObject", name="on_subscribe_config")
     def on_subscribe_config(self, section: str | list, callback) -> None:
-        """Slot that manages object config subscriptions
-
-        Args:
-            section (str | list): Config section to subscribe to
-            callback (function): Callback method that is executed signaled after
-
-        """
+        """Subscribe *callback* to config *section*, a name or a list of names."""
         if not self.configfile.get("config"):
             return
         if not section or not callable(callback):
@@ -366,7 +312,7 @@ class Printer(QtCore.QObject):
 
     @QtCore.pyqtSlot(list, name="on_object_report_received")
     def on_object_report_received(self, report: list) -> None:
-        """Handles generic object updates, emits callback on specific names"""
+        """Handle generic object updates and run each name's registered callback."""
         if not report or len(report) <= 1:
             return
         if not isinstance(report[0], dict):
@@ -375,7 +321,6 @@ class Printer(QtCore.QObject):
         for name, value in _objects_updated_dict.items():
             self._check_callback(name, value)
 
-    ####################*# Callbacks #*#####################
     @QtCore.pyqtSlot(list, name="_gcode_response")
     def _gcode_response(self, report: list) -> None:
         self.gcode_response.emit(report)
@@ -384,13 +329,7 @@ class Printer(QtCore.QObject):
         self.on_printcore_update.emit(value)
 
     def _webhooks_object_updated(self, value: dict, name: str = "webhooks") -> None:
-        """Sends an event type according to the received state
-            from webhooks object
-
-        Args:
-            value (dict): _description_
-            name (str, optional): _description_. Defaults to "".
-        """
+        """Emit the event matching the state reported by the webhooks object."""
         if "state" in value or "state_message" in value:
             self._webhooks_state = value.get("state", self._webhooks_state)
             self._webhooks_state_message = value.get(
@@ -434,7 +373,7 @@ class Printer(QtCore.QObject):
         if "filament" in value:
             self.mmu_update[str, str].emit(
                 "filament", value["filament"]
-            )  # THIS IS EXTRUDER SENSOR ONLY
+            )  # Extruder sensor only
 
         if "gate" in value:
             self.mmu_update[str, int].emit("gate", value["gate"])
@@ -447,8 +386,6 @@ class Printer(QtCore.QObject):
 
         if "flowguard" in value:
             self.flowguard_update[str, dict].emit("flowguard", value["flowguard"])
-
-        # i only putted the most relevant ones, there are some other parameters that can be added later if needed
 
     def _gcode_move_object_updated(self, value: dict, name: str = "gcode_move") -> None:
         if "speed_factor" in value:
@@ -559,7 +496,7 @@ class Printer(QtCore.QObject):
             self.heater_bed_update.emit(heater_name, "power", value["power"])
 
     def _fan_speed(self, section: str, speed: float) -> float:
-        """Requested speed (0-1): Klipper reports it multiplied by the fan's max_power."""
+        """Return the requested speed (0-1); Klipper reports it scaled by max_power."""
         settings = self.configfile.get("settings", {}).get(section.lower(), {})
         max_power = float(settings.get("max_power") or 1.0)
         return min(1.0, float(speed) / max_power)
@@ -593,10 +530,8 @@ class Printer(QtCore.QObject):
             self.fan_update[str, str, int].emit(object_name, "rpm", value.get("rpm"))
 
     def _heater_fan_object_updated(self, value: dict, fan_name: str = "") -> None:
-        # Associated with a heater, on when heater is active
-        # Parameters same as a normal fan
+        # Fan tied to a heater, on while it is active; same fields as a plain fan.
         _names = ["heater_fan", fan_name]
-        # object_name = " ".join(_names)
 
     def _z_tilt_object_updated(self, value: dict, name: str = "") -> None:
         if value.get("applied"):
@@ -782,11 +717,10 @@ class Printer(QtCore.QObject):
             self.output_pin_update.emit(output_pin_name, "value", values["value"])
 
     def _bed_mesh_object_updated(self, values: dict, name: str = "bed_mesh") -> None:
-        # TODO
         pass
 
     def _gcode_macro_object_updated(self, values: dict, gcode_macro_name: str) -> None:
-        # * values argument can come with many different types for this macro so handle them in another place
+        # This macro's values can have many types; consumers interpret them.
 
         self.gcode_macro_update.emit(gcode_macro_name, values)
 
@@ -797,18 +731,15 @@ class Printer(QtCore.QObject):
         if "config" in values:
             self.printer_config.emit(values["config"])
         if "settings" in values:
-            # TODO
             ...
         if "save_config_pending" in values:
             self.save_config_pending.emit()
         if "save_config_pending_items" in values:
-            # TODO
             ...
         if "warnings" in values:
-            # TODO
             ...
 
-        self.configfile_update.emit(values)  # Signal config update
+        self.configfile_update.emit(values)
 
     def _gcode_object_updated(self, values: dict, name: str = "gcode_object") -> None:
         if not values.get("commands"):
@@ -820,26 +751,21 @@ class Printer(QtCore.QObject):
     def _manual_probe_object_updated(self, values: dict, name: str) -> None:
         self.manual_probe_update[dict].emit(values)
 
-    def _probe_object_updated(self, values: dict, name: str) -> None:
-        # TODO
-        ...
+    def _probe_object_updated(self, values: dict, name: str) -> None: ...
 
-    def _bltouch_object_updated(self, values: dict, name: str) -> None:
-        # TODO:
-        ...
+    def _bltouch_object_updated(self, values: dict, name: str) -> None: ...
 
     def _probe_eddy_current_object_updated(self, values: dict, name: str) -> None:
-        # TODO
         pass
 
-    def _axis_twist_compensation_object_updated(self, values: dict, name: str) -> None:
-        # TODO
-        ...
+    def _axis_twist_compensation_object_updated(
+        self, values: dict, name: str
+    ) -> None: ...
 
     def _temperature_probe_object_updated(self, values: dict, name: str) -> None:
         pass
 
-    # TODO: testing needed here idk if does work
+    # TODO: untested; verify against a printer that reports unload_filament.
     def _unload_filament_object_updated(self, values: dict, name: str) -> None:
         self.unload_filament_update[dict].emit(values)
 

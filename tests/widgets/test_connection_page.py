@@ -261,7 +261,6 @@ class TestKlippyNotify:
         assert feed.page._state == ConnectionState.KLIPPER_READY
 
     def test_disconnected_after_shutdown_keeps_reason(self, feed):
-        # Regression test for #220
         feed.webhooks("shutdown", "heater fault")
         feed.notify("disconnected")
         assert feed.page._state == ConnectionState.KLIPPER_SHUTDOWN

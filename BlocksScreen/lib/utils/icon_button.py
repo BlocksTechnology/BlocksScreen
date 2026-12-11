@@ -17,10 +17,10 @@ class IconButton(QtWidgets.QPushButton):
         self.text_color: QtGui.QColor = QtGui.QColor(255, 255, 255)
         self._show_notification: bool = False
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_AcceptTouchEvents, True)
-        self.pressed_bg_color = QtGui.QColor(223, 223, 223, 70)  # Set to solid white
+        self.pressed_bg_color = QtGui.QColor(223, 223, 223, 70)
 
     def setShowNotification(self, show: bool) -> None:
-        """Set notification dot on button"""
+        """Show or hide the notification dot."""
         if self._show_notification != show:
             self._show_notification = show
             self.update()
@@ -35,22 +35,22 @@ class IconButton(QtWidgets.QPushButton):
         return self._text
 
     def setPixmap(self, pixmap: QtGui.QPixmap) -> None:
-        """Set widget pixmap"""
+        """Set the pixmap."""
         self.icon_pixmap = pixmap
         self.repaint()
 
     def clearPixmap(self) -> None:
-        """Clear widget pixmap"""
+        """Clear the pixmap."""
         self.icon_pixmap = QtGui.QPixmap()
         self.repaint()
 
     def setText(self, text: str) -> None:
-        """Set widget text"""
+        """Set the text."""
         self._text = text
         self.update()
 
     def paintEvent(self, a0: QtGui.QPaintEvent) -> None:
-        """Re-implemented method, paint widget"""
+        """Paint the widget."""
         opt = QtWidgets.QStyleOptionButton()
         self.initStyleOption(opt)
         painter = QtWidgets.QStylePainter(self)
@@ -117,7 +117,6 @@ class IconButton(QtWidgets.QPushButton):
                     scaled_height,
                 )
             elif self.text_formatting == "bottom":
-                # adjusted_x = 0#(_icon_rect.width() - self.width() + 5.0) / 2.0
                 adjusted_rectF = QtCore.QRectF(
                     0,
                     _icon_rect.height(),
@@ -140,7 +139,7 @@ class IconButton(QtWidgets.QPushButton):
         painter.end()
 
     def _paint_notification(self, painter: QtGui.QPainter) -> None:
-        """Draw the unread-notification dot in the top-right corner"""
+        """Draw the unread-notification dot in the top-right corner."""
         dot_diameter = min(10, self.height() * 0.25)
         dot_x = self.width() - dot_diameter
         painter.setBrush(NOTIFICATION_DOT_COLOR)
@@ -148,7 +147,7 @@ class IconButton(QtWidgets.QPushButton):
         painter.drawEllipse(QtCore.QRectF(dot_x, 0, dot_diameter, dot_diameter))
 
     def setProperty(self, name: str, value: typing.Any) -> bool:
-        """Re-implemented method, set widget properties"""
+        """Set widget properties."""
         if name == "icon_pixmap":
             self.icon_pixmap = value
         elif name == "text_formatting":

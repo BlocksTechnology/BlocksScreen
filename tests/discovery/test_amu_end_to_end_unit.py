@@ -168,14 +168,12 @@ def test_amu_plug_in_end_to_end(qtbot, sock_path, machine):
         "[mcu mmu]"
     )
 
-    # 5: reboot with the AMU still plugged - same file, no question, no restart
+    # 5: reboot with the AMU still plugged; same file, no question, no restart
     plugged.append(AMU_REPORT)
     rebooted = boot()
     assert printer_cfg.read_text() == text
     assert rebooted.boot_changed is False
-    assert rebooted.pending_confirmation(
-        [sd.device_from_json(AMU_REPORT)]
-    ) == []
+    assert rebooted.pending_confirmation([sd.device_from_json(AMU_REPORT)]) == []
 
     # unplugged while off: reverted at boot, and flagged for a Klipper restart
     plugged.clear()
@@ -190,7 +188,10 @@ def test_decline_writes_nothing(qtbot, sock_path, machine):
     before = printer_cfg.read_text()
     daemon = FakeDaemon(
         sock_path,
-        [{"type": "hello", "proto": 1, "pid": 1}, {"type": "added", "device": AMU_REPORT}],
+        [
+            {"type": "hello", "proto": 1, "pid": 1},
+            {"type": "added", "device": AMU_REPORT},
+        ],
     )
     watcher = DeviceConfigWatcher(manager, client=DeviceDiscoveryClient(sock_path))
     try:

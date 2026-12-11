@@ -79,7 +79,7 @@ class WifiIconProvider:
 
     @classmethod
     def get_pixmap(cls, signal: int, is_protected: bool = False) -> QtGui.QPixmap:
-        """Get pixmap for given signal strength and protection status."""
+        """Return the pixmap for a signal strength and protection status."""
         bars = signal_to_bars(signal)
         path = cls._PATHS.get((bars, is_protected), cls._PATHS[(0, False)])
         return PixmapCache.get(path)
@@ -97,7 +97,7 @@ class IPAddressLineEdit(BlocksCustomLinEdit):
         *,
         placeholder: str = "0.0.0.0",  # nosec B104: UI placeholder text, not a socket bind
     ) -> None:
-        """Initialise the IP-address input field with regex validation and optional placeholder."""
+        """Set up the IP field with regex validation and an optional placeholder."""
         super().__init__(parent)
         self.setPlaceholderText(placeholder)
         ip_re = QtCore.QRegularExpression(r"^[\d.]*$")
@@ -113,7 +113,7 @@ class IPAddressLineEdit(BlocksCustomLinEdit):
             return False
 
     def is_valid_mask(self) -> bool:
-        """Return ``True`` when the current text is a valid subnet mask or CIDR prefix."""
+        """Return True if the text is a valid subnet mask or CIDR prefix."""
         txt = self.text().strip()
         if txt.isdigit():
             return 0 <= int(txt) <= 32
@@ -183,7 +183,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
     update_wifi_icon = QtCore.pyqtSignal(int, name="update-wifi-icon")
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
-        """Construct the stacked-widget UI, wire all signals/slots, and request initial state."""
+        """Build the UI, connect signals and request the initial state."""
         super().__init__(parent) if parent else super().__init__()
 
         self._init_instance_variables()
@@ -307,7 +307,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
 
     @pyqtSlot(NetworkState)
     def _on_network_state_changed(self, state: NetworkState) -> None:
-        """React to a NetworkState update: sync toggles, populate header and connection info."""
+        """Apply a NetworkState update: toggles, header and connection info."""
         # The poll re-emits unchanged state; log transitions only to keep logs usable.
         summary = (
             state.connectivity.name,
@@ -352,7 +352,6 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
             self._emit_status_icon(state)
             return
 
-        # Normal (not connecting) display updates.
         if state.ethernet_connected or (
             state.current_ssid
             and state.current_ip
@@ -372,7 +371,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self._sync_active_network_list_icon(state)
 
     def _pending_op_outcome(self, state: NetworkState) -> bool | None:
-        """Return the settled connected-ness of the pending operation, None while in flight."""
+        """Return the pending operation's settled connected state, or None in flight."""
         op = self._pending_operation
 
         if op == PendingOperation.WIFI_STATIC_IP:
@@ -423,7 +422,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
 
     @pyqtSlot(list)
     def _on_saved_networks_loaded(self, networks: list[SavedNetwork]) -> None:
-        """Receive saved-network data and update the priority spinbox for the active SSID."""
+        """Apply saved-network data; set the priority spinbox for the active SSID."""
         logger.debug("Loaded %d saved networks", len(networks))
 
     @pyqtSlot(ConnectionResult)
@@ -578,7 +577,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self._build_network_list_from_scan(updated)
 
     def _handle_first_run(self, state: NetworkState) -> None:
-        """Run first-time UI setup once an initial state arrives (hide loading screen, etc.)."""
+        """Run the one-time UI setup when the first state arrives."""
         self.loadingwidget.setVisible(False)
         self._is_connecting = False
         self._pending_operation = PendingOperation.NONE
@@ -648,7 +647,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
             )
 
     def _sync_ethernet_panel(self, state: NetworkState) -> None:
-        """Show/hide ethernet panel; sync toggle to connection state (carrier + connected)."""
+        """Show or hide the ethernet panel; sync its toggle to the cable state."""
         eth_btn = self.ethernet_button.toggle_button
 
         with QtCore.QSignalBlocker(eth_btn):
@@ -817,7 +816,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self._display_timeout_failure()
 
     def _settle_late_success(self, state: NetworkState) -> bool:
-        """Accept an operation that completed just as the timer fired; True if handled."""
+        """Accept an operation that finished as the timer fired; True if handled."""
         op = self._pending_operation
 
         if op == PendingOperation.HOTSPOT_ON and state.hotspot_enabled:
@@ -851,7 +850,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         return False
 
     def _display_timeout_failure(self) -> None:
-        """Show the timeout message matching the operation that failed and re-enable the UI."""
+        """Show the timeout message for the failed operation and re-enable the UI."""
         self._clear_loading()
         self._hide_all_info_elements()
         self._configure_info_box_centered()
@@ -901,7 +900,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
 
     @QtCore.pyqtSlot(object, name="stateChange")
     def _on_toggle_state(self, new_state) -> None:
-        """Route a toggle-button state change to the correct handler (Wi-Fi or hotspot)."""
+        """Route a toggle change to its handler (Wi-Fi or hotspot)."""
         sender_button = self.sender()
         wifi_btn = self.wifi_button.toggle_button
         hotspot_btn = self.hotspot_button.toggle_button
@@ -955,7 +954,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         QTimer.singleShot(500, lambda: self._nm.connect_network(_ssid_to_connect))
 
     def _handle_hotspot_toggle(self, is_on: bool) -> None:
-        """Enable or disable the hotspot; turning it on drops Wi-Fi client and the cable."""
+        """Toggle the hotspot; enabling it drops the Wi-Fi client and the cable."""
         if not is_on:
             self._target_ssid = None
             self._pending_operation = PendingOperation.HOTSPOT_OFF
@@ -1061,7 +1060,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self._nm.create_hotspot(new_name, new_password, "wpa-psk")
 
     def _show_hotspot_qr(self, ssid: str, password: str, security: str) -> None:
-        """Generate and display a WiFi QR code on the hotspot page."""
+        """Generate and show a Wi-Fi QR code on the hotspot page."""
         try:
             img = generate_wifi_qrcode(ssid, password, security)
             pixmap = QtGui.QPixmap.fromImage(img)
@@ -1074,7 +1073,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
 
     @pyqtSlot()
     def _on_ethernet_button_clicked(self) -> None:
-        """Navigate to the ethernet/VLAN settings page when the ethernet button is clicked."""
+        """Open the ethernet and VLAN settings page."""
         if (
             self.ethernet_button.toggle_button.state
             == self.ethernet_button.toggle_button.State.OFF
@@ -1141,7 +1140,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
 
     @pyqtSlot()
     def _on_wifi_static_ip_clicked(self) -> None:
-        """Navigate from saved details page to WiFi static IP page."""
+        """Go from the saved details page to the Wi-Fi static IP page."""
         ssid = self.snd_name.text()
         self.wifi_sip_title.setText(ssid)
 
@@ -1291,7 +1290,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
 
     @staticmethod
     def _item_key(item: ListItem) -> str:
-        """Unique key for a list item (SSID, or sentinel for special rows)."""
+        """Return a list item's unique key: its SSID, or a sentinel for special rows."""
         if item.not_clickable and not item.text:
             return "__separator__"
         return item.text
@@ -1353,7 +1352,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
 
     @QtCore.pyqtSlot(ListItem, name="ssid-item-clicked")
     def _on_ssid_item_clicked(self, item: ListItem) -> None:
-        """Handle a tap on an SSID list item: show the save or connect page as appropriate."""
+        """Handle a tap on an SSID item: show the save or connect page."""
         ssid = item.text
 
         if is_hidden_ssid(ssid) or ssid == "Connect to Hidden Network...":
@@ -1469,7 +1468,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self.low_priority_btn.update()
 
     def _get_selected_priority(self) -> ConnectionPriority:
-        """Return the ``ConnectionPriority`` matching the currently selected radio button."""
+        """Return the ``ConnectionPriority`` of the selected radio button."""
         checked = self.priority_btn_group.checkedButton()
         if checked is self.high_priority_btn:
             return ConnectionPriority.HIGH
@@ -1484,7 +1483,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
 
     @QtCore.pyqtSlot(name="add-network")
     def _add_network(self) -> None:
-        """Add network - non-blocking."""
+        """Add the network without blocking."""
         self.add_network_validation_button.setEnabled(False)
 
         ssid = self.add_network_network_label.text()
@@ -1577,7 +1576,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
 
     @pyqtSlot()
     def _on_hidden_network_connect(self) -> None:
-        """Connect to hidden network - non-blocking."""
+        """Connect to a hidden network without blocking."""
         ssid = self.hidden_network_ssid_field.text().strip()
         password = self.hidden_network_password_field.text()
 
@@ -1606,7 +1605,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self._nm.add_network(ssid, password)
 
     def _show_error_popup(self, message: str, timeout: int = 6000) -> None:
-        """Display *message* in an error-styled info box with an auto-dismiss *timeout* ms."""
+        """Show *message* in an error info box, dismissed after *timeout* ms."""
         self._popup.raise_()
         self._popup.new_message(
             message_type=Popup.MessageType.ERROR,
@@ -1626,7 +1625,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         )
 
     def _show_warning_popup(self, message: str, timeout: int = 5000) -> None:
-        """Display *message* in a warning-styled info box with an auto-dismiss *timeout* ms."""
+        """Show *message* in a warning info box, dismissed after *timeout* ms."""
         self._popup.raise_()
         self._popup.new_message(
             message_type=Popup.MessageType.WARNING,
@@ -1636,7 +1635,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         )
 
     def close(self) -> bool:
-        """Close and cleanup."""
+        """Close and clean up."""
         self._nm.close()
         return super().close()
 
@@ -1720,7 +1719,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         return palette
 
     def _setup_main_network_page(self) -> None:
-        """Setup the main network page."""
+        """Set up the main network page."""
         self.main_network_page = QtWidgets.QWidget()
         size_policy = QtWidgets.QSizePolicy(
             QtWidgets.QSizePolicy.Policy.Expanding,
@@ -1962,7 +1961,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self.addWidget(self.main_network_page)
 
     def _setup_network_list_page(self) -> None:
-        """Setup the network list page."""
+        """Set up the network list page."""
         self.network_list_page = QtWidgets.QWidget()
 
         main_layout = QtWidgets.QVBoxLayout(self.network_list_page)
@@ -2088,7 +2087,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self.addWidget(self.network_list_page)
 
     def _setup_add_network_page(self) -> None:
-        """Setup the add network page."""
+        """Set up the add network page."""
         self.add_network_page = QtWidgets.QWidget()
 
         main_layout = QtWidgets.QVBoxLayout(self.add_network_page)
@@ -2260,7 +2259,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self.addWidget(self.add_network_page)
 
     def _setup_saved_connection_page(self) -> None:
-        """Setup the saved connection page."""
+        """Set up the saved connection page."""
         self.saved_connection_page = QtWidgets.QWidget()
 
         main_layout = QtWidgets.QVBoxLayout(self.saved_connection_page)
@@ -2533,7 +2532,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self.addWidget(self.saved_connection_page)
 
     def _setup_saved_details_page(self) -> None:
-        """Setup the saved network details page."""
+        """Set up the saved network details page."""
         self.saved_details_page = QtWidgets.QWidget()
 
         main_layout = QtWidgets.QVBoxLayout(self.saved_details_page)
@@ -2721,7 +2720,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self.med_priority_btn.setMinimumSize(QtCore.QSize(100, 100))
         self.med_priority_btn.setMaximumSize(QtCore.QSize(100, 100))
         self.med_priority_btn.setCheckable(True)
-        self.med_priority_btn.setChecked(False)  # Don't set default checked
+        self.med_priority_btn.setChecked(False)
         self.med_priority_btn.setFlat(True)
         self.med_priority_btn.setText("Medium")
         self.med_priority_btn.setProperty("class", "back_btn")
@@ -2796,7 +2795,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self.addWidget(self.saved_details_page)
 
     def _setup_hotspot_page(self) -> None:
-        """Setup the hotspot configuration page."""
+        """Set up the hotspot configuration page."""
         self.hotspot_page = QtWidgets.QWidget()
 
         main_layout = QtWidgets.QVBoxLayout(self.hotspot_page)
@@ -2841,7 +2840,6 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         content_layout = QtWidgets.QHBoxLayout()
         content_layout.setContentsMargins(-1, 5, -1, 5)
 
-        # Left side: QR code frame
         self.frame_4 = QtWidgets.QFrame(parent=self.hotspot_page)
         frame_4_policy = QtWidgets.QSizePolicy(
             QtWidgets.QSizePolicy.Policy.Preferred,
@@ -2867,7 +2865,6 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
 
         content_layout.addWidget(self.frame_4)
 
-        # Right side: form fields frame
         self.frame_3 = QtWidgets.QFrame(parent=self.hotspot_page)
         self.frame_3.setMaximumWidth(350)
 
@@ -2962,7 +2959,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self.addWidget(self.hotspot_page)
 
     def _setup_hidden_network_page(self) -> None:
-        """Setup the hidden network page for connecting to networks with hidden SSID."""
+        """Set up the page for connecting to a hidden SSID."""
         self.hidden_network_page = QtWidgets.QWidget()
 
         main_layout = QtWidgets.QVBoxLayout(self.hidden_network_page)
@@ -3173,7 +3170,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         field_max = QtCore.QSize(500, 55)
 
         def _make_row(label_text, field):
-            """Build a labelled row widget containing *field* for the VLAN settings form."""
+            """Build a labelled row holding *field* for the VLAN form."""
             frame = BlocksCustomFrame(parent=self.vlan_page)
             frame.setMinimumSize(QtCore.QSize(0, 50))
             frame.setMaximumSize(QtCore.QSize(16777215, 50))
@@ -3291,7 +3288,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self.addWidget(self.vlan_page)
 
     def _setup_wifi_static_ip_page(self) -> None:
-        """Construct the Wi-Fi static-IP settings page widgets and add it to the stacked widget."""
+        """Build the Wi-Fi static IP page and add it to the stacked widget."""
         self.wifi_static_ip_page = QtWidgets.QWidget()
         main_layout = QtWidgets.QVBoxLayout(self.wifi_static_ip_page)
 
@@ -3337,7 +3334,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         field_max = QtCore.QSize(500, 55)
 
         def _make_row(label_text, field):
-            """Build a labelled row widget containing *field* for the static-IP settings form."""
+            """Build a labelled row holding *field* for the static IP form."""
             frame = BlocksCustomFrame(parent=self.wifi_static_ip_page)
             frame.setMinimumSize(QtCore.QSize(0, 50))
             frame.setMaximumSize(QtCore.QSize(16777215, 50))
@@ -3421,7 +3418,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self.addWidget(self.wifi_static_ip_page)
 
     def _setup_navigation_signals(self) -> None:
-        """Connect all navigation-button clicked signals to their target page indexes."""
+        """Connect the navigation buttons to their target pages."""
         self.wifi_button.clicked.connect(self._on_wifi_button_clicked)
         self.hotspot_button.clicked.connect(
             partial(self.setCurrentIndex, self.indexOf(self.hotspot_page))
@@ -3461,7 +3458,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
 
     @pyqtSlot()
     def _on_wifi_button_clicked(self) -> None:
-        """Navigate to the Wi-Fi scan page, starting or stopping scan polling as needed."""
+        """Open the Wi-Fi scan page, starting or stopping scan polling as needed."""
         if (
             self.wifi_button.toggle_button.state
             == self.wifi_button.toggle_button.State.OFF
@@ -3471,7 +3468,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self.setCurrentIndex(self.indexOf(self.network_list_page))
 
     def _setup_action_signals(self) -> None:
-        """Setup action signals."""
+        """Set up action signals."""
         self.add_network_validation_button.clicked.connect(self._add_network)
         self.snd_back.clicked.connect(
             partial(self.setCurrentIndex, self.indexOf(self.saved_connection_page))
@@ -3481,13 +3478,13 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self.network_delete_btn.clicked.connect(self._on_delete_network)
 
     def _setup_toggle_signals(self) -> None:
-        """Setup toggle button signals."""
+        """Set up toggle button signals."""
         self.wifi_button.toggle_button.stateChange.connect(self._on_toggle_state)
         self.hotspot_button.toggle_button.stateChange.connect(self._on_toggle_state)
         self.ethernet_button.toggle_button.stateChange.connect(self._on_toggle_state)
 
     def _setup_password_visibility_signals(self) -> None:
-        """Setup password visibility toggle signals."""
+        """Set up password visibility toggle signals."""
         self._setup_password_visibility_toggle(
             self.add_network_password_view,
             self.add_network_password_field,
@@ -3500,7 +3497,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
     def _setup_password_visibility_toggle(
         self, view_button: QtWidgets.QWidget, password_field: QtWidgets.QLineEdit
     ) -> None:
-        """Setup password visibility toggle for a button/field pair."""
+        """Set up the password visibility toggle for a button and field pair."""
         view_button.setCheckable(True)
 
         see_icon = PixmapCache.get(":/ui/media/btn_icons/see.svg")
@@ -3517,7 +3514,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         )
 
     def _setup_icons(self) -> None:
-        """Setup button icons."""
+        """Set up button icons."""
         self.hotspot_button.setPixmap(
             PixmapCache.get(":/network/media/btn_icons/hotspot.svg")
         )
@@ -3538,7 +3535,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         )
 
     def _setup_input_fields(self) -> None:
-        """Setup input field properties."""
+        """Set up input field properties."""
         self.add_network_password_field.setCursor(QtCore.Qt.CursorShape.BlankCursor)
         self.hotspot_name_input_field.setCursor(QtCore.Qt.CursorShape.BlankCursor)
         self.hotspot_password_input_field.setCursor(QtCore.Qt.CursorShape.BlankCursor)
@@ -3549,7 +3546,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         self.hotspot_password_input_field.setText(str(self._nm.hotspot_password))
 
     def _setup_keyboard(self) -> None:
-        """Setup the on-screen keyboard."""
+        """Set up the on-screen keyboard."""
         self._qwerty = CustomQwertyKeyboard(self)
         self.addWidget(self._qwerty)
         self._qwerty.value_selected.connect(self._on_qwerty_value_selected)
@@ -3596,7 +3593,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
             )
 
     def _setup_scrollbar_signals(self) -> None:
-        """Setup scrollbar synchronization signals."""
+        """Set up scrollbar synchronization signals."""
         self.listView.verticalScrollBar().valueChanged.connect(
             self._handle_scrollbar_change
         )
@@ -3640,7 +3637,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         field: QtWidgets.QLineEdit,
         numeric: bool = False,
     ) -> None:
-        """Show the QWERTY keyboard panel, saving the originating panel and input field."""
+        """Show the keyboard, saving the originating panel and input field."""
         self._previous_panel = panel
         self._current_field = field
         self._qwerty.setPattern("ip" if numeric else "")
@@ -3693,7 +3690,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
         super().setCurrentIndex(index)
 
     def _setup_add_network_page_state(self) -> None:
-        """Setup add network page state."""
+        """Set up the add network page state."""
         self.add_network_password_field.clear()
 
         if self._current_network_is_open:
@@ -3707,7 +3704,7 @@ class NetworkControlWindow(QtWidgets.QStackedWidget):
             self.add_network_validation_button.setText("Activate")
 
     def _setup_saved_connection_page_state(self) -> None:
-        """Setup saved connection page state."""
+        """Set up the saved connection page state."""
         self.saved_connection_change_password_field.clear()
         self.saved_connection_change_password_field.setPlaceholderText(
             "Change network password"

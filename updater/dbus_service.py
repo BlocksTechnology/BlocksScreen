@@ -47,7 +47,7 @@ def _boot_delay_s() -> float:
 
 
 class DbusProgressCallback:
-    """Forward ProgressCallback events to D-Bus signals (decouples UpdateService"""
+    """Forward ProgressCallback events to D-Bus signals."""
 
     def __init__(self, iface: UpdaterInterface) -> None:
         """Bind the callback to the D-Bus interface whose signals it emits."""
@@ -89,7 +89,7 @@ class UpdaterInterface(
     sdbus.DbusInterfaceCommonAsync,
     interface_name="com.blockscreen.Updater",
 ):
-    """D-Bus contract shared by server and client proxy: signals declared once,"""
+    """D-Bus contract shared by the server and the client proxy."""
 
     @sdbus.dbus_signal_async("sii")
     def step_complete(self) -> tuple[str, int, int]:
@@ -128,12 +128,12 @@ class UpdaterInterface(
 
     @sdbus.dbus_signal_async("b")
     def busy_changed(self) -> tuple[bool]:
-        """Emitted on True↔False transition only (state-machine guard)."""
+        """Emitted only on a True/False transition."""
         raise NotImplementedError
 
     @sdbus.dbus_signal_async("b")
     def provisioning_changed(self) -> tuple[bool]:
-        """Emitted on True↔False transition while a missing component is being installed."""
+        """Emitted on a True/False transition while a missing component installs."""
         raise NotImplementedError
 
     @sdbus.dbus_signal_async("b")
@@ -354,7 +354,7 @@ class UpdaterInterface(
                 self._spawn(self._followup_pass(), name="followup_after_deploy")
 
     def _validate_component_name(self, name: str) -> bool:
-        """SEC: verify component exists to prevent abuse on unknown names."""
+        """Return True if *name* is a known component; count unknown names."""
         is_valid = self._svc.has_component(name)
         if not is_valid:
             self._invalid_requests += 1

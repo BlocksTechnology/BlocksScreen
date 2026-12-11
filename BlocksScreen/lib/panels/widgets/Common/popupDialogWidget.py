@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 class Popup(QtWidgets.QDialog):
     class MessageType(enum.Enum):
-        """Popup Message type (level)"""
+        """Popup message level."""
 
         INFO = enum.auto()
         WARNING = enum.auto()
@@ -18,7 +18,7 @@ class Popup(QtWidgets.QDialog):
         UNKNOWN = enum.auto()
 
     class ColorCode(enum.Enum):
-        """Popup message-color code"""
+        """Popup color code per message level."""
 
         INFO = QtGui.QColor("#446CDB")
         WARNING = QtGui.QColor("#E7E147")
@@ -92,7 +92,7 @@ class Popup(QtWidgets.QDialog):
         self._add_popup()
 
     def _calculate_target_geometry(self) -> QtCore.QRect:
-        """Calculate on end posisition rect for popup"""
+        """Return the popup's final rect inside the main window."""
         app_instance = QtWidgets.QApplication.instance()
         main_window = app_instance.activeWindow() if app_instance else None
         if main_window is None and app_instance:
@@ -119,14 +119,14 @@ class Popup(QtWidgets.QDialog):
         return QtCore.QRect(x, y, width, height)
 
     def updateMask(self) -> None:
-        """Update widget mask properties"""
+        """Mask the widget to its rounded rect."""
         path = QtGui.QPainterPath()
         path.addRoundedRect(self.rect().toRectF(), 10, 10)
         region = QtGui.QRegion(path.toFillPolygon(QtGui.QTransform()).toPolygon())
         self.setMask(region)
 
     def mousePressEvent(self, a0: QtGui.QMouseEvent) -> None:
-        """Re-implemented method, handle mouse press events"""
+        """Handle a mouse press on the popup."""
         self.timeout_timer.stop()
         self.slide_out_animation.setStartValue(self.slide_in_animation.currentValue())
         self.slide_in_animation.stop()
@@ -139,16 +139,9 @@ class Popup(QtWidgets.QDialog):
         timeout: int = 6000,
         userInput: bool = False,
     ):
-        """Create new popup message
+        """Queue a popup message.
 
-        Args:
-            message_type (MessageType, optional): Message Level, See `MessageType` Types. Defaults to MessageType.INFO.
-            message (str, optional): The message. Defaults to "".
-            timeout (int, optional): How long the message stays for, in milliseconds. Defaults to 0.
-            userInput (bool,optional): If the user is required to click to make the popup disappear. Defaults to False.
-
-        Returns:
-            _type_: _description_
+        *timeout* is in milliseconds; *userInput* keeps the popup until the user taps it.
         """
         if len(self.messages) == 4:
             return
@@ -177,7 +170,7 @@ class Popup(QtWidgets.QDialog):
         return self._add_popup()
 
     def _add_popup(self) -> None:
-        """Add popup to queue"""
+        """Show the next queued popup unless one is already shown."""
         # hideEvent calls back here, so a queued message waits for the current one.
         if self.isShown or self.next_message_timer.isActive():
             return
@@ -226,18 +219,18 @@ class Popup(QtWidgets.QDialog):
             self.show()
 
     def showEvent(self, a0: QtGui.QShowEvent) -> None:
-        """Re-implementation, widget show"""
+        """Show the widget."""
         self.slide_in_animation.start()
         self.isShown = True
         super().showEvent(a0)
 
     def resizeEvent(self, a0: QtGui.QResizeEvent) -> None:
-        """Re-implementation, handle resize event"""
+        """Update the mask on resize."""
         self.updateMask()
         super().resizeEvent(a0)
 
     def paintEvent(self, a0: QtGui.QPaintEvent) -> None:
-        """Re-implemented method, paint widget"""
+        """Paint the widget."""
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
 

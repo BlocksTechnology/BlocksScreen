@@ -1,4 +1,4 @@
-"""Tests for updater.executor — all subprocess calls use asyncio."""
+"""Tests for updater.executor, whose subprocess calls all use asyncio."""
 
 from __future__ import annotations
 
@@ -163,7 +163,7 @@ class TestRun:
     async def test_timeout_terminates_then_kills(self, tmp_path):
         proc = _make_proc(0)
         proc.returncode = None  # still running when timeout fires
-        # communicate times out; wait() after SIGTERM also times out → SIGKILL
+        # communicate times out and so does wait() after SIGTERM, so SIGKILL follows
         proc.communicate = AsyncMock(side_effect=asyncio.TimeoutError)
         proc.wait = AsyncMock(side_effect=[asyncio.TimeoutError, None])
         proc.pid = 1234
@@ -186,7 +186,7 @@ class TestRun:
     async def test_timeout_terminate_succeeds_no_kill(self, tmp_path):
         proc = _make_proc(0)
         proc.returncode = None  # still running when timeout fires
-        # communicate times out; the drain after SIGTERM succeeds → no SIGKILL
+        # communicate times out but the drain after SIGTERM succeeds: no SIGKILL
         proc.communicate = AsyncMock(side_effect=[asyncio.TimeoutError, (b"", b"")])
         proc.pid = 1234
         with (
@@ -304,7 +304,7 @@ class TestRun:
 
     @pytest.mark.asyncio
     async def test_timeout_returns_with_flooding_child(self, tmp_path):
-        """Regression: a chatty child that ignores SIGTERM used to park _run forever."""
+        """A chatty child that ignores SIGTERM must not park _run forever."""
         # >128KB unread output pauses the reader, so the pipe never sees EOF and
         # a bare proc.wait() is never woken; only draining releases it.
         script = "trap '' TERM; while :; do head -c 1000000 /dev/zero; done"
@@ -2963,7 +2963,7 @@ class TestOfflineGitMetadataRepair:
             # An existing branch, or a configured one that is not local, stays as is.
             ("ref: refs/heads/main\n", "dev", "ref: refs/heads/main\n"),
             ("ref: refs/heads/mai", "dev", "ref: refs/heads/mai"),
-            # Shorter tears no longer pass as parseable.
+            # Shorter tears are not parseable.
             ("ref: refs/heads/", None, "ref: refs/heads/main\n"),
             ("ref: refs/he", None, "ref: refs/heads/main\n"),
         ],

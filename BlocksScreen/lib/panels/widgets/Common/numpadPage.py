@@ -5,7 +5,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 
 class CustomNumpad(QtWidgets.QWidget):
-    """A custom numpad for inserting integer values"""
+    """On-screen numpad for entering integer values."""
 
     value_selected = QtCore.pyqtSignal(str, int, name="value_selected")
     request_back = QtCore.pyqtSignal(name="request_back")
@@ -45,11 +45,7 @@ class CustomNumpad(QtWidgets.QWidget):
         return super().showEvent(a0)
 
     def value_inserted(self, value: str) -> None:
-        """Handle number insertion on the numpad
-
-        Args:
-            value (int | str): value
-        """
+        """Handle a key press on the numpad."""
         if self.firsttime and value.isnumeric():
             self.current_value = str(value)
             self.firsttime = False
@@ -83,28 +79,28 @@ class CustomNumpad(QtWidgets.QWidget):
         self.inserted_value.setText(str(self.current_value))
 
     def back_button(self):
-        """Request back page"""
+        """Request the previous page."""
         self.request_back.emit()
 
     def set_name(self, name: str) -> None:
-        """Sets the header name for the page"""
+        """Set the page header name."""
         self.name = name
         self.numpad_title.setText(name)
         self.update_min_max_label()
         self.update()
 
     def set_value(self, value: int) -> None:
-        """Set numpad value"""
+        """Set the numpad value."""
         self.current_value = str(value)
         self.inserted_value.setText(str(value))
 
     def set_min_value(self, min_value: int) -> None:
-        """Set minimum allowed value"""
+        """Set the minimum allowed value."""
         self.min_value = min_value
         self.update_min_max_label()
 
     def set_max_value(self, max_value: int) -> None:
-        """Set maximum allowed value"""
+        """Set the maximum allowed value."""
         self.max_value = max_value
         self.update_min_max_label()
 
@@ -114,7 +110,7 @@ class CustomNumpad(QtWidgets.QWidget):
         self.min_max_label.setVisible(enforce)
 
     def update_min_max_label(self) -> None:
-        """Updates the text of the min/max label."""
+        """Update the min/max label text."""
         self.enforce_range = True
         self.min_max_label.setText(f"Range: {self.min_value} - {self.max_value}")
 
