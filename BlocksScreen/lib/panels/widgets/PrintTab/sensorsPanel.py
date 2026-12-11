@@ -72,10 +72,6 @@ class SensorsWindow(QtWidgets.QWidget):
             elif parameter == "enabled":
                 _item.toggle_button_state(SensorWidget.SensorState(value))
 
-    def showEvent(self, event: QtGui.QShowEvent | None) -> None:
-        """Forward the show event to the base class."""
-        return super().showEvent(event)
-
     @QtCore.pyqtSlot(ListItem, name="on-item-clicked")
     def on_item_clicked(self, item: ListItem) -> None:
         """Show the clicked sensor's widget in the info box."""

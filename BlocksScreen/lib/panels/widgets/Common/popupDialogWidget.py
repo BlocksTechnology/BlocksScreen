@@ -40,10 +40,10 @@ class Popup(QtWidgets.QDialog):
         self.persistent_notifications: deque = deque()
         self.message_type: Popup.MessageType = Popup.MessageType.INFO
         self.default_background_color = QtGui.QColor(164, 164, 164)
-        self.info_icon = QtGui.QPixmap(":ui/media/btn_icons/info.svg")
+        self.info_icon = QtGui.QPixmap(":/ui/media/btn_icons/info.svg")
         # no warning asset yet; the yellow ColorCode signals severity
-        self.warning_icon = QtGui.QPixmap(":ui/media/btn_icons/error.svg")
-        self.error_icon = QtGui.QPixmap(":ui/media/btn_icons/error.svg")
+        self.warning_icon = QtGui.QPixmap(":/ui/media/btn_icons/error.svg")
+        self.error_icon = QtGui.QPixmap(":/ui/media/btn_icons/error.svg")
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setMouseTracking(True)
         self.setWindowFlags(

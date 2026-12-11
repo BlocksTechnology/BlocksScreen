@@ -13,6 +13,7 @@ class _HeaderHost:
     _setup_header = MainWindow._setup_header
     _make_temp_display = MainWindow._make_temp_display
     _make_header_icon = MainWindow._make_header_icon
+    _set_tab_bar_enabled = MainWindow._set_tab_bar_enabled
     disable_tab_bar = MainWindow.disable_tab_bar
     enable_tab_bar = MainWindow.enable_tab_bar
     on_temp_sensor_update = MainWindow.on_temp_sensor_update
