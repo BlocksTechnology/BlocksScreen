@@ -346,9 +346,8 @@ echo_info "Pre-generating framebuffer splash cache ..."
 _as_blocks "$BSENV/bin/python3.11" "$SCRIPT_PATH/bs-splash.py" --precompute 2>/dev/null || true
 echo_ok "Splash cache ready"
 
-# First-time setup of a DeviceDiscovery clone the updater provisioned (the same
-# steps as that repo's scripts/install.sh, which needs sudo the hook lacks).
-# Later updates only rebuild, through updater/hooks/DeviceDiscovery.sh.
+# First-time setup of a DeviceDiscovery clone the updater provisioned (its
+# install.sh needs sudo the hook lacks); later updates only rebuild via its hook.
 _DD_REPO="$_BSENV_HOME/DeviceDiscovery"
 _DD_UNIT="device-discoveryd.service"
 _setup_device_discovery() {
@@ -402,11 +401,8 @@ else
     echo_warn "Updater install stamp not written; the next boot re-runs this script"
 fi
 
-# Restart the daemon last, --no-block, so it starts after everything above is in
-# place and after this run ends. The restarted daemon may provision components a
-# self-update added and touch the deploy flag again; restarting earlier could
-# let that happen mid-run, and BlocksScreen-deploy.service's ExecStartPost would
-# then delete the flag and drop the follow-up setup.
+# Restart the daemon last, --no-block, after this run ends: it may provision new
+# components and touch the deploy flag, which ExecStartPost would drop mid-run.
 # Same root filesystem: persists the units and the guard installed above.
 sync -f "$BS_PATH" || true
 sudo systemctl --no-block restart BlocksScreen-updater.service || true

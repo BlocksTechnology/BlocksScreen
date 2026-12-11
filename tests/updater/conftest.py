@@ -1,8 +1,4 @@
-"""Shared fixutres for updater tests.
-
-Mocks sdbus before any updater.dbus_service import so tests run
-withouth a real D-Bus session bus.
-"""
+"""Shared updater test fixtures; sdbus is mocked so no D-Bus session bus is needed."""
 
 import asyncio
 import importlib

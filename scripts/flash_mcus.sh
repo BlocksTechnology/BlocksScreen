@@ -1,5 +1,5 @@
 #!/bin/bash
-# flash_mcus.sh - Blocks Klipper MCU Flasher
+# flash_mcus.sh: Blocks Klipper MCU Flasher
 # Copyright (C) 2026 Guilherme Costa <gmmcosta15@blockstec.com>
 # Modes:
 #   ./flash_mcus.sh                       interactive TUI (requires TTY)
@@ -12,7 +12,7 @@
 # Versions file: $MCU_VERSIONS_FILE (default ~/printer_data/logs/mcu_versions.json).
 # Per MCU: running version, needs_flash, last flash result.
 #
-# Config files in mcu_config/<name>.config - leading comment lines declare interface:
+# Config files in mcu_config/<name>.config; leading comment lines declare the interface:
 #   # mcu_type: rp2040              -> CAN flash (matched by chip type)
 #   # klipper_section: mcu MyBoard  -> printer.cfg section (UUID auto-discovery + version query)
 #   # serial: usb-Katapult_*        -> USB Katapult flash (glob under /dev/serial/by-id/)
@@ -80,7 +80,7 @@ header() {
     echo -e "  ${BOLD}${CYAN}┌─ ${text} $(_box_hline "$pad")┐${RESET}" >&2
 }
 
-# Repeat a single Unicode char n times - pure bash, no subprocesses.
+# Repeat a single Unicode char n times in pure bash.
 _str_repeat() {
     local s='' i
     for ((i = 0; i < $2; i++)); do s+="$1"; done
@@ -208,9 +208,7 @@ load_uuids_from_printer_cfg() {
     shopt -u nullglob
 }
 
-# Ensure Klipper and Moonraker are running.  Starts them if stopped.
-# Waits up to 15s for Moonraker to respond (Klipper may take longer to
-# connect all MCUs, but Moonraker itself starts quickly).
+# Ensure Klipper and Moonraker are running; wait up to 15 s for Moonraker to answer.
 ensure_klipper_running() {
     local need_start=false
 
@@ -241,9 +239,8 @@ ensure_klipper_running() {
         fi
     fi
 
-    # Wait for klippy_state to reach "ready" - CAN MCUs need time to reconnect.
-    # If can0 is down (bridge MCU in DFU), Klipper will never reach "ready" -
-    # cap the wait to 5s so discover() doesn't stall for 30s on every rescan.
+    # Wait for "ready" (CAN MCUs need time to reconnect); only 5 s when can0 is down,
+    # since with the bridge MCU in DFU Klipper never gets ready.
     local max_wait=30
     ip link show can0 up >/dev/null 2>&1 || max_wait=5
     local waited=0 state=""
@@ -263,7 +260,7 @@ ensure_klipper_running() {
             return 1
             ;;
         esac
-        # "startup" or empty - keep waiting
+        # "startup" or empty: keep waiting
         [ "$waited" -eq 0 ] && info "Waiting for Klipper to connect to all MCUs..."
         sleep 1
         ((waited++))
@@ -419,9 +416,8 @@ ensure_can_up() {
         sudo udevadm trigger --subsystem-match=usb --action=add 2>/dev/null || true
         sleep 2 # allow the interface to appear
     fi
-    # Try with explicit type+bitrate (new interface), then plain up (interface
-    # already typed as CAN - re-specifying 'type can' on an existing CAN
-    # interface returns EBUSY/EINVAL on some kernels).
+    # Try explicit type+bitrate first, then plain up: re-specifying 'type can' on an
+    # existing CAN interface returns EBUSY/EINVAL on some kernels.
     if sudo ip link set "$CAN_INTERFACE" up type can bitrate "$CAN_SPEED" 2>/dev/null ||
         sudo ip link set "$CAN_INTERFACE" up 2>/dev/null; then
         sleep 1
@@ -484,8 +480,7 @@ find_usb_device() {
     resolve_serial "${pattern/Katapult_/Klipper_}"
 }
 
-# Cached lsusb output - refreshed at the start of each scan_dfu_devices() call.
-# Avoids spawning lsusb for every bootsel_present() check per discover() cycle.
+# lsusb output, cached per scan_dfu_devices() call so bootsel_present() spawns none.
 _LSUSB_CACHE=""
 _lsusb() {
     [ -z "$_LSUSB_CACHE" ] && _LSUSB_CACHE=$(lsusb 2>/dev/null)
@@ -493,8 +488,7 @@ _lsusb() {
 }
 bootsel_present() { _lsusb | grep -qi "ID $1 "; }
 
-# Install a udev rule granting non-root access to STM32 DFU devices (0483:df11).
-# One-time setup - subsequent runs skip if the rule file already exists.
+# Install a udev rule for non-root access to STM32 DFU devices (0483:df11), once.
 _install_dfu_udev_rule() {
     local rule_file="/etc/udev/rules.d/99-blocks-dfu.rules"
     [ -f "$rule_file" ] && return 0
@@ -551,9 +545,8 @@ scan_dfu_devices() {
         warn "dfu-util not found - DFU scanning disabled"
         return 0
     }
-    # Temp file: sudo must run as a direct command, not inside $() - nested subshells
-    # break sudo credential/USB access on some systems. Stdout+stderr both captured
-    # (2>&1) because some dfu-util/libusb builds emit "Found DFU:" to stderr.
+    # Temp file, not $(): sudo in nested subshells loses USB access on some systems.
+    # 2>&1 because some dfu-util/libusb builds print "Found DFU:" to stderr.
     local list _dfu_tmp
     _dfu_tmp=$(mktemp)
 
@@ -567,7 +560,7 @@ scan_dfu_devices() {
     }
 
     _dfu_scan_once || {
-        # Device in lsusb but not accessible - likely missing udev rule.
+        # Device in lsusb but not accessible: likely a missing udev rule.
         if _lsusb | grep -qi "0483:df11"; then
             local _attempt
             for _attempt in 1 2 3; do
@@ -1088,7 +1081,7 @@ bootstrap_katapult() {
             >"$_kat_tmp" 2>&1
         _kat_rc=$?
         cat "$_kat_tmp" | _indent
-        # rp2040_flash exits 0 even when no device is found - check output too.
+        # rp2040_flash exits 0 even when no device is found, so check its output too.
         if [ "$_kat_rc" -ne 0 ] ||
             grep -qi "No rp2040 in BOOTSEL mode was found" "$_kat_tmp"; then
             rm -f "$_kat_tmp"
@@ -1199,7 +1192,7 @@ flash_linux() {
 # Scans CAN bus (Pi context only), DFU devices, USB/BOOTSEL, then matches each
 # mcu_config/*.config to a detected device.
 #
-# Populates global DISCOVERED[] - one entry per config file.
+# Populates global DISCOVERED[], one entry per config file.
 # Entry format: "name|iface|id|cfg|fw_ver|detected"
 #   iface:    can | usb | dfu | bootsel | linux | none  (declared interface type)
 #   id:       UUID (CAN), serial path (USB), VID:PID (BOOTSEL), service (linux), or empty
@@ -1241,7 +1234,7 @@ discover() {
         if ensure_can_up; then
             CAN_AVAILABLE=true
 
-            # Build set of bridge mcu_types - triggering them drops can0, so skip.
+            # Bridge mcu_types: triggering them drops can0, so skip them.
             local -A bridge_types=()
             for cfg_b in "$MCU_CONFIG_DIR"/*.config; do
                 [[ "$(basename "$cfg_b")" == .* || "$cfg_b" == *.katapult.config ]] && continue
@@ -1271,9 +1264,8 @@ discover() {
                 done
             fi
 
-            # 2) Klipper CAN query - discovers ALL CAN nodes (running + bootloader).
-            #    For UUIDs already known from step 1, skip.  For new UUIDs, resolve
-            #    mcu_type from the UUID cache (populated from printer.cfg or prior runs).
+            # 2) Klipper CAN query finds every node; skip UUIDs known from step 1
+            #    and resolve new ones through the UUID cache (printer.cfg or past runs).
             local klipper_line klipper_uuid klipper_app
             while IFS='|' read -r klipper_uuid klipper_app; do
                 [ -z "$klipper_uuid" ] && continue
@@ -1293,7 +1285,7 @@ discover() {
                     uuid_to_version["$klipper_uuid"]=""
                     info "[$resolved_type] UUID $klipper_uuid - ${klipper_app:-running}"
                 else
-                    # Unknown UUID - try Katapult probe if in bootloader, else log it.
+                    # Unknown UUID: probe Katapult if in bootloader, else log it.
                     if [[ "${klipper_app:-}" == *Katapult* ]] && $KATAPULT_OK; then
                         local probe_r probe_t probe_v
                         probe_r=$(probe_can_mcu "$klipper_uuid")
@@ -1362,7 +1354,7 @@ discover() {
 
         local added=false
 
-        # Physical DFU - loop through ALL matching devices so that multiple boards are listed
+        # Physical DFU: list every matching device so multiple boards each get a row.
         if [ -n "$dfu_vidpid" ]; then
             local dfu_result
             dfu_result=$(find_dfu_device "$dfu_vidpid" "$dfu_mem")
@@ -1377,9 +1369,8 @@ discover() {
             done
         fi
 
-        # Physical BOOTSEL - each physical device is checked independently so that
-        # multiple boards of the same type (e.g. two eddy_duo, one via CAN and one
-        # in BOOTSEL mode) both appear as separate rows.
+        # Physical BOOTSEL: check each device separately so boards of one type (e.g. two
+        # eddy_duo, one via CAN, one in BOOTSEL) get separate rows.
         if [ -n "$bootsel_id" ] && bootsel_present "$bootsel_id"; then
             DISCOVERED+=("$name|bootsel|$bootsel_id|$cfg||true")
             ok "[$name] matched BOOTSEL  vid:pid=$bootsel_id"
@@ -1415,8 +1406,8 @@ discover() {
             added=true
         fi
 
-        # DFU triggerable - no physical DFU device present yet, but UUID is cached
-        # so we can trigger it via CAN at flash time (or the user can fit the BOOT0 jumper and press RESET).
+        # DFU triggerable: no DFU device yet, but the cached UUID lets the flash trigger
+        # it over CAN (or the user fits the BOOT0 jumper and presses RESET).
         if [ -n "$dfu_vidpid" ] && ! $added &&
             [ -n "$can_mcu_type" ] && [ -n "${UUID_CACHE_MAP[$can_mcu_type]:-}" ] &&
             [ "$CONTEXT" = "pi" ]; then
@@ -1429,8 +1420,8 @@ discover() {
             added=true
         fi
 
-        # Katapult DFU fallback - deferred to second pass so that primary
-        # dfu+dfu_mem matches (more specific) claim devices first.
+        # Katapult DFU fallback, deferred to the second pass so the more specific
+        # dfu+dfu_mem matches claim devices first.
         local _deferred=false
         if [ -n "$katapult_dfu" ] && ! $added; then
             # Store can_mcu_type so the second pass can determine iface without grep.
@@ -1438,7 +1429,7 @@ discover() {
             _deferred=true
         fi
 
-        # Not detected - add entry so TUI shows it grayed out.
+        # Not detected: add an entry so the TUI shows it grayed out.
         # Report the highest-priority declared interface (CAN > DFU > USB > BOOTSEL).
         if ! $added && ! $_deferred; then
             local iface="none"
@@ -1589,11 +1580,9 @@ _named_missing() { [ ${#FLASH_NAMES[@]} -gt 0 ] && [ ${#skipped_missing[@]} -gt 
 # Returns 0 if the config file is a USB-CAN bridge firmware (must flash last).
 is_canbus_bridge() { grep -q "^CONFIG_USBCANBUS=y" "$1"; }
 
-# Flashes MCUs from DISCOVERED[].
-# FLASH_NAMES[] - if non-empty, only flash named MCUs; otherwise all outdated.
-# FORCE=true     - bypass version check.
-# Bridge MCUs (CONFIG_USBCANBUS=y) are always flashed last - they provide can0;
-# flashing them first would drop the CAN bus mid-session.
+# Flash MCUs from DISCOVERED[]: FLASH_NAMES[] when set, else all outdated;
+# FORCE=true bypasses the version check. Bridge MCUs (CONFIG_USBCANBUS=y) provide
+# can0, so they flash last.
 declare -a FLASH_NAMES=()
 FORCE=false
 ALLOW_COMMS_CHANGE=false  # flash even if the build changes CAN/USB/clock settings
@@ -1607,9 +1596,8 @@ cmd_flash() {
     flashed=() failed=() skipped_utd=() skipped_missing=()
     FLASH_PENDING=() FLASH_NEEDS_PERSON=()
 
-    # When FLASH_NAMES is set, iterate in FLASH_NAMES order (preserves user ordering).
-    # Use a consume-from-remaining approach so that multiple entries with the same
-    # name (e.g. two octopus boards both in DFU) each match a distinct DISCOVERED row.
+    # With FLASH_NAMES set, consume names in user order so duplicates (e.g. two
+    # octopus boards in DFU) each match a distinct DISCOVERED row.
     local -a iterate_list=()
     if [ ${#FLASH_NAMES[@]} -gt 0 ]; then
         local -a _remaining=("${DISCOVERED[@]}")
@@ -1667,7 +1655,7 @@ cmd_flash() {
         return 0
     fi
 
-    # Re-order: bridge MCUs (USB-CAN) last - unless user explicitly set the order.
+    # Bridge MCUs (USB-CAN) last, unless the user set the order.
     if ! $FLASH_ORDER_LOCKED; then
         local -a normal_mcus=() bridge_mcus=()
         for entry in "${to_flash[@]}"; do
@@ -1772,16 +1760,14 @@ cmd_flash() {
             if [ "$_can_rc" -eq 0 ]; then
                 ok_flag=1
             elif [ "$_can_rc" -eq 2 ]; then
-                # CONNECT error: Katapult not in bootloader mode.
-                # Try firmware restart first - works when Katapult is installed
-                # but Klipper is running (e.g. EBB-36 connected via CAN).
-                # On success, Katapult comes up on CAN and no USB is needed.
+                # CONNECT error: Katapult not in bootloader. A firmware restart works
+                # when Katapult is installed but Klipper runs (e.g. EBB-36 on CAN).
                 info "[$name] Katapult not responding - triggering firmware restart..."
                 trigger_can_bootloader "$id" >&2 || true
                 if wait_for_katapult_node "$id" 10 && flash_can "$name" "$id"; then
                     ok_flag=1
                 else
-                    # Katapult not installed - attempt USB bootstrap.
+                    # Katapult not installed: attempt a USB bootstrap.
                     info "[$name] restart failed - attempting Katapult bootstrap via USB..."
                     if bootstrap_katapult "$name" "$cfg" &&
                         wait_for_katapult_node "$id" &&
@@ -1918,8 +1904,8 @@ cmd_flash() {
 
 # Build checklist args from DISCOVERED[].
 build_checklist_args() {
-    local -n _args=$1  # nameref - caller passes array name
-    local -n _count=$2 # nameref - number of items added
+    local -n _args=$1  # nameref: caller passes the array name
+    local -n _count=$2 # nameref: number of items added
     local src_hash
     src_hash=$(extract_git_hash "$SRC_VERSION")
     _count=0
@@ -1961,7 +1947,7 @@ build_checklist_args() {
     done
 }
 
-# Custom interactive selector - shows [N] flash-order numbers instead of [*].
+# Interactive selector that shows [N] flash-order numbers instead of [*].
 tui_select() {
     local -n _cl_args=$1
     local total=$((${#_cl_args[@]} / 3))
@@ -2067,7 +2053,7 @@ tui_select() {
     _tui_cleanup
     trap - INT TERM
 
-    # Build reverse map , then emit in order.
+    # Build the reverse map, then emit in order.
     local -A _order_map=()
     for ((i = 0; i < total; i++)); do
         [ "${_sel_order[$i]}" -gt 0 ] && _order_map["${_sel_order[$i]}"]="$i"

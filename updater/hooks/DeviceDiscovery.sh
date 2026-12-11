@@ -1,11 +1,7 @@
 #!/bin/bash
-# Runs after a DeviceDiscovery git update or first clone (via updater daemon).
-# Rebuilds the daemon (build.sh is incremental and daemon-only, well inside
-# run_hook's HOOK_TIMEOUT); the updater then restarts device-discoveryd.service.
-#
-# First-time setup (apt build deps, systemd unit) needs root, which hooks do
-# not have, so it is not done here: the hook asks for install-updater.sh, which
-# runs as root once the update batch is done.
+# Runs after a DeviceDiscovery update or first clone: rebuilds the daemon
+# incrementally, then the updater restarts device-discoveryd.service. Root-only
+# first-time setup (apt deps, systemd unit) is left to install-updater.sh.
 set -euo pipefail
 
 if [ -z "${COMPONENT_PATH:-}" ]; then
