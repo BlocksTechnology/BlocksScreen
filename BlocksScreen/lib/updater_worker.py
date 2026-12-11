@@ -79,7 +79,6 @@ class UpdaterWorker(QtCore.QObject):
         self._shutting_down: bool = False
         self._last_activity: float = 0.0
         self._daemon_owner: str = ""
-        # For replay_busy(): this thread starts before MainWindow wires its slots.
         self._last_busy: bool = False
         self._last_provisioning: bool = False
         self._provisioning_signals: int = 0
@@ -93,7 +92,11 @@ class UpdaterWorker(QtCore.QObject):
         self._thread = threading.Thread(
             target=self._run_loop, daemon=True, name="UpdaterAsyncLoop"
         )
-        self._thread.start()
+
+    def start(self) -> None:
+        """Start the daemon thread; call after all slots are connected."""
+        if self._thread.ident is None:
+            self._thread.start()
 
     def _track_task(self, task: asyncio.Task) -> asyncio.Task:
         """Hold a strong ref until done: the loop's own task set is weak and can collect it mid-await."""
@@ -285,17 +288,6 @@ class UpdaterWorker(QtCore.QObject):
                 return await self._proxy.get_recovering()
         except (sdbus.SdBusBaseError, TimeoutError):
             return ""
-
-    def replay_busy(self) -> None:
-        """Re-emit busy state once slots are wired; the connect-time emit can fire before they are."""
-        if self._last_provisioning:
-            self.provisioning_changed.emit(True)
-        if self._last_committed:
-            self.committed_changed.emit(True)
-        if self._last_busy and self._last_recovering:
-            self.recover_started.emit(self._last_recovering)
-        if self._last_busy:
-            self.busy_changed.emit(True)
 
     def _on_listener_done(self, task: asyncio.Task) -> None:
         """Emit daemon_unavailable and schedule reconnect if a listener exits unexpectedly."""

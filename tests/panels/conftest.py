@@ -109,7 +109,15 @@ sys.modules["lib.panels.widgets.Common.loadWidget"].LoadingOverlayWidget = Magic
 sys.modules[
     "lib.panels.widgets.MainWindow.notificationPage"
 ].NotificationPage = MagicMock
-sys.modules["lib.panels.widgets.MainWindow.updatePage"].UpdatePage = MagicMock
+
+
+class _UpdatePageStub(MagicMock):
+    """UpdatePage stub that keeps the class constant MainWindow reads."""
+
+    REBOOT_NOTE = "Reboot the printer to finish the update"
+
+
+sys.modules["lib.panels.widgets.MainWindow.updatePage"].UpdatePage = _UpdatePageStub
 sys.modules["lib.printer"].Printer = MagicMock
 sys.modules["lib.updater_worker"].UpdaterWorker = MagicMock
 sys.modules["screensaver"].ScreenSaver = MagicMock

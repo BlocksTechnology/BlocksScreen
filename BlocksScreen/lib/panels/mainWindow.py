@@ -289,6 +289,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.run_gcode_signal.connect(self.ws.api.run_gcode)
 
         self.main_content_widget.currentChanged.connect(slot=self.reset_tab_indexes)
+        # Only the user closes the update page; Klipper-ready page jumps must not.
+        self.main_content_widget.tabBarClicked.connect(self.update_page.hide)
         self.call_network_panel.connect(self.networkPanel.show_network_panel)
         self.call_notification_panel.connect(self.notiPage.show_notification_panel)
         self.networkPanel.update_wifi_icon.connect(self.change_wifi_icon)
@@ -337,6 +339,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.update_page.request_status.connect(self.updater_worker.trigger_status)
         self.update_page.request_cancel.connect(self.updater_worker.trigger_cancel)
         self.update_page.request_reboot.connect(self.mc.machine_restart)
+        self.update_page.reboot_needed.connect(self.on_reboot_needed)
         self.update_page.update_available.connect(self.on_update_available)
         self.update_page.call_load_panel.connect(self.show_loadscreen)
         self.update_page.disable_popups.connect(self.popup_toggle)
@@ -426,9 +429,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.bo_ws_startup.emit()
         self.reset_tab_indexes()
         self.conn_window.show()
-        # Last: the daemon may report busy before any slot or the loadscreen exists.
-        self.updater_worker.replay_busy()
         self.update_page.hold_for_deploy()
+        # Last: Qt drops signals emitted before their slots are connected
+        self.updater_worker.start()
 
     def showEvent(self, a0: QtGui.QShowEvent | None) -> None:
         """Apply a loadscreen request that arrived before the window was shown."""
@@ -632,6 +635,18 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         _logger.info("health bless: marking current build as known-good")
         self.updater_worker.trigger_bless()
+
+    @QtCore.pyqtSlot(name="on-reboot-needed")
+    def on_reboot_needed(self) -> None:
+        """Notify the user and open the update page when a reboot is needed."""
+        self.show_notifications.emit(
+            "updater",
+            UpdatePage.REBOOT_NOTE,
+            Severity.WARNING.value,
+            False,
+        )
+        # Open above the connection page, which covers the tabs
+        self.show_update_page(self.conn_window.isVisible())
 
     def notify_selfheal_fault(self) -> None:
         """Tell the user once per start that automatic recovery gave up on this build."""
@@ -1078,7 +1093,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.controlPanel.setCurrentIndex(0)
         self.utilitiesPanel.setCurrentIndex(0)
         self.networkPanel.setCurrentIndex(0)
-        self.update_page.hide()
 
     def current_panel_index(self) -> int:
         """Helper function to get the index of the current page in the current tab
