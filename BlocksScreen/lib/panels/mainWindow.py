@@ -289,6 +289,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.run_gcode_signal.connect(self.ws.api.run_gcode)
 
         self.main_content_widget.currentChanged.connect(slot=self.reset_tab_indexes)
+        # Only the user closes the update page; Klipper-ready page jumps must not.
+        self.main_content_widget.tabBarClicked.connect(self.update_page.hide)
         self.call_network_panel.connect(self.networkPanel.show_network_panel)
         self.call_notification_panel.connect(self.notiPage.show_notification_panel)
         self.networkPanel.update_wifi_icon.connect(self.change_wifi_icon)
@@ -337,6 +339,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.update_page.request_status.connect(self.updater_worker.trigger_status)
         self.update_page.request_cancel.connect(self.updater_worker.trigger_cancel)
         self.update_page.request_reboot.connect(self.mc.machine_restart)
+        self.update_page.reboot_needed.connect(self.on_reboot_needed)
         self.update_page.update_available.connect(self.on_update_available)
         self.update_page.call_load_panel.connect(self.show_loadscreen)
         self.update_page.disable_popups.connect(self.popup_toggle)
@@ -426,9 +429,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.bo_ws_startup.emit()
         self.reset_tab_indexes()
         self.conn_window.show()
-        # Last: the daemon may report busy before any slot or the loadscreen exists.
-        self.updater_worker.replay_busy()
         self.update_page.hold_for_deploy()
+        # Last: Qt drops signals emitted before their slots are connected
+        self.updater_worker.start()
 
     def showEvent(self, a0: QtGui.QShowEvent | None) -> None:
         """Apply a loadscreen request that arrived before the window was shown."""
@@ -495,13 +498,19 @@ class MainWindow(QtWidgets.QMainWindow):
                 if not show:
                     # A boot-sync restart deferred by the update has no other retry.
                     QtCore.QTimer.singleShot(0, self._try_device_config_restart)
+            elif _sender is self.conn_window and not show:
+                QtCore.QTimer.singleShot(0, self._retry_device_restart_after_manual)
+            if not show and (
+                self._post_update_reconnect
+                or self._update_in_progress
+                or self._klipper_auto_restart_pending
+            ):
+                return
+            # Only the connection page may hide its restart overlay
             if (
                 not show
-                and self._post_update_reconnect
-                or not show
-                and self._update_in_progress
-                or not show
-                and self._klipper_auto_restart_pending
+                and self.conn_window.owns_overlay
+                and _sender is not self.conn_window
             ):
                 return
 
@@ -586,10 +595,13 @@ class MainWindow(QtWidgets.QMainWindow):
     @QtCore.pyqtSlot(name="auto-restart-klipper")
     def _auto_restart_klipper(self) -> None:
         """Restart the klipper service once it stays disconnected past the grace."""
+        if self.conn_window.manual_restart_pending:
+            # Re-arm so recovery still runs if the manual restart gives up
+            self._klipper_disconnect_grace.start()
+            return
         if (
             self._klipper_auto_restart_pending
             or self._update_in_progress
-            or self.conn_window.manual_restart_pending
             or not self.ws.connected
         ):
             return
@@ -623,6 +635,18 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         _logger.info("health bless: marking current build as known-good")
         self.updater_worker.trigger_bless()
+
+    @QtCore.pyqtSlot(name="on-reboot-needed")
+    def on_reboot_needed(self) -> None:
+        """Notify the user and open the update page when a reboot is needed."""
+        self.show_notifications.emit(
+            "updater",
+            UpdatePage.REBOOT_NOTE,
+            Severity.WARNING.value,
+            False,
+        )
+        # Open above the connection page, which covers the tabs
+        self.show_update_page(self.conn_window.isVisible())
 
     def notify_selfheal_fault(self) -> None:
         """Tell the user once per start that automatic recovery gave up on this build."""
@@ -935,6 +959,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return "an update is running"
         if self._klipper_auto_restart_pending:
             return "a Klipper restart is already in progress"
+        if self.conn_window.manual_restart_pending:
+            return "a restart from the connection page is in progress"
         return ""
 
     def _heater_on(self) -> bool:
@@ -952,6 +978,14 @@ class MainWindow(QtWidgets.QMainWindow):
             QtCore.QTimer.singleShot(
                 self.HEATER_OFF_SETTLE_MS, self._try_device_config_restart
             )
+
+    @QtCore.pyqtSlot(name="retry-device-restart-after-manual")
+    def _retry_device_restart_after_manual(self) -> None:
+        """Retry a device restart deferred by a manual restart."""
+        # server.info reports ready after notify_klippy_ready; _on_klippy_state retries then
+        if self.klippy_status.state == "ready" and self._klippy_state != "ready":
+            return
+        self._try_device_config_restart()
 
     @QtCore.pyqtSlot(name="try-device-config-restart")
     def _try_device_config_restart(self) -> None:
@@ -1059,7 +1093,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.controlPanel.setCurrentIndex(0)
         self.utilitiesPanel.setCurrentIndex(0)
         self.networkPanel.setCurrentIndex(0)
-        self.update_page.hide()
 
     def current_panel_index(self) -> int:
         """Helper function to get the index of the current page in the current tab
@@ -1328,8 +1361,12 @@ class MainWindow(QtWidgets.QMainWindow):
         return False
 
     def _clear_overlay_for_error(self) -> None:
-        """Drop the loading overlay for an error unless an update holds it."""
-        if not (self._update_in_progress or self._post_update_reconnect):
+        """Drop the loading overlay for an error unless an update or restart holds it."""
+        if not (
+            self._update_in_progress
+            or self._post_update_reconnect
+            or self.conn_window.owns_overlay
+        ):
             self.show_loadscreen(False, "", True)
         self.in_case_error.emit()
 
