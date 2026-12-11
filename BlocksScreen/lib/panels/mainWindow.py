@@ -337,6 +337,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.update_page.request_status.connect(self.updater_worker.trigger_status)
         self.update_page.request_cancel.connect(self.updater_worker.trigger_cancel)
         self.update_page.request_reboot.connect(self.mc.machine_restart)
+        self.update_page.reboot_needed.connect(self.on_reboot_needed)
         self.update_page.update_available.connect(self.on_update_available)
         self.update_page.call_load_panel.connect(self.show_loadscreen)
         self.update_page.disable_popups.connect(self.popup_toggle)
@@ -426,9 +427,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.bo_ws_startup.emit()
         self.reset_tab_indexes()
         self.conn_window.show()
-        # Last: the daemon may report busy before any slot or the loadscreen exists.
-        self.updater_worker.replay_busy()
         self.update_page.hold_for_deploy()
+        # Last: Qt drops signals emitted before their slots are connected
+        self.updater_worker.start()
 
     def showEvent(self, a0: QtGui.QShowEvent | None) -> None:
         """Apply a loadscreen request that arrived before the window was shown."""
@@ -623,6 +624,18 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         _logger.info("health bless: marking current build as known-good")
         self.updater_worker.trigger_bless()
+
+    @QtCore.pyqtSlot(name="on-reboot-needed")
+    def on_reboot_needed(self) -> None:
+        """Notify the user and open the update page when a reboot is needed."""
+        self.show_notifications.emit(
+            "updater",
+            "Reboot the printer to finish the update",
+            Severity.WARNING.value,
+            False,
+        )
+        # Open above the connection page, which covers the tabs
+        self.show_update_page(self.conn_window.isVisible())
 
     def notify_selfheal_fault(self) -> None:
         """Tell the user once per start that automatic recovery gave up on this build."""

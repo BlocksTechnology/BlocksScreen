@@ -764,3 +764,14 @@ class TestSelfhealFaultNotice:
         assert text.startswith(
             "The screen kept restarting and automatic recovery stopped."
         )
+
+
+@pytest.mark.parametrize("conn_visible", [False, True])
+def test_reboot_notice_opens_update_page_above_connection_page(conn_visible) -> None:
+    win = SimpleNamespace(
+        show_notifications=MagicMock(),
+        show_update_page=MagicMock(),
+        conn_window=SimpleNamespace(isVisible=lambda: conn_visible),
+    )
+    MainWindow.on_reboot_needed(win)
+    win.show_update_page.assert_called_once_with(conn_visible)
