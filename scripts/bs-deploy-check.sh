@@ -1,7 +1,6 @@
 #!/bin/bash
-# Runs as root via ExecStartPre=-+ in BlocksScreen.service.
-# Triggers install-updater.sh if any required infrastructure file is missing,
-# making the machine self-healing on reboot/restart.
+# Runs as root via ExecStartPre=-+ in BlocksScreen.service; reruns
+# install-updater.sh when a required infrastructure file is missing.
 set -euo pipefail
 
 SCRIPT_DIR="$(dirname -- "$(readlink -f -- "$0")")"

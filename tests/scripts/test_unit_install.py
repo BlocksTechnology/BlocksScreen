@@ -78,7 +78,7 @@ def test_symlink_into_tree_becomes_regular_copy(tmp_path: Path, units: Path) -> 
     dst = units / "demo.service"
     assert not dst.is_symlink()
     assert dst.read_text() == src.read_text()
-    # A later torn checkout of the tree no longer reaches the installed unit.
+    # A later torn checkout of the tree cannot reach the installed unit.
     src.write_text("")
     assert dst.read_text().startswith("[Service]")
 

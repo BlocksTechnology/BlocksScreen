@@ -300,9 +300,8 @@ function install_systemd_service() {
     echo "blocks ALL=(root) NOPASSWD: /usr/bin/chvt 7" |
         sudo tee /etc/sudoers.d/blockscreen-chvt >/dev/null
     sudo chmod 440 /etc/sudoers.d/blockscreen-chvt
-    # blocksscreen group must exist before the chown (create_policy creates it
-    # later); groupadd -f is idempotent. Without this the chown failed and logs/
-    # stayed root-owned, crashing the blocks GUI on first start.
+    # Create the blocksscreen group before the chown (create_policy runs later),
+    # or logs/ stays root-owned and the GUI crashes on first start.
     sudo groupadd -f blocksscreen
     sudo mkdir -p "$BS_PATH/logs"
     sudo chown blocks:blocksscreen "$BS_PATH/logs"

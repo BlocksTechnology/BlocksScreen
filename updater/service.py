@@ -2899,8 +2899,7 @@ class UpdateService:
         ok, err = await restart_service(service)
         if not ok:
             if await service_unit_missing(service):
-                # Cloned but not set up yet (first-time setup failed or is still
-                # pending): reverting code cannot fix a missing unit, and aborting
+                # Not set up yet: reverting cannot fix a missing unit, and aborting
                 # would block every other component in the batch.
                 self._log.warning(
                     "%s is not installed, skipping restart until its setup runs",

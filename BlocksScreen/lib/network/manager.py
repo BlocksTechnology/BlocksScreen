@@ -23,17 +23,7 @@ _KEEPALIVE_POLL_MS: int = 300_000  # 5 minutes: safety net for missed signals
 
 
 class NetworkManager(QObject):
-    """Main-thread manager/interface to the NetworkManager D-Bus worker.
-
-    The UI layer should only interact with this class.  Internally it owns
-    a ``NetworkManagerWorker`` that runs all D-Bus coroutines on its
-    dedicated asyncio thread.
-
-    Coroutines are submitted to ``worker._asyncio_loop`` (the same loop the
-    D-Bus file-descriptor was registered on), so signal delivery and async
-    I/O always occur on the correct selector.
-
-    """
+    """UI-facing facade; runs D-Bus coroutines on the worker loop that owns the bus."""
 
     state_changed = pyqtSignal(NetworkState)
     networks_scanned = pyqtSignal(list)
@@ -46,7 +36,7 @@ class NetworkManager(QObject):
     network_password_loaded = pyqtSignal(str, str)
 
     def __init__(self, parent: QObject | None = None) -> None:
-        """Create the worker, wire all signals"""
+        """Create the worker and connect its signals."""
         super().__init__(parent)
 
         self._cached_state: NetworkState = NetworkState()
@@ -76,7 +66,6 @@ class NetworkManager(QObject):
         self._worker.network_password_loaded.connect(self.network_password_loaded)
         self._worker.initialized.connect(self._on_worker_initialized)
 
-        # Keepalive timer: safety net for any missed D-Bus signals.
         self._keepalive_timer = QTimer(self)
         self._keepalive_timer.setInterval(_KEEPALIVE_POLL_MS)
         self._keepalive_timer.timeout.connect(self._on_keepalive_tick)
@@ -84,12 +73,7 @@ class NetworkManager(QObject):
         logger.info("NetworkManager manager created (waiting for worker init)")
 
     def _schedule(self, coro: "asyncio.Coroutine") -> None:
-        """Submit *coro* to the worker's asyncio loop from the main thread.
-
-         Stores a strong reference to the returned
-        Future to prevent Python's GC from destroying the underlying
-        asyncio.Task while it is still running.
-        """
+        """Run *coro* on the worker loop, holding its future so GC cannot drop it."""
         if self._shutting_down:
             coro.close()
             return
@@ -107,13 +91,7 @@ class NetworkManager(QObject):
 
     @pyqtSlot()
     def _on_worker_initialized(self) -> None:
-        """Called once when the worker finishes
-            D-Bus init and interface detection.
-
-        Starts the keepalive timer *after* _primary_wifi_path and
-        _primary_wired_path are populated, eliminating the old 2-second
-        guess-timer that raced with init on slow boots.
-        """
+        """Start the keepalive once the worker has found its interfaces."""
         if self._shutting_down:
             return
         self._worker_ready = True
@@ -127,7 +105,7 @@ class NetworkManager(QObject):
         self._schedule(self._worker._async_load_saved_networks())
 
     def shutdown(self) -> None:
-        """Gracefully stop the worker, asyncio loop, and background thread."""
+        """Stop the worker, its asyncio loop and its thread."""
         self._shutting_down = True
         self._keepalive_timer.stop()
 
@@ -150,7 +128,7 @@ class NetworkManager(QObject):
         logger.info("NetworkManager manager shutdown complete")
 
     def close(self) -> None:
-        """Alias for ``shutdown``"""
+        """Alias for ``shutdown``."""
         self.shutdown()
 
     @pyqtSlot(NetworkState)
@@ -172,7 +150,7 @@ class NetworkManager(QObject):
 
     @pyqtSlot(list)
     def _on_saved_networks_loaded(self, networks: list) -> None:
-        """Cache saved profiles, rebuild lowercase lookup map, and re-emit if changed."""
+        """Cache saved profiles and the lowercase lookup; re-emit if changed."""
         if self._shutting_down:
             return
         if networks == self._cached_saved:
@@ -183,7 +161,7 @@ class NetworkManager(QObject):
 
     @pyqtSlot(str, str, str)
     def _on_hotspot_info_ready(self, ssid: str, password: str, security: str) -> None:
-        """Update the main-thread hotspot cache and notify UI via ``hotspot_config_updated``."""
+        """Cache the hotspot config and emit ``hotspot_config_updated``."""
         self._cached_hotspot_ssid = ssid
         self._cached_hotspot_password = password
         self._cached_hotspot_security = security
@@ -191,7 +169,7 @@ class NetworkManager(QObject):
 
     @pyqtSlot()
     def _on_keepalive_tick(self) -> None:
-        """Safety-net refresh: runs every 5 min to catch any missed signals."""
+        """Refresh everything, in case a D-Bus signal was missed."""
         if self._shutting_down:
             return
         self._schedule(self._worker._async_get_current_state())
@@ -232,7 +210,7 @@ class NetworkManager(QObject):
         password: str = "",  # nosec B107
         priority: int = ConnectionPriority.MEDIUM.value,
     ) -> None:
-        """Add a new Wi-Fi profile (and connect immediately) with optional priority."""
+        """Add a Wi-Fi profile and connect to it, with an optional priority."""
         self._schedule(self._worker._async_add_network(ssid, password, priority))
 
     def connect_network(self, ssid: str) -> None:
@@ -250,7 +228,7 @@ class NetworkManager(QObject):
     def update_network(  # nosec B107
         self, ssid: str, password: str = "", priority: int = 0
     ) -> None:
-        """Update the password and/or autoconnect priority for a saved profile."""
+        """Update a saved profile's password or autoconnect priority."""
         self._schedule(self._worker._async_update_network(ssid, password, priority))
 
     def get_network_password(self, ssid: str) -> None:
@@ -273,7 +251,7 @@ class NetworkManager(QObject):
         )
 
     def toggle_hotspot(self, enable: bool) -> None:
-        """Deactivate the hotspot (enable=False) or create+activate (enable=True)."""
+        """Create and activate the hotspot, or deactivate it."""
         self._schedule(self._worker._async_toggle_hotspot(enable))
 
     def update_hotspot_config(
@@ -283,7 +261,7 @@ class NetworkManager(QObject):
         new_password: str,
         security: str = "wpa-psk",
     ) -> None:
-        """Change hotspot name/password/security: cleans up old profiles."""
+        """Change the hotspot name, password or security, replacing old profiles."""
         self._schedule(
             self._worker._async_update_hotspot_config(
                 old_ssid, new_ssid, new_password, security
@@ -307,8 +285,7 @@ class NetworkManager(QObject):
         dns1: str = "",
         dns2: str = "",
     ) -> None:
-        """Create and activate a VLAN connection with
-        given static IP settings"""
+        """Create and activate a VLAN connection with static IP settings."""
         self._schedule(
             self._worker._async_create_vlan(
                 vlan_id, ip_address, subnet_mask, gateway, dns1, dns2
@@ -356,17 +333,17 @@ class NetworkManager(QObject):
 
     @property
     def hotspot_ssid(self) -> str:
-        """Hotspot SSID: read from main-thread cache (thread-safe)."""
+        """Hotspot SSID, from the main-thread cache."""
         return self._cached_hotspot_ssid
 
     @property
     def hotspot_password(self) -> str:
-        """Hotspot password: read from main-thread cache (thread-safe)."""
+        """Hotspot password, from the main-thread cache."""
         return self._cached_hotspot_password
 
     @property
     def hotspot_security(self) -> str:
-        """Hotspot security type: always 'wpa-psk' (WPA2-PSK, thread-safe)."""
+        """Hotspot security type; always 'wpa-psk' (WPA2-PSK)."""
         return self._cached_hotspot_security
 
     def get_network_info(self, ssid: str) -> NetworkInfo | None:

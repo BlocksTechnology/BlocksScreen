@@ -1,12 +1,4 @@
-"""Client side of the device discovery service.
-
-The daemon itself lives in the separate DeviceDiscovery repo and runs as
-device-discoveryd.service; this package only talks to its Unix socket.
-
-- `DeviceDiscoveryClient`: long-lived Qt client (snapshot + hotplug signals)
-- `fetch_snapshot`: one-shot blocking query, no Qt event loop needed
-- `serial_devices.SerialScanner`: daemon scan with a /dev/serial/by-id fallback
-"""
+"""Client for the device-discoveryd daemon's Unix socket (DeviceDiscovery repo)."""
 
 from .client import DeviceDiscoveryClient, default_socket_path, fetch_snapshot
 

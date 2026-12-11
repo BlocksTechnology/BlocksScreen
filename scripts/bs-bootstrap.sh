@@ -1,9 +1,6 @@
 #!/bin/bash
-# Deferred bootstrap: everything heavy or network-dependent that the UI does
-# NOT need to start. Launched detached (transient unit) by BlocksScreen-start.sh
-# and bs-deploy-check.sh, runs as root, is idempotent and flock-guarded.
-# Anything that cannot complete now (e.g. offline) is retried on the next boot
-# or finished by the next update (post-merge installs requirements too).
+# Deferred bootstrap: heavy or network setup the UI does not need, run as root in a
+# transient unit; idempotent and flock-guarded, retried next boot or update if offline.
 set -u
 
 exec 200>/tmp/blockscreen-bootstrap.lock
@@ -100,12 +97,8 @@ _install_reqs() {
             chown "$_BSENV_USER" "$SENTINEL" 2>/dev/null || true
             rm -f "$ATTEMPT" 2>/dev/null || true
         else
-            # pip resolves -r atomically: a single dep without an aarch64 wheel
-            # rejects the whole set, the sentinel never advances, and bootstrap
-            # re-thrashes this install on every boot. Bound the retries - keep
-            # trying for a few boots (covers transient/offline failures), then
-            # accept the partial venv so a deterministically-failing set stops
-            # thrashing the boot path.
+            # pip -r rejects the whole set when one dep lacks an aarch64 wheel; retry
+            # for a few boots, then accept the partial venv to stop thrashing boot.
             _prev=$(cut -d' ' -f1 "$ATTEMPT" 2>/dev/null || true)
             _cnt=$(cut -d' ' -f2 "$ATTEMPT" 2>/dev/null || true)
             case "$_cnt" in '' | *[!0-9]*) _cnt=0 ;; esac
@@ -134,7 +127,7 @@ fi
 # Released before step 4: install-updater.sh takes the venv lock itself and would wait on ours.
 exec 201<&-
 
-# 4. Updater stack (local files only - works offline).
+# 4. Updater stack (local files only; works offline).
 _installed=0
 # Verify each critical artifact: an old-installer box can have the service but no apt helper.
 if [ ! -f /etc/systemd/system/BlocksScreen-updater.service ] \

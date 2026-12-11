@@ -53,9 +53,8 @@ components:
     reset_mode: hard
     order: 13
 
-  # Device discovery daemon (BlocksTechnology/DeviceDiscovery). Cloned on
-  # machines that lack it; the hook then defers first-time setup (apt deps,
-  # full build, systemd unit - root) to scripts/install-updater.sh.
+  # Device discovery daemon (BlocksTechnology/DeviceDiscovery); its root-only first-time
+  # setup (apt deps, full build, systemd unit) runs in scripts/install-updater.sh.
   - name: DeviceDiscovery
     type: git
     path: ~/DeviceDiscovery

@@ -42,13 +42,7 @@ class FansPage(QtWidgets.QWidget):
     @QtCore.pyqtSlot(str, str, float, name="on_fan_update")
     @QtCore.pyqtSlot(str, str, int, name="on_fan_update")
     def on_fan_object_update(self, name: str, field: str, new_value: float) -> None:
-        """Slot that receives updates from fan objects.
-
-        Args:
-            name (str): Fan object name
-            field (str): Field name
-            new_value (int | float): New value for the field
-        """
+        """Handle updates from fan printer objects."""
         if "speed" not in field:
             return
 
@@ -99,12 +93,7 @@ class FansPage(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(str, int, name="on_slider_change")
     def on_slider_change(self, name: str, new_value: int) -> None:
-        """
-            Slider change handler
-        Args:
-            name (str): fan name
-            new_value (int): fan speed in percent, 0 to 100
-        """
+        """Set fan *name* to *new_value* percent (0 to 100)."""
         self.run_gcode_signal.emit(fan_speed_gcode(name, new_value))
 
     def _setup_ui(self) -> None:

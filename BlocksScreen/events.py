@@ -1,14 +1,10 @@
-"""Collection of all custom events used by the application"""
+"""Custom Qt events used by the application."""
 
 from PyQt6.QtCore import QEvent
 
 
 class WebSocketConnecting(QEvent):
-    """Connecting event for websocket
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Websocket connecting event."""
 
     WebsocketConnectingEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -25,11 +21,7 @@ class WebSocketConnecting(QEvent):
 
 
 class WebSocketMessageReceived(QEvent):
-    """Message received event from websocket
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Websocket message received event."""
 
     WebsocketMessageReceivedEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -51,11 +43,7 @@ class WebSocketMessageReceived(QEvent):
 
 
 class WebSocketOpen(QEvent):
-    """Open event for websocket
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Websocket open event."""
 
     WebsocketOpenEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -72,11 +60,7 @@ class WebSocketOpen(QEvent):
 
 
 class WebSocketError(QEvent):
-    """Error event for websocket
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Websocket error event."""
 
     WebsocketErrorEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -93,11 +77,7 @@ class WebSocketError(QEvent):
 
 
 class WebSocketDisconnected(QEvent):
-    """Disconnected event for websocket
-
-    Args:
-        data (Any): Data or message to pass onto the event
-    """
+    """Websocket disconnected event."""
 
     WebsocketDisconnectedEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -114,12 +94,7 @@ class WebSocketDisconnected(QEvent):
 
 
 class WebSocketClose(QEvent):
-    """Close event for websocket
-
-    Args:
-        data (any): Data or message to pass onto the event
-
-    """
+    """Websocket close event."""
 
     WebsocketCloseEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -136,11 +111,7 @@ class WebSocketClose(QEvent):
 
 
 class KlippyReady(QEvent):
-    """Klipper ready event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Klipper ready event."""
 
     KlippyReadyEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -157,11 +128,7 @@ class KlippyReady(QEvent):
 
 
 class KlippyDisconnected(QEvent):
-    """Klipper disconnected event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Klipper disconnected event."""
 
     KlippyDisconnectedEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -178,11 +145,7 @@ class KlippyDisconnected(QEvent):
 
 
 class KlippyError(QEvent):
-    """Klipper error event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Klipper error event."""
 
     KlippyErrorEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -198,19 +161,11 @@ class KlippyError(QEvent):
 
 
 class ReceivedFileData(QEvent):
-    """File related messages received event
-
-    Args:
-        data (any): Data or message to pass onto the event
-        method (str): The name of the api callback that produced this message
-        params (any): Parameters of the received message
-    """
+    """File message received event; method names the API callback that produced it."""
 
     ReceivedFileDataEvent = QEvent.Type(QEvent.registerEventType())
 
-    def __init__(
-        self, data, method, params, /, *args, **kwargs
-    ):  # Positional-only arguments "data", "method", "params", these need to be inserted in order or it wont work
+    def __init__(self, data, method, params, /, *args, **kwargs):
         super(ReceivedFileData, self).__init__(ReceivedFileData.ReceivedFileDataEvent)
         self.data = data
         self.method = method
@@ -225,12 +180,7 @@ class ReceivedFileData(QEvent):
 
 
 class PrintStart(QEvent):
-    """Print Job Start event
-
-    Args:
-        filename(any): Name of the file currently printing
-        **kwargs(dict): File's metadata
-    """
+    """Print job start event; keyword arguments carry the file metadata."""
 
     PrintStartEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -247,11 +197,7 @@ class PrintStart(QEvent):
 
 
 class PrintComplete(QEvent):
-    """Print complete event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Print complete event."""
 
     PrintCompleteEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -268,11 +214,7 @@ class PrintComplete(QEvent):
 
 
 class PrintPause(QEvent):
-    """Print pause event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Print pause event."""
 
     PrintPauseEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -290,11 +232,7 @@ class PrintPause(QEvent):
 
 
 class PrintResume(QEvent):
-    """Print Resume event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Print resume event."""
 
     PrintResumeEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -312,11 +250,7 @@ class PrintResume(QEvent):
 
 
 class PrintCancelled(QEvent):
-    """Print cancelled event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Print cancelled event."""
 
     PrintCancelledEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -334,11 +268,7 @@ class PrintCancelled(QEvent):
 
 
 class PrintError(QEvent):
-    """Print error event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Print error event."""
 
     PrintErrorEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -355,11 +285,7 @@ class PrintError(QEvent):
 
 
 class NetworkAdded(QEvent):
-    """Network added event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Network added event."""
 
     NetworkAddedEvent = QEvent.Type(QEvent.registerEventType())
 
@@ -376,11 +302,7 @@ class NetworkAdded(QEvent):
 
 
 class NetworkScan(QEvent):
-    """Network scanned event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Network scan event."""
 
     NetworkScanEvent = QEvent.Type(QEvent.registerEventType())
 

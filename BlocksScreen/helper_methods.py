@@ -1,5 +1,3 @@
-# Collection of useful methods
-#
 # This file contains some methods derived from KlipperScreen
 # Original source: https://github.com/KlipperScreen/KlipperScreen
 # License: GNU General Public License v3
@@ -49,13 +47,11 @@ try:
     libxext.DPMSForceLevel.restype = ctypes.c_int
 
     def get_dpms_state():
-        """Gets and returns DPMS state"""
+        """Return the DPMS state."""
         _dpms_state = DPMSState.FAIL
         _display_name = ctypes.c_char_p(b":0")
         libxext.XOpenDisplay.restype = ctypes.c_void_p
-        display = ctypes.c_void_p(
-            libxext.XOpenDisplay(_display_name)
-        )  # void* in C void pointer
+        display = ctypes.c_void_p(libxext.XOpenDisplay(_display_name))
         major_opcode_p = ctypes.create_string_buffer(8)
         first_event_p = ctypes.create_string_buffer(8)
         if display.value:
@@ -74,16 +70,10 @@ try:
         return _dpms_state
 
     def set_dpms_mode(mode: DPMSState) -> None:
-        """Set DPMS state
-
-        Args:
-            mode (DPMSState): State to set DPMS. Check available state on `DPMSState`
-        """
+        """Set the DPMS mode."""
         _display_name = ctypes.c_char_p(b":0")
         libxext.XOpenDisplay.restype = ctypes.c_void_p
-        display = ctypes.c_void_p(
-            libxext.XOpenDisplay(_display_name)
-        )  # void* in C void pointer
+        display = ctypes.c_void_p(libxext.XOpenDisplay(_display_name))
         major_opcode_p = ctypes.create_string_buffer(8)
         first_event_p = ctypes.create_string_buffer(8)
         if display.value:
@@ -96,12 +86,10 @@ try:
                 libxext.XCloseDisplay(display)
 
     def get_dpms_timeouts() -> dict:
-        """Get current DPMS timeouts"""
+        """Return the current DPMS timeouts in seconds; -1 when unknown."""
         _display_name = ctypes.c_char_p(b":0")
         libxext.XOpenDisplay.restype = ctypes.c_void_p
-        display = ctypes.c_void_p(
-            libxext.XOpenDisplay(_display_name)
-        )  # void* in C void pointer
+        display = ctypes.c_void_p(libxext.XOpenDisplay(_display_name))
         _standby_timeout = _suspend_timeout = _off_timeout = -1
         major_opcode_p = ctypes.create_string_buffer(8)
         first_event_p = ctypes.create_string_buffer(8)
@@ -128,12 +116,10 @@ try:
         }
 
     def set_dpms_timeouts(suspend: int = 0, standby: int = 0, off: int = 0) -> dict:
-        """Set DPMS timeout"""
+        """Set the DPMS timeouts in seconds."""
         _display_name = ctypes.c_char_p(b":0")
         libxext.XOpenDisplay.restype = ctypes.c_void_p
-        display = ctypes.c_void_p(
-            libxext.XOpenDisplay(_display_name)
-        )  # void* in C void pointer
+        display = ctypes.c_void_p(libxext.XOpenDisplay(_display_name))
         _standby_timeout = _suspend_timeout = _off_timeout = -1
         major_opcode_p = ctypes.create_string_buffer(8)
         first_event_p = ctypes.create_string_buffer(8)
@@ -163,18 +149,12 @@ try:
         }
 
     def get_dpms_info() -> dict:
-        """Get DPMS information
-
-        Returns:
-            dict: Dpms state
-        """
+        """Return the DPMS info as a dict."""
         _dpms_state = DPMSState.FAIL
         onoff = 0
         _display_name = ctypes.c_char_p(b":0")
         libxext.XOpenDisplay.restype = ctypes.c_void_p
-        display = ctypes.c_void_p(
-            libxext.XOpenDisplay(_display_name)
-        )  # void* in C void pointer
+        display = ctypes.c_void_p(libxext.XOpenDisplay(_display_name))
 
         major_opcode_p = ctypes.create_string_buffer(8)
         first_event_p = ctypes.create_string_buffer(8)
@@ -197,7 +177,7 @@ try:
         return {"power_level": onoff, "state": DPMSState(_dpms_state)}
 
     def disable_dpms() -> None:
-        """Disable DPMS"""
+        """Disable DPMS."""
         set_dpms_mode(DPMSState.OFF)
 
 except OSError as e:
@@ -207,14 +187,7 @@ except Exception as e:
 
 
 def convert_bytes_to_mb(size_bytes: float) -> float:
-    """Converts byte size to megabyte size.
-
-    Args:
-        size_bytes: Value in bytes.
-
-    Returns:
-        Equivalent value in megabytes.
-    """
+    """Convert bytes to megabytes (MiB)."""
     _relation = 2 ** (-20)
     return size_bytes * _relation
 
@@ -225,17 +198,9 @@ def calculate_current_layer(
     first_layer_height: float,
     max_layers: int = 0,
 ) -> int:
-    """Calculate current layer from Z position (fallback when Klipper
-    does not provide ``print_stats.info.current_layer``).
+    """Return the layer at Z when Klipper reports none; 0 before the first layer.
 
-    Formula ported from Mainsail ``getPrintCurrentLayer`` getter:
-    ``src/store/printer/getters.ts`` in ``mainsail-crew/mainsail``.
-
-    Uses ``ceil((z - first_layer_height) / layer_height + 1)``
-    and clamps the result to ``[0, max_layers]``.
-
-    Returns:
-        int: Current layer number (0 when not yet printing).
+    Port of mainsail-crew/mainsail getPrintCurrentLayer, src/store/printer/getters.ts.
     """
     if layer_height <= 0 or first_layer_height < 0:
         return 0
@@ -251,16 +216,9 @@ def calculate_max_layers(
     layer_height: float,
     first_layer_height: float,
 ) -> int:
-    """Calculate total layers from metadata dimensions (fallback when
-    Klipper does not provide ``print_stats.info.total_layer``).
+    """Return the layer count from metadata when Klipper reports none; 0 if unknown.
 
-    Formula ported from Mainsail ``getPrintMaxLayers`` getter:
-    ``src/store/printer/getters.ts`` in ``mainsail-crew/mainsail``.
-
-    Uses ``ceil((object_height - first_layer_height) / layer_height + 1)``.
-
-    Returns:
-        int: Total layer count, or 0 if metadata is insufficient.
+    Port of mainsail-crew/mainsail getPrintMaxLayers, src/store/printer/getters.ts.
     """
     if layer_height <= 0 or object_height <= 0:
         return 0
@@ -276,7 +234,7 @@ def estimate_print_time(seconds: int) -> list[int]:
 
 
 def format_duration(seconds: int) -> str:
-    """Seconds as "1d 2h 3m", or "Ns" under a minute."""
+    """Format seconds as "1d 2h 3m", or "Ns" under a minute."""
     if seconds < 60:
         return f"{seconds}s"
     days, hours, mins, _ = estimate_print_time(seconds)
@@ -288,12 +246,12 @@ def format_duration(seconds: int) -> str:
 
 
 def format_weight(grams: float) -> str:
-    """Grams as "g", or "kg" past 499g."""
+    """Format grams as "g", or "kg" past 499 g."""
     return f"{grams / 1000:.2f}kg" if grams > 499 else f"{grams:.2f}g"
 
 
 def parse_materials(filament_type: object) -> list[str]:
-    """filament_type (str, list, JSON, CSV or ;-list) as unique names, [] if unknown."""
+    """Return unique names from a filament_type of any slicer format; [] if unknown."""
     if isinstance(filament_type, str):
         text = filament_type.strip()
         if text.startswith("[") and text.endswith("]"):
@@ -328,16 +286,7 @@ def normalize(
 def check_filepath_permission(
     filepath: str | pathlib.Path, access_type: int = os.R_OK
 ) -> bool:
-    """Check whether *filepath* exists and has the requested access.
-
-    Args:
-        filepath: Path to file.
-        access_type: ``os.F_OK`` (existence), ``os.R_OK`` (read),
-            ``os.W_OK`` (write), or ``os.X_OK`` (execute).
-
-    Returns:
-        ``True`` if the file exists and satisfies *access_type*.
-    """
+    """Return True if *filepath* exists and allows *access_type* (an os.*_OK flag)."""
     path = pathlib.Path(filepath)
     return path.is_file() and os.access(path, access_type)
 
@@ -382,36 +331,32 @@ def atomic_write_text(path: pathlib.Path, text: str) -> None:
 
 
 def get_file_name(filename: str | None) -> str:
-    """Extract the basename from a file path (handles ``/`` and ``\\``).
-
-    Returns:
-        The last path component, or ``""`` if *filename* is falsy.
-    """
+    """Return the last part of a ``/`` or ``\\`` path; "" if *filename* is falsy."""
     if not filename:
         return ""
     return pathlib.PurePosixPath(filename.replace("\\", "/")).name
 
 
 def get_parent_dir(path: str) -> str:
-    """POSIX parent of *path*, "" at the gcodes root."""
+    """Return the POSIX parent of *path*; "" at the gcodes root."""
     parent = pathlib.PurePosixPath(path.removeprefix("/")).parent
     return "" if str(parent) == "." else str(parent)
 
 
 def is_usb_mount(path: str) -> bool:
-    """True for a top-level USB symlink name."""
+    """Return True for a top-level USB symlink name."""
     name = path.strip("/")
     return bool(name) and "/" not in name and name.startswith(USB_LINK_PREFIXES)
 
 
 def is_usb_path(path: str) -> bool:
-    """True for a USB mount or anything under one."""
+    """Return True for a USB mount or anything under one."""
     return is_usb_mount(path.strip("/").split("/", 1)[0])
 
 
 def resolve_thumbnail_path(
     gcode_root: pathlib.Path, requested_path: str, relative_path: str
 ) -> pathlib.Path:
-    """Thumbnail path resolved against the gcode's own directory."""
+    """Return the thumbnail path resolved against the gcode's own directory."""
     parent = pathlib.PurePosixPath(requested_path.removeprefix("/")).parent
     return gcode_root / parent / relative_path

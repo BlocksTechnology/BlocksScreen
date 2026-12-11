@@ -54,7 +54,7 @@ class InputShaperPage(QtWidgets.QStackedWidget):
         else:
             super().__init__()
 
-        # flag that disable all UI usage (headless per say) <- current use on utilities tab
+        # True disables all UI (headless); the utilities tab uses this mode.
         self.logic: bool = logic
 
         self.currentItem: ListItem | None = None
@@ -129,9 +129,7 @@ class InputShaperPage(QtWidgets.QStackedWidget):
         self.setCurrentIndex(self.indexOf(self.manual_is))
 
     def handle_gcode_response(self, data: list[str]) -> None:
-        """
-        Parses a Klipper Input Shaper console message and updates self.is_types.
-        """
+        """Parse a Klipper input shaper console message into self.is_types."""
 
         if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], str):
             _logger.warning("Invalid IS response format: %s", data)
@@ -227,7 +225,7 @@ class InputShaperPage(QtWidgets.QStackedWidget):
         return None
 
     def set_type_dictionary(self, types: dict) -> None:
-        """Receives the dictionary of input shaper types from the utilities tab"""
+        """Store the input shaper types received from the utilities tab."""
         self.type_dict = types
 
     @QtCore.pyqtSlot(str, name="on-klippy-state")
@@ -359,21 +357,19 @@ class InputShaperPage(QtWidgets.QStackedWidget):
             self._run.run(gcode, rehome="G28")
 
     def reset_view_model(self) -> None:
-        """Clears items from ListView
-        (Resets `QAbstractListModel` by clearing entries)
-        """
+        """Clear the list model entries."""
         if self.logic:
             return
         self.model.clear()
         self.entry_delegate.clear()
 
     def deleteLater(self) -> None:
-        """Schedule the object for deletion, resets the list model first"""
+        """Reset the list model, then schedule the object for deletion."""
         self.reset_view_model()
         return super().deleteLater()
 
     def build_model_list(self) -> None:
-        """Builds the model list (`self.model`) containing updatable clients"""
+        """Select the first list entry and show its details."""
         if self.logic:
             return
         self.update_buttons_list_widget.blockSignals(True)
@@ -385,9 +381,7 @@ class InputShaperPage(QtWidgets.QStackedWidget):
 
     @QtCore.pyqtSlot(ListItem, name="on-item-clicked")
     def on_item_clicked(self, item: ListItem) -> None:
-        """Setup information for the currently clicked list item on the info box.
-        Keeps track of the list item
-        """
+        """Show the clicked item's details in the info box and remember it."""
         if self.logic:
             return
         self.currentItem = item
@@ -436,7 +430,7 @@ class InputShaperPage(QtWidgets.QStackedWidget):
         self.setCurrentIndex(self.indexOf(self.is_page))
 
     def add_type_entry(self, cli_name: str, recommended: str = "") -> None:
-        """Adds a new item to the list model"""
+        """Add an item to the list model."""
         if self.logic:
             return
         item = ListItem(
@@ -453,7 +447,7 @@ class InputShaperPage(QtWidgets.QStackedWidget):
         self.model.add_item(item)
 
     def _setup_ui(self) -> None:
-        """Setup UI for updatePage"""
+        """Build the page UI."""
         sizePolicy = QtWidgets.QSizePolicy(
             QtWidgets.QSizePolicy.Policy.MinimumExpanding,
             QtWidgets.QSizePolicy.Policy.MinimumExpanding,
@@ -520,8 +514,6 @@ class InputShaperPage(QtWidgets.QStackedWidget):
 
         self.is_header_title.setText("Input Shaper")
         self.is_back_btn.setText("Back")
-
-        #  MANUAL INPUT SHAPPER PAGE DOWN HERE DONT TOUCH  . thx :D
 
         self.manual_is = QtWidgets.QWidget(self)
         self.manual_is.setSizePolicy(sizePolicy)
@@ -609,7 +601,6 @@ class InputShaperPage(QtWidgets.QStackedWidget):
         )
 
         self.update_buttons_layout = QtWidgets.QVBoxLayout(self.manual_is)
-        # self.update_buttons_layout.setContentsMargins(15, 20, 20, 5)
         self.update_buttons_layout.addWidget(self.update_buttons_list_widget, 0)
 
         self.update_buttons_frame.setLayout(self.update_buttons_layout)

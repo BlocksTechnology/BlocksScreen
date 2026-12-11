@@ -65,10 +65,9 @@ def _accept_amu(consent_path):
 
 
 def _boot(dirs, monkeypatch, devices, consent_path=None, accepted=True):
-    """Construct the manager like the app does at startup (runs sync()).
+    """Construct the manager as the app does at startup (runs sync()).
 
-    accepted: the user already said yes to the AMU prompt on an earlier run
-    (the default, so the layout tests below see the AMU template applied).
+    *accepted* means the AMU prompt was accepted on an earlier run (the default).
     """
     repo, config_dir, backup = dirs
     if consent_path is None:
@@ -125,8 +124,8 @@ class TestBoot:
         _boot(dirs, monkeypatch, [BEACON])
         text = _printer_cfg(dirs)
         _assert_repo_layout(text)
-        # byte-for-byte the repo file apart from the beacon serial - no
-        # banner or blank line lost around where [mcu mmu] was
+        # Byte-for-byte the repo file apart from the beacon serial: no banner or
+        # blank line lost where [mcu mmu] was.
         assert text == PRINTER_CFG.replace(
             "[beacon]\nserial:\n", f"[beacon]\nserial: {BEACON.symlink}\n"
         )
