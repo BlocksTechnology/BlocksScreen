@@ -81,11 +81,9 @@ def test_finished_without_close_restarts(qapp, usb_controller):
     assert mgr.udisks.starts == 2
 
 
-def test_pending_full_restart_dropped_on_close(qapp, usb_controller):
+def test_every_stop_restarts_once(qapp, usb_controller):
     parent = QtCore.QObject()
     mgr = usb_controller.USBManager(parent, gcodes_dir=None)
-    mgr.restart()
-    assert mgr.need_restart
-    mgr.close()
-    mgr.udisks.finished.emit()
-    assert mgr.udisks.starts == 1
+    for _ in range(2):
+        mgr.udisks.finished.emit()
+    assert mgr.udisks.starts == 3

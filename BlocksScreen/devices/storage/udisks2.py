@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import logging
 import os
 import pathlib
@@ -28,8 +29,6 @@ AlreadyMountedException = "org.freedesktop.UDisks2.Error.AlreadyMounted"
 _STOP_WAIT_MS = 15000
 # Detached monitors stay referenced until they finish, so sip never collects a live one.
 _DETACHED: list[QtCore.QThread] = []
-
-_T = typing.TypeVar(name="_T")
 
 
 def validate_label(label: str, strict: bool = True, max_length: int = 100) -> str:
@@ -95,35 +94,28 @@ def validate_label(label: str, strict: bool = True, max_length: int = 100) -> st
     return final_label if final_label else ""
 
 
+def _on_task_done(
+    task_stack: set[asyncio.Task[typing.Any]], task: asyncio.Task[typing.Any]
+) -> None:
+    """Drop the finished task and log its exception, if any."""
+    task_stack.discard(task)
+    if task.cancelled():
+        logging.debug("Task %s was cancelled", task.get_name())
+        return
+    exc = task.exception()
+    if exc is not None:
+        logging.error("Caught exception in %s: %s", task.get_name(), exc, exc_info=exc)
+
+
 def fire_n_forget(
     coro: Coroutine[typing.Any, typing.Any, typing.Any],
     name: str,
     task_stack: set[asyncio.Task[typing.Any]],
 ) -> asyncio.Task[typing.Any]:
+    """Schedule coro as a task kept alive in task_stack until it finishes."""
     task: asyncio.Task[typing.Any] = asyncio.create_task(coro, name=name)
     task_stack.add(task)
-    """Create a task for a specified coroutine and run it
-
-    Args: 
-        coro (Coroutine): coroutine to create task 
-        name (str): Name for the task 
-        task_stack (set): Task stack that keeps track of currently running tasks
-    """
-
-    def cleanup(task: asyncio.Task[_T]) -> None:
-        """Cleanup task"""
-        task_stack.discard(task)
-        try:
-            task.result()
-        except asyncio.CancelledError:
-            task.cancel()
-            logging.error("Task %s was cancelled", task.get_name())
-        except Exception as e:
-            logging.error(
-                "Caught exception in %s : %s", task.get_name(), e, exc_info=True
-            )
-
-    task.add_done_callback(cleanup)
+    task.add_done_callback(functools.partial(_on_task_done, task_stack))
     return task
 
 
@@ -643,26 +635,6 @@ class UDisksDBusAsync(QtCore.QThread):
                 continue
             if self.rem_symlink(dir):
                 self.device_unmounted[str].emit(dir.as_posix())
-
-    def _resolve_symlinks(
-        self, path: str | pathlib.Path, mount_path: str | pathlib.Path
-    ) -> bool:
-        """Checks if `gcodes directory` already has a symlink that
-        resolves to the same mount directory.
-
-
-        This method returns on the first encounter. It does not
-        evaluate any other symlinks after that.
-        """
-        for dir in self.gcodes_path.rglob("*"):
-            if os.path.islink(dir):
-                if (
-                    pathlib.Path(path).resolve().as_posix()
-                    == pathlib.Path(mount_path).as_posix()
-                ):
-                    # This `path` resolves to the `mount_path`
-                    return True
-        return False
 
     def _cleanup_legacy_dir(self) -> None:
         """Removes legacy directory that contained symlinks
