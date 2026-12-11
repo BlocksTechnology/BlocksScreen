@@ -8,16 +8,7 @@ MENU_ROW_H = 80
 def fixed_menu_grid(
     parent: QtWidgets.QWidget, grid: QtWidgets.QGridLayout, rows: int = 3
 ) -> QtWidgets.QWidget:
-    """Wrap a menu grid in a fixed-height widget so its rows never shift.
-
-    Args:
-        parent: Parent widget of the returned container.
-        grid: The button grid to wrap.
-        rows: Number of rows to reserve, whether or not they are filled.
-
-    Returns:
-        The container widget holding ``grid``.
-    """
+    """Wrap a menu grid in a fixed-height widget so its rows never shift."""
     for r in range(rows):
         grid.setRowMinimumHeight(r, MENU_ROW_H)
     grid.setContentsMargins(0, 0, 0, 0)

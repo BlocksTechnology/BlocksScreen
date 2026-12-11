@@ -11,14 +11,12 @@ logger = logging.getLogger(__name__)
 
 
 class FilesPage(QtWidgets.QWidget):
-    # Signals
     request_back = QtCore.pyqtSignal(name="request_back")
     file_selected = QtCore.pyqtSignal(str, dict, name="file_selected")
     request_dir_info = QtCore.pyqtSignal(
         [], [str], [str, bool], name="api_get_dir_info"
     )
 
-    # Constants
     GCODE_EXTENSION = ".gcode"
     # Moonraker indexes a new symlink async; refresh again after this.
     USB_SETTLE_MS = 1500
@@ -35,7 +33,6 @@ class FilesPage(QtWidgets.QWidget):
         "Import Order",
     )
 
-    # Icon paths
     ICON_PATHS = {
         "back_folder": ":/ui/media/btn_icons/back_folder.svg",
         "folder": ":/ui/media/btn_icons/folderIcon.svg",
@@ -76,7 +73,7 @@ class FilesPage(QtWidgets.QWidget):
 
     @property
     def current_directory(self) -> str:
-        """Get current directory path."""
+        """The current directory path."""
         return self._curr_dir
 
     @current_directory.setter
@@ -117,7 +114,6 @@ class FilesPage(QtWidgets.QWidget):
         """Update display when USB files are preloaded."""
         current = self._curr_dir.removeprefix("/")
 
-        # If we're currently in this USB folder, update the file list
         if current == usb_path:
             self._file_list = files.copy()
             if self.isVisible():
@@ -165,7 +161,6 @@ class FilesPage(QtWidgets.QWidget):
         """Handle file modification from Moonraker."""
         path = file_data.get("path", file_data.get("filename", ""))
         if path:
-            # Remove old entry and request fresh metadata
             self.on_file_removed(path)
             self.on_file_added(file_data)
 
@@ -221,7 +216,6 @@ class FilesPage(QtWidgets.QWidget):
         self._curr_dir = ""
         self._pending_action = False
 
-        # Request fresh data for root directory
         self.request_dir_info[str].emit("")
 
     @QtCore.pyqtSlot(str, str, name="on_usb_added")
@@ -267,8 +261,7 @@ class FilesPage(QtWidgets.QWidget):
         self.request_dir_info[str].emit(self._curr_dir)
 
     def showEvent(self, event: QtGui.QShowEvent) -> None:
-        """Handle widget becoming visible."""
-        # Request fresh data when becoming visible
+        """Request fresh data for the current directory when shown."""
         self.request_dir_info[str].emit(self._curr_dir)
         super().showEvent(event)
 
@@ -327,7 +320,7 @@ class FilesPage(QtWidgets.QWidget):
         return items
 
     def _desired_directory_items(self) -> list[ListItem]:
-        """Dir rows A-Z, skipping dot-dirs."""
+        """Directory rows A-Z, skipping dot directories."""
         rows = sorted(self._directories, key=lambda d: d.get("dirname", "").lower())
         return [
             self._make_directory_item(d)
@@ -405,7 +398,7 @@ class FilesPage(QtWidgets.QWidget):
         return self._row("Go Back", "", self._icons.get("back_folder"), None)
 
     def _make_directory_item(self, dir_data: dict) -> ListItem:
-        """Dir row; root USB mounts get the USB icon."""
+        """Directory row; root USB mounts get the USB icon."""
         name = str(dir_data.get("dirname", ""))
         icon = self._icons.get("folder")
         if not self._curr_dir and helper_methods.is_usb_mount(name):
@@ -542,10 +535,9 @@ class FilesPage(QtWidgets.QWidget):
         return helper_methods.format_duration(seconds)
 
     def _get_display_name(self, filename: str) -> str:
-        """Get display name from filename (without path and extension)."""
+        """Return *filename* without its directory or .gcode extension."""
         name = helper_methods.get_file_name(filename)
 
-        # Remove .gcode extension
         if name.lower().endswith(self.GCODE_EXTENSION):
             name = name[:-6]
 
@@ -562,13 +554,11 @@ class FilesPage(QtWidgets.QWidget):
 
     def _connect_signals(self) -> None:
         """Connect internal signals."""
-        # Button connections
         self._reload_button.clicked.connect(
             lambda: self.request_dir_info[str].emit(self._curr_dir)
         )
         self.back_btn.clicked.connect(self.reset_dir)
 
-        # List widget connections
         self._list_widget.verticalScrollBar().valueChanged.connect(
             self._handle_scrollbar_value_changed
         )
@@ -577,12 +567,10 @@ class FilesPage(QtWidgets.QWidget):
             lambda value: self._list_widget.verticalScrollBar().setValue(value)
         )
 
-        # Delegate connections
         self._entry_delegate.item_selected.connect(self._on_item_selected)
 
     def _setup_ui(self) -> None:
         """Set up the widget UI."""
-        # Size policy
         size_policy = QtWidgets.QSizePolicy(
             QtWidgets.QSizePolicy.Policy.MinimumExpanding,
             QtWidgets.QSizePolicy.Policy.MinimumExpanding,
@@ -592,31 +580,25 @@ class FilesPage(QtWidgets.QWidget):
         self.setSizePolicy(size_policy)
         self.setMinimumSize(QtCore.QSize(710, 400))
 
-        # Font
         font = QtGui.QFont()
         font.setStyleStrategy(QtGui.QFont.StyleStrategy.PreferAntialias)
         self.setFont(font)
 
-        # Layout direction and style
         self.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
         self.setAutoFillBackground(False)
         self.setStyleSheet("#file_page { background-color: transparent; }")
 
-        # Main layout
         main_layout = QtWidgets.QVBoxLayout(self)
         main_layout.setObjectName("main_layout")
 
-        # Header layout
         header_layout = self._create_header_layout()
         main_layout.addLayout(header_layout)
 
-        # Separator line
         line = QtWidgets.QFrame(parent=self)
         line.setFrameShape(QtWidgets.QFrame.Shape.HLine)
         line.setFrameShadow(QtWidgets.QFrame.Shadow.Sunken)
         main_layout.addWidget(line)
 
-        # Content layout
         content_layout = self._create_content_layout()
         main_layout.addLayout(content_layout)
 
@@ -625,7 +607,6 @@ class FilesPage(QtWidgets.QWidget):
         layout = QtWidgets.QHBoxLayout()
         layout.setObjectName("header_layout")
 
-        # Back button
         self.back_btn = IconButton(parent=self)
         self.back_btn.setMinimumSize(QtCore.QSize(60, 60))
         self.back_btn.setMaximumSize(QtCore.QSize(60, 60))
@@ -654,7 +635,6 @@ class FilesPage(QtWidgets.QWidget):
 
         layout.addStretch(1)
 
-        # Reload button
         self._reload_button = IconButton(parent=self)
         self._reload_button.setMinimumSize(QtCore.QSize(60, 60))
         self._reload_button.setMaximumSize(QtCore.QSize(60, 60))
@@ -673,7 +653,6 @@ class FilesPage(QtWidgets.QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setObjectName("content_layout")
 
-        # Placeholder label
         font = QtGui.QFont()
         font.setPointSize(25)
         self._label = QtWidgets.QLabel("No Files found")
@@ -681,14 +660,11 @@ class FilesPage(QtWidgets.QWidget):
         self._label.setStyleSheet("color: gray;")
         self._label.hide()
 
-        # List widget
         self._list_widget = self._create_list_widget()
 
-        # Scrollbar
         self._scrollbar = CustomScrollBar()
         self._scrollbar.show()
 
-        # Add widgets to layout
         layout.addWidget(
             self._label,
             alignment=(
@@ -730,7 +706,6 @@ class FilesPage(QtWidgets.QWidget):
             QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers
         )
 
-        # Enable touch gestures
         QtWidgets.QScroller.grabGesture(
             list_widget,
             QtWidgets.QScroller.ScrollerGestureType.TouchGesture,
@@ -740,7 +715,6 @@ class FilesPage(QtWidgets.QWidget):
             QtWidgets.QScroller.ScrollerGestureType.LeftMouseButtonGesture,
         )
 
-        # Configure scroller properties
         scroller = QtWidgets.QScroller.scroller(list_widget)
         props = scroller.scrollerProperties()
         props.setScrollMetric(

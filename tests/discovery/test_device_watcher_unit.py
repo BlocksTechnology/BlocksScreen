@@ -168,7 +168,9 @@ class ProfileManager:
             match_devices,
         )
 
-        waiting = [p for p in self.profiles if p.confirm and p.name not in self.accepted]
+        waiting = [
+            p for p in self.profiles if p.confirm and p.name not in self.accepted
+        ]
         return [
             p.name
             for p, d in match_devices(waiting, devices)
@@ -199,7 +201,9 @@ def test_amu_identified_by_usb_id_updates_config(qtbot, sock_path):
         daemon.close()
     assert blocker.args == [["amu"]]
     assert "[mcu mmu]" in manager.text
-    assert f"serial: /dev/serial/by-id/{AMU_SERIAL_BY_ID['symlink_name']}" in manager.text
+    assert (
+        f"serial: /dev/serial/by-id/{AMU_SERIAL_BY_ID['symlink_name']}" in manager.text
+    )
 
 
 def test_amu_without_reported_id_is_not_recognised(qtbot, sock_path):
@@ -306,7 +310,9 @@ class TestPollFallback:
         from devices.discovery import serial_devices as sd
 
         found = []
-        monkeypatch.setattr(sd.SerialScanner, "legacy_scan", staticmethod(lambda: found))
+        monkeypatch.setattr(
+            sd.SerialScanner, "legacy_scan", staticmethod(lambda: found)
+        )
         manager = ProfileManager()
         watcher = DeviceConfigWatcher(manager, client=DeviceDiscoveryClient(sock_path))
         monkeypatch.setattr(watcher, "POLL_MS", 50)

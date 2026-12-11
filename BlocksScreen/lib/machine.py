@@ -1,6 +1,3 @@
-#
-# Machine manager
-#
 import logging
 import subprocess  # nosec: B404
 import typing
@@ -24,12 +21,12 @@ class MachineControl(QtCore.QObject):
 
     @QtCore.pyqtSlot(name="machine_restart")
     def machine_restart(self) -> str | None:
-        """Reboot machine"""
+        """Reboot the machine."""
         return self._run_command(["sudo", "-n", "systemctl", "reboot"])
 
     @QtCore.pyqtSlot(name="machine_shutdown")
     def machine_shutdown(self) -> str | None:
-        """Shutdown machine"""
+        """Shut down the machine."""
         return self._run_command(["sudo", "-n", "systemctl", "poweroff"])
 
     @QtCore.pyqtSlot(name="restart_klipper_service")
@@ -48,11 +45,11 @@ class MachineControl(QtCore.QObject):
 
     @QtCore.pyqtSlot(name="restart_moonraker_service")
     def restart_moonraker_service(self) -> str | None:
-        """Restart moonraker service"""
+        """Restart the Moonraker service."""
         return self._run_command([*_SYSTEMCTL, "restart", "moonraker.service"])
 
     def _unit_loaded(self, unit: str) -> bool:
-        """True if systemd knows ``unit``; printers without a host MCU lack it."""
+        """Return True if systemd knows ``unit``; it is absent without a host MCU."""
         if unit not in self._load_states:
             out = self._run_command(
                 ["systemctl", "show", "--property=LoadState", "--value", unit]
@@ -64,14 +61,7 @@ class MachineControl(QtCore.QObject):
         return self._load_states[unit]
 
     def check_service_state(self, service_name: str | None):
-        """Check service status
-
-        Args:
-            service_name (str): service name
-
-        Returns:
-            _type_: output of the command `systemctl is-active <service name>`
-        """
+        """Return the `systemctl is-active` output for *service_name*."""
         if service_name is None:
             return None
         return self._run_command(["systemctl", "is-active", service_name])

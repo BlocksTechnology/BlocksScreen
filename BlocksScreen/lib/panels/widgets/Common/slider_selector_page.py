@@ -85,7 +85,7 @@ class SliderPage(QtWidgets.QWidget):
             self.slider.setSliderPosition(self._live)
 
     def set_name(self, name: str) -> None:
-        """Sets the header name for the page"""
+        """Set the page header name."""
         self.name = name
         self.object_name_label.setText(str(name))
         self._hold.stop()
@@ -97,19 +97,19 @@ class SliderPage(QtWidgets.QWidget):
         self.current_value_label.setText(f"{value} %")
 
     def set_slider_position(self, value: int) -> None:
-        """Set slider position from value, updates the widget"""
+        """Move the slider to *value* and update the widget."""
         self.slider.setSliderPosition(int(value))
 
     def set_slider_minimum(self, value: int) -> None:
-        """Set slider minimum value"""
+        """Set the slider minimum value."""
         self.slider.setMinimum(value)
 
     def set_slider_maximum(self, value: int) -> None:
-        """Set slider maximum value"""
+        """Set the slider maximum value."""
         self.slider.setMaximum(value)
 
     def paintEvent(self, a0: QtGui.QPaintEvent) -> None:
-        """Custom painting for the widget"""
+        """Paint the widget."""
         painter = QtGui.QPainter(self)
         painter.setRenderHint(painter.RenderHint.Antialiasing)
         painter.setRenderHint(painter.RenderHint.LosslessImageRendering)
@@ -118,7 +118,7 @@ class SliderPage(QtWidgets.QWidget):
         painter.end()
 
     def _setup_ui(self) -> None:
-        """Setup the components for the widget"""
+        """Build the widget UI."""
         self.setMinimumSize(QtCore.QSize(700, 410))
         self.setMaximumSize(QtCore.QSize(720, 420))
         sizePolicy = QtWidgets.QSizePolicy(
