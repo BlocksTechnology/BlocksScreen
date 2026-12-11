@@ -289,6 +289,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.run_gcode_signal.connect(self.ws.api.run_gcode)
 
         self.main_content_widget.currentChanged.connect(slot=self.reset_tab_indexes)
+        # Only the user closes the update page; Klipper-ready page jumps must not.
+        self.main_content_widget.tabBarClicked.connect(self.update_page.hide)
         self.call_network_panel.connect(self.networkPanel.show_network_panel)
         self.call_notification_panel.connect(self.notiPage.show_notification_panel)
         self.networkPanel.update_wifi_icon.connect(self.change_wifi_icon)
@@ -630,7 +632,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """Notify the user and open the update page when a reboot is needed."""
         self.show_notifications.emit(
             "updater",
-            "Reboot the printer to finish the update",
+            UpdatePage.REBOOT_NOTE,
             Severity.WARNING.value,
             False,
         )
@@ -1072,7 +1074,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.controlPanel.setCurrentIndex(0)
         self.utilitiesPanel.setCurrentIndex(0)
         self.networkPanel.setCurrentIndex(0)
-        self.update_page.hide()
 
     def current_panel_index(self) -> int:
         """Helper function to get the index of the current page in the current tab

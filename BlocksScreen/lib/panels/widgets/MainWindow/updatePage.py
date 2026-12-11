@@ -95,6 +95,7 @@ class UpdatePage(QtWidgets.QWidget):
         {1: "updating packages", 2: "upgrading packages"}
     )
 
+    REBOOT_NOTE: typing.Final[str] = "Reboot the printer to finish the update"
     # Same states the daemon's klipper_printing() and bs_wait_moonraker_idle wait on.
     _PRINT_ACTIVE: typing.ClassVar[frozenset[str]] = frozenset({"printing", "paused"})
     _IDLE_STATES: typing.ClassVar[frozenset[str]] = frozenset(
@@ -317,13 +318,13 @@ class UpdatePage(QtWidgets.QWidget):
                     "Tap refresh to try again"
                 )
             elif reboot_needed:
-                text = "Reboot the printer to finish the update"
+                text = self.REBOOT_NOTE
             else:
                 text = "All systems up to date"
             if reboot_needed:
                 if errored:
                     # Keep the reboot note visible next to the error
-                    text += "\nReboot the printer to finish the last update"
+                    text += f"\n{self.REBOOT_NOTE}"
                 self.reboot_btn.show()
             label = self._make_white_label(
                 text,
@@ -345,7 +346,7 @@ class UpdatePage(QtWidgets.QWidget):
         if reboot_needed:
             # Keep the reboot note visible next to the pending update
             note = self._make_white_label(
-                "Reboot the printer to finish the last update",
+                self.REBOOT_NOTE,
                 18,
                 QtCore.Qt.AlignmentFlag.AlignCenter,
             )

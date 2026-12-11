@@ -242,7 +242,7 @@ class TestBuildCards:
             for c in page._cards_layout.addWidget.call_args_list
             if hasattr(c.args[0], "text")
         ]
-        assert "Reboot the printer to finish the last update" in texts
+        assert "Reboot the printer to finish the update" in texts
 
     def test_pending_reboot_shown_when_a_check_fails(self, page):
         page._statuses = {
@@ -256,7 +256,7 @@ class TestBuildCards:
             for c in page._cards_layout.addWidget.call_args_list
             if hasattr(c.args[0], "text")
         ]
-        assert texts[0].endswith("\nReboot the printer to finish the last update")
+        assert texts[0].endswith("\nReboot the printer to finish the update")
 
     @pytest.mark.parametrize(
         ("other", "text"),
