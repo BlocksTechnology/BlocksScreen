@@ -98,6 +98,20 @@ class TestKlippyDisconnectedAutoRestartGuard:
         fake_window.loadscreen.show.assert_not_called()
         assert fake_window._klipper_auto_restart_pending is False
 
+    @pytest.mark.parametrize("manual_restart_pending", [True, False])
+    def test_grace_rearmed_only_while_manual_restart_runs(
+        self, manual_restart_pending
+    ) -> None:
+        fake_window = _make_fake_window(
+            manual_restart_pending=manual_restart_pending, ws_connected=False
+        )
+
+        MainWindow._auto_restart_klipper(fake_window)
+
+        assert (
+            fake_window._klipper_disconnect_grace.start.called is manual_restart_pending
+        )
+
 
 # Panel indices used by the print-tab invariant fixtures.
 _MAIN_PAGE_IDX = 0
@@ -198,6 +212,8 @@ def _make_device_window(**state) -> SimpleNamespace:
         device_config_declined=MagicMock(),
         _show_device_confirmation=MagicMock(),
         cancelpage=MagicMock(),
+        conn_window=SimpleNamespace(manual_restart_pending=False),
+        klippy_status=SimpleNamespace(state="ready"),
         width=lambda: 800,
         height=lambda: 480,
     )
@@ -209,6 +225,7 @@ def _make_device_window(**state) -> SimpleNamespace:
         "_heater_on",
         "_track_heater",
         "_try_device_config_restart",
+        "_retry_device_restart_after_manual",
         "_begin_klipper_restart",
         "on_device_config_changed",
         "on_device_confirmation_required",
@@ -540,10 +557,23 @@ def _make_update_overlay_window() -> SimpleNamespace:
         utilitiesPanel=None,
         isVisible=lambda: True,
         _early_loadscreen=None,
+        conn_window=SimpleNamespace(owns_overlay=False, manual_restart_pending=False),
     )
     win._apply_loadscreen = MethodType(MainWindow._apply_loadscreen, win)
     win.ws.api.restart_service.return_value = True
     return win
+
+
+@pytest.mark.parametrize("from_conn_page, hides", [(False, 0), (True, 1)])
+def test_restart_overlay_hidden_only_by_connection_page(from_conn_page, hides) -> None:
+    win = _make_update_overlay_window()
+    win._update_in_progress = False
+    win.conn_window.owns_overlay = True
+    win.sender = lambda: win.conn_window if from_conn_page else object()
+
+    MainWindow.show_loadscreen(win, False, "")
+
+    assert win.loadscreen.hide.call_count == hides
 
 
 @pytest.mark.parametrize("show, restarts", [(False, 1), (True, 0)])
@@ -563,6 +593,38 @@ def test_update_overlay_dismiss_retries_deferred_restart(
 
     assert win.ws.api.restart_service.call_count == restarts
     assert win._device_restart_pending is (restarts == 0)
+
+
+@pytest.mark.parametrize("end_state", ["ready", "error"])
+def test_device_restart_waits_for_manual_restart_then_retries(
+    monkeypatch, end_state
+) -> None:
+    monkeypatch.setattr(
+        "BlocksScreen.lib.panels.mainWindow.QtCore.QTimer.singleShot",
+        lambda _ms, fn: fn(),
+    )
+    win = _make_update_overlay_window()
+    win._update_in_progress = False
+    win._klippy_state = "startup"
+    win.klippy_status.state = "startup"
+    win.conn_window.manual_restart_pending = True
+    win.sender = lambda: win.conn_window
+    win.request_klipper_restart()
+    win.ws.api.restart_service.assert_not_called()
+
+    # notify_klippy_ready arrives before the server.info ready
+    win.klippy_status.state = end_state
+    win.conn_window.manual_restart_pending = False
+    if end_state == "error":
+        win._klippy_state = "error"
+    MainWindow.show_loadscreen(win, False, "")
+    if end_state == "ready":
+        win._on_klippy_state("ready")
+
+    win.ws.api.restart_service.assert_called_once_with("klipper")
+    assert win._device_restart_pending is False
+    # The late ready must not end the device restart
+    assert win._klipper_auto_restart_pending is True
 
 
 def test_update_overlay_before_first_show_waits_for_window() -> None:
@@ -702,13 +764,19 @@ def test_own_console_echo_is_not_shown_twice(line, pops) -> None:
 
 
 @pytest.mark.parametrize(
-    ("update", "reconnect", "drops"),
-    [(False, False, True), (True, False, False), (False, True, False)],
+    ("update", "reconnect", "restart", "drops"),
+    [
+        (False, False, False, True),
+        (True, False, False, False),
+        (False, True, False, False),
+        (False, False, True, False),
+    ],
 )
-def test_error_keeps_the_update_overlay(update, reconnect, drops) -> None:
+def test_error_keeps_the_update_overlay(update, reconnect, restart, drops) -> None:
     win = SimpleNamespace(
         _update_in_progress=update,
         _post_update_reconnect=reconnect,
+        conn_window=SimpleNamespace(owns_overlay=restart),
         show_loadscreen=MagicMock(),
         in_case_error=MagicMock(),
     )

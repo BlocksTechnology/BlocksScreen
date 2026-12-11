@@ -498,13 +498,19 @@ class MainWindow(QtWidgets.QMainWindow):
                 if not show:
                     # A boot-sync restart deferred by the update has no other retry.
                     QtCore.QTimer.singleShot(0, self._try_device_config_restart)
+            elif _sender is self.conn_window and not show:
+                QtCore.QTimer.singleShot(0, self._retry_device_restart_after_manual)
+            if not show and (
+                self._post_update_reconnect
+                or self._update_in_progress
+                or self._klipper_auto_restart_pending
+            ):
+                return
+            # Only the connection page may hide its restart overlay
             if (
                 not show
-                and self._post_update_reconnect
-                or not show
-                and self._update_in_progress
-                or not show
-                and self._klipper_auto_restart_pending
+                and self.conn_window.owns_overlay
+                and _sender is not self.conn_window
             ):
                 return
 
@@ -589,10 +595,13 @@ class MainWindow(QtWidgets.QMainWindow):
     @QtCore.pyqtSlot(name="auto-restart-klipper")
     def _auto_restart_klipper(self) -> None:
         """Restart the klipper service once it stays disconnected past the grace."""
+        if self.conn_window.manual_restart_pending:
+            # Re-arm so recovery still runs if the manual restart gives up
+            self._klipper_disconnect_grace.start()
+            return
         if (
             self._klipper_auto_restart_pending
             or self._update_in_progress
-            or self.conn_window.manual_restart_pending
             or not self.ws.connected
         ):
             return
@@ -950,6 +959,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return "an update is running"
         if self._klipper_auto_restart_pending:
             return "a Klipper restart is already in progress"
+        if self.conn_window.manual_restart_pending:
+            return "a restart from the connection page is in progress"
         return ""
 
     def _heater_on(self) -> bool:
@@ -967,6 +978,14 @@ class MainWindow(QtWidgets.QMainWindow):
             QtCore.QTimer.singleShot(
                 self.HEATER_OFF_SETTLE_MS, self._try_device_config_restart
             )
+
+    @QtCore.pyqtSlot(name="retry-device-restart-after-manual")
+    def _retry_device_restart_after_manual(self) -> None:
+        """Retry a device restart deferred by a manual restart."""
+        # server.info reports ready after notify_klippy_ready; _on_klippy_state retries then
+        if self.klippy_status.state == "ready" and self._klippy_state != "ready":
+            return
+        self._try_device_config_restart()
 
     @QtCore.pyqtSlot(name="try-device-config-restart")
     def _try_device_config_restart(self) -> None:
@@ -1342,8 +1361,12 @@ class MainWindow(QtWidgets.QMainWindow):
         return False
 
     def _clear_overlay_for_error(self) -> None:
-        """Drop the loading overlay for an error unless an update holds it."""
-        if not (self._update_in_progress or self._post_update_reconnect):
+        """Drop the loading overlay for an error unless an update or restart holds it."""
+        if not (
+            self._update_in_progress
+            or self._post_update_reconnect
+            or self.conn_window.owns_overlay
+        ):
             self.show_loadscreen(False, "", True)
         self.in_case_error.emit()
 
