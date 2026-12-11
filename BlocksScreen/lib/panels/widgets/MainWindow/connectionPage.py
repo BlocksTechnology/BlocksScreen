@@ -31,7 +31,7 @@ class _RestartPhase(enum.Enum):
     """User-started restart behind the overlay."""
 
     IDLE = enum.auto()
-    FIRMWARE = enum.auto()  # Escalates to a Klipper service restart at 30 s
+    FIRMWARE = enum.auto()  # Escalates to a service restart at 30 s
     KLIPPER = enum.auto()
 
 
@@ -41,6 +41,13 @@ class ConnectionPage(QtWidgets.QFrame):
     _FALLBACK_REASON: typing.Final[str] = "Press 'Firmware Restart' to recover."
     # Klipper's own "use RESTART" cue; FIRMWARE_RESTART cannot recover these errors.
     _HOST_RESTART_HINT: typing.Final[str] = '"RESTART"'
+    _NOT_CLEARED: typing.Final[str] = "Restart did not clear the error."
+    _MIN_OVERLAY_MS: typing.Final[int] = 2000
+    _MAX_RESTART_MS: typing.Final[int] = 120_000
+    # Klipper states of a restart still in progress; "" = link down or not yet polled
+    _RESTARTING_STATES: typing.Final[frozenset[str]] = frozenset(
+        {"", "startup", "disconnected"}
+    )
 
     _MESSAGES: typing.ClassVar[dict[ConnectionState, str]] = {
         ConnectionState.DISCONNECTED: "The printer is offline.\nReconnecting automatically…",
@@ -178,6 +185,22 @@ class ConnectionPage(QtWidgets.QFrame):
         self._restart_30s_timer.setInterval(30_000)
         self._restart_30s_timer.timeout.connect(self._on_restart_30s_elapsed)
 
+        # Cap for a restart stuck in startup
+        self._restart_cap_timer = QtCore.QTimer(self)
+        self._restart_cap_timer.setSingleShot(True)
+        self._restart_cap_timer.setInterval(self._MAX_RESTART_MS)
+        self._restart_cap_timer.timeout.connect(self._finish_restart)
+        self._link: str = ""
+        self._last_render: tuple[str, str, str] = ("", "", "")
+
+        # A repeated error returns in about 1 s; hold so the tap does not look ignored
+        self._restart_clock = QtCore.QElapsedTimer()
+        self._overlay_hold_timer = QtCore.QTimer(self)
+        self._overlay_hold_timer.setSingleShot(True)
+        self._overlay_hold_timer.timeout.connect(self._hide_load_panel)
+        self._message: str = ""
+        self._restart_from: str = ""
+
         self.restart_klipper_button.clicked.connect(self._on_restart_clicked)
         self.reboot_system_button.clicked.connect(self.reboot_clicked.emit)
         self.notification_button.clicked.connect(self.notification_button_clicked.emit)
@@ -188,6 +211,11 @@ class ConnectionPage(QtWidgets.QFrame):
     def manual_restart_pending(self) -> bool:
         """True while a user-initiated restart (firmware or printer) is in flight."""
         return self._restart is not _RestartPhase.IDLE
+
+    @property
+    def owns_overlay(self) -> bool:
+        """True while a restart or its minimum hold keeps the loading overlay up."""
+        return self.manual_restart_pending or self._overlay_hold_timer.isActive()
 
     def _set_state(self, state: ConnectionState, context: str = "") -> None:
         """Update connection state and refresh the UI accordingly."""
@@ -206,6 +234,7 @@ class ConnectionPage(QtWidgets.QFrame):
             self.status_label.setText(message)
         self._state = state
         if state == ConnectionState.KLIPPER_READY:
+            self._restart_from = ""
             self._stop_restart_overlay()
             self.hide()
             return
@@ -213,11 +242,39 @@ class ConnectionPage(QtWidgets.QFrame):
             self.show()
         self._update_restart_label(state)
 
-    def _stop_restart_overlay(self) -> None:
+    def _end_restart(self) -> None:
         self._restart = _RestartPhase.IDLE
         self._restart_10s_timer.stop()
         self._restart_30s_timer.stop()
+        self._restart_cap_timer.stop()
+
+    def _restart_in_progress(self) -> bool:
+        """True while Klipper is coming back up; a link still down frees the Reboot button."""
+        return (
+            self._link == "connected" and self._klippy_state in self._RESTARTING_STATES
+        )
+
+    def _finish_restart(self) -> None:
+        """End a timed-out restart and redraw the current state."""
+        self._stop_restart_overlay()
+        self.render(*self._last_render)
+
+    def _stop_restart_overlay(self) -> None:
+        self._end_restart()
+        self._hide_load_panel()
+
+    def _hide_load_panel(self) -> None:
+        self._overlay_hold_timer.stop()
         self.call_load_panel.emit(False, "", False)
+
+    def _end_restart_on_failure(self) -> None:
+        """End the restart; the overlay stays up until the minimum hold elapses."""
+        self._end_restart()
+        remaining = self._MIN_OVERLAY_MS - self._restart_clock.elapsed()
+        if remaining > 0:
+            self._overlay_hold_timer.start(remaining)
+        else:
+            self._hide_load_panel()
 
     def _add_dot(self) -> None:
         self.dot_count = self.dot_count % 3 + 1
@@ -281,6 +338,11 @@ class ConnectionPage(QtWidgets.QFrame):
             self._state in self._FIRMWARE_RESTART_STATES and not self._host_restart
         )
         self._restart = _RestartPhase.FIRMWARE if is_firmware else _RestartPhase.KLIPPER
+        self._restart_from = (
+            self._message if self._state in self._FIRMWARE_RESTART_STATES else ""
+        )
+        self._restart_clock.start()
+        self._overlay_hold_timer.stop()
         self.call_load_panel.emit(
             True,
             "Restarting firmware…" if is_firmware else "Restarting printer…",
@@ -288,6 +350,7 @@ class ConnectionPage(QtWidgets.QFrame):
         )
         self._restart_10s_timer.start()
         self._restart_30s_timer.start()
+        self._restart_cap_timer.start()
         if is_firmware:
             self.firmware_restart_clicked.emit()
         else:
@@ -297,14 +360,17 @@ class ConnectionPage(QtWidgets.QFrame):
         self.call_load_panel.emit(True, "Still restarting, please wait…", False)
 
     def _on_restart_30s_elapsed(self) -> None:
-        if self._restart is _RestartPhase.FIRMWARE:
+        # Escalating during startup would abort a start that is progressing
+        if self._restart is _RestartPhase.FIRMWARE and self._klippy_state != "startup":
             self._restart = _RestartPhase.KLIPPER
             self.call_load_panel.emit(True, "Restarting printer…", False)
             self.restart_klipper_clicked.emit()
             self._restart_10s_timer.start()
             self._restart_30s_timer.start()
             return
-        self._stop_restart_overlay()
+        if self._restart_in_progress():
+            return
+        self._finish_restart()
 
     def _on_update_page_clicked(self) -> None:
         self.update_button_clicked.emit(True)
@@ -318,9 +384,10 @@ class ConnectionPage(QtWidgets.QFrame):
     def render(self, link: str, state: str, message: str) -> None:
         """Show the KlippyStatus triple; the only Klipper/link input of this page."""
         prev, self._klippy_state = self._klippy_state, state
+        self._link = link
+        self._last_render = (link, state, message)
         if link != "connected":
-            if link == "lost" and self.manual_restart_pending:
-                self._stop_restart_overlay()
+            # Hold through a short link drop; the 30 s check ends the restart
             self._host_restart = False
             self._set_state(
                 self._LINK_STATE_MAP.get(link, ConnectionState.DISCONNECTED)
@@ -332,24 +399,41 @@ class ConnectionPage(QtWidgets.QFrame):
         failed = mapped in self._FIRMWARE_RESTART_STATES
         # Only a new failure ends a restart
         if self.manual_restart_pending and failed and state != prev:
-            self._stop_restart_overlay()
+            self._end_restart_on_failure()
         if mapped == ConnectionState.KLIPPER_DISCONNECTED and (
             self.manual_restart_pending
             or self._state == ConnectionState.KLIPPER_SHUTDOWN
+            and state != prev
         ):
-            return  # Keep the shutdown screen through a restart (#220)
+            # Keep the shutdown screen during a restart (#220)
+            return
         # Set only with the page state so the label and the action always agree
         self._host_restart = (
             mapped == ConnectionState.KLIPPER_ERROR
             and self._HOST_RESTART_HINT in message
         )
         button = "Restart Printer" if self._host_restart else "Firmware Restart"
-        self._set_state(mapped, self._build_reason(message, button) if failed else "")
+        reason = self._build_reason(message, button) if failed else ""
+        # The reason may arrive one printer.info poll after the state
+        if (
+            failed
+            and message
+            and self._restart_from
+            and not self.manual_restart_pending
+        ):
+            if message == self._restart_from:
+                reason = f"{self._NOT_CLEARED}\n{reason}"
+            else:
+                self._restart_from = ""
+        if failed and message:
+            self._message = message
+        self._set_state(mapped, reason)
 
     def showEvent(self, a0: QtGui.QShowEvent | None) -> None:
         """Close overlays and announce the page."""
         if self.conn_toggle:
-            self.call_load_panel.emit(False, "", False)
+            if not self.owns_overlay:
+                self.call_load_panel.emit(False, "", False)
             self.call_cancel_panel.emit(False)
         # Top-level popups (e.g. filament load) would stay above this child frame.
         self.page_shown.emit()
