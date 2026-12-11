@@ -1,12 +1,10 @@
-# Class that represents a filament spool
-
 import enum
 
 
 class Filament:
     """Filament spool"""
 
-    class SpoolBaseWeights(enum.Enum):  # XXX This enum will probably be unnecessary
+    class SpoolBaseWeights(enum.Enum):
         """Spool base weights"""
 
         MINI = 750

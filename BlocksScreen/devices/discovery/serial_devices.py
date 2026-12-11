@@ -1,15 +1,7 @@
-"""Serial-device scanning backed by device_discoveryd.
+"""Serial-device scanning via device_discoveryd, falling back to /dev/serial/by-id.
 
-Devices come from the daemon's snapshot (only `connection == "Serial"`
-entries - the daemon also reports plain USB devices). When the daemon can't
-be used - not installed on this machine, not running yet, or speaking an
-unsupported protocol - scanning falls back to listing /dev/serial/by-id.
-
-USB vendor/product IDs: the daemon only reports them for its `USB` entries
-(0 for `Serial` ones), and the by-id name never carries them. So whenever a
-serial device arrives without an ID, it is read here from sysfs - the
-idVendor / idProduct of the USB device behind the tty - which is what lets
-device profiles match on the IDs from USB_IDS.md instead of the by-id name.
+Only the daemon's Serial entries are used. Their USB IDs are read from sysfs so
+profiles can match the IDs in USB_IDS.md instead of the by-id name.
 """
 
 from __future__ import annotations
@@ -27,8 +19,7 @@ _logger = logging.getLogger(__name__)
 
 SERIAL_BY_ID_PATH = "/dev/serial/by-id/"
 SYSFS_TTY_PATH = "/sys/class/tty"
-# tty -> USB interface -> USB device is two levels; the extra headroom covers
-# drivers that add a level (usb-serial adapters: ttyUSB0/.../port/interface).
+# tty to USB interface to USB device is two levels; headroom for usb-serial adapters.
 _SYSFS_MAX_DEPTH = 4
 
 
@@ -44,7 +35,7 @@ class FirmwareState(Enum):
 
 @dataclass
 class Device:  # pylint: disable=too-many-instance-attributes
-    """A serial device under /dev/serial/by-id"""
+    """A serial device under /dev/serial/by-id."""
 
     name: str = ""
     manufacturer: str = ""
@@ -57,41 +48,39 @@ class Device:  # pylint: disable=too-many-instance-attributes
     device_path: str = ""
     interface: str = ""
 
-    # USB vendor/product ID of the device's parent USB interface, as set by
-    # the MCU firmware's Kconfig USB_VENDOR_ID/USB_DEVICE_ID at build time.
-    # 0 means "not reported" (by-id scan, or a daemon/protocol version
-    # that doesn't send it yet) - never treat 0 as a real ID.
+    # USB IDs from the firmware's Kconfig USB_VENDOR_ID/USB_DEVICE_ID.
+    # 0 = not reported (by-id scan or older daemon); never a real ID.
     vendor_id: int = 0
     product_id: int = 0
 
     @property
     def symlink(self) -> str:
-        """Full /dev/serial/by-id path"""
+        """Full /dev/serial/by-id path."""
         return f"{SERIAL_BY_ID_PATH}{self.symlink_name}"
 
     @property
     def vid_hex(self) -> str:
-        """Vendor ID as '0x1d50', or '' if not reported"""
+        """Vendor ID as '0x1d50', or '' if not reported."""
         return f"0x{self.vendor_id:04x}" if self.vendor_id else ""
 
     @property
     def pid_hex(self) -> str:
-        """Product ID as '0x614e', or '' if not reported"""
+        """Product ID as '0x614e', or '' if not reported."""
         return f"0x{self.product_id:04x}" if self.product_id else ""
 
     @property
     def is_klipper(self) -> bool:
-        """Whether the device runs Klipper firmware"""
+        """Whether the device runs Klipper firmware."""
         return self.firmware == FirmwareState.Klipper
 
     @property
     def is_katapult(self) -> bool:
-        """Whether the device is in the Katapult (CanBoot) bootloader"""
+        """Whether the device is in the Katapult (CanBoot) bootloader."""
         return self.firmware == FirmwareState.Katapult
 
     @property
     def is_unflashed(self) -> bool:
-        """Whether the device is a bare USB-serial adapter with no firmware"""
+        """Whether the device is a bare USB-serial adapter with no firmware."""
         return self.firmware == FirmwareState.Unflashed
 
     def __repr__(self) -> str:
@@ -137,11 +126,7 @@ def _read_hex(path: str) -> int:
 
 
 def usb_ids_from_sysfs(dev: Device) -> tuple[int, int]:
-    """(vendor_id, product_id) of the USB device behind dev's tty, (0, 0) if unknown.
-
-    /sys/class/tty/<tty>/device is the USB interface the tty belongs to; the
-    idVendor/idProduct files live on its parent USB device.
-    """
+    """(vendor_id, product_id) of the USB device behind dev's tty; (0, 0) if unknown."""
     tty_path = dev.device_path
     if not tty_path and dev.symlink_name:
         tty_path = os.path.realpath(dev.symlink)
@@ -180,7 +165,7 @@ def device_from_json(data: dict[str, Any]) -> Device:
 
 
 def serial_from_json(devices: Iterable[Any]) -> list[Device]:
-    """The daemon's Serial devices (it also reports plain USB ones)"""
+    """The daemon's Serial devices; it also reports plain USB ones."""
     return [
         device_from_json(d)
         for d in devices
@@ -199,7 +184,7 @@ def _detect_firmware(symlink_name: str) -> FirmwareState:
 
 
 def device_from_symlink(symlink_name: str, device_path: str) -> Device:
-    """Parse a by-id name like usb-Klipper_stm32h723xx_<serial>-if00 into a Device"""
+    """Parse a by-id name like usb-Klipper_stm32h723xx_<serial>-if00 into a Device."""
     dev = Device(
         symlink_name=symlink_name,
         device_path=device_path,
@@ -224,22 +209,19 @@ def device_from_symlink(symlink_name: str, device_path: str) -> Device:
 
 
 class SerialScanner:
-    """Lists /dev/serial/by-id devices via device_discoveryd.
-
-    Falls back to reading /dev/serial/by-id when the daemon is unavailable.
-    """
+    """List /dev/serial/by-id devices via device_discoveryd, else read the directory."""
 
     def __init__(self, socket_path: str | None = None, timeout: float = 2.0) -> None:
         self._socket_path = socket_path
         self._timeout = timeout
 
     def daemon_scan(self) -> list[Device] | None:
-        """Serial devices from device_discoveryd, None when it can't be used"""
+        """Serial devices from device_discoveryd; None when it cannot be used."""
         devices = fetch_snapshot(self._socket_path, self._timeout)
         return None if devices is None else serial_from_json(devices)
 
     def scan(self) -> list[Device]:
-        """All serial devices - equivalent to ls /dev/serial/by-id/*"""
+        """All serial devices, as in ls /dev/serial/by-id/*."""
         devices = self.daemon_scan()
         if devices is None:
             _logger.info("device_discoveryd unavailable, scanning /dev/serial/by-id")
@@ -247,20 +229,20 @@ class SerialScanner:
         return devices
 
     def scan_klipper(self) -> list[Device]:
-        """Devices running Klipper"""
+        """Devices running Klipper."""
         return [d for d in self.scan() if d.is_klipper]
 
     def scan_katapult(self) -> list[Device]:
-        """Devices in the Katapult bootloader"""
+        """Devices in the Katapult bootloader."""
         return [d for d in self.scan() if d.is_katapult]
 
     def scan_unflashed(self) -> list[Device]:
-        """Bare USB-serial adapters (CH340, FTDI, CP210x, PL2303)"""
+        """Bare USB-serial adapters (CH340, FTDI, CP210x, PL2303)."""
         return [d for d in self.scan() if d.is_unflashed]
 
     @staticmethod
     def legacy_scan() -> list[Device]:
-        """Plain /dev/serial/by-id listing, without the daemon"""
+        """Plain /dev/serial/by-id listing, without the daemon."""
         try:
             with os.scandir(SERIAL_BY_ID_PATH) as entries:
                 return [
