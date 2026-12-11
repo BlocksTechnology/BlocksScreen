@@ -36,7 +36,9 @@ class USBManager(QtCore.QObject):
         str, name="device-unmounted"
     )
 
-    def __init__(self, parent: QtCore.QObject, gcodes_dir: str | None) -> None:
+    def __init__(
+        self, parent: QtCore.QObject, gcodes_dir: str | pathlib.Path | None
+    ) -> None:
         super().__init__(parent)
 
         self.gcodes_dir: pathlib.Path = (
