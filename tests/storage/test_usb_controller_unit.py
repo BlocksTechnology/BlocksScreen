@@ -1,4 +1,4 @@
-"""USBManager.close must not let the queued `finished` restart the monitor."""
+"""USBManager restarts a stopped monitor after a delay, never once closing."""
 
 import importlib.util
 import pathlib
@@ -64,26 +64,49 @@ def usb_controller(monkeypatch):
     return module
 
 
+def _run_restart(mgr, qtbot) -> None:
+    """Fire the pending delayed restart now."""
+    starts = mgr.udisks.starts
+    mgr._restart_timer.setInterval(0)
+    qtbot.waitUntil(lambda: mgr.udisks.starts == starts + 1, timeout=1000)
+
+
 def test_finished_after_close_does_not_restart(qapp, usb_controller):
     parent = QtCore.QObject()
     mgr = usb_controller.USBManager(parent, gcodes_dir=None)
     assert mgr.udisks.starts == 1
     mgr.close()
     mgr.udisks.finished.emit()
+    assert not mgr._restart_timer.isActive()
     assert mgr.udisks.starts == 1
 
 
-def test_finished_without_close_restarts(qapp, usb_controller):
+def test_restart_is_delayed(qapp, qtbot, usb_controller):
+    # A failing system D-Bus would otherwise restart the monitor in a tight loop
     parent = QtCore.QObject()
     mgr = usb_controller.USBManager(parent, gcodes_dir=None)
     mgr.udisks.close()
     mgr.udisks.finished.emit()
-    assert mgr.udisks.starts == 2
+    assert mgr.udisks.starts == 1
+    assert mgr._restart_timer.isActive()
+    assert mgr._restart_timer.interval() == usb_controller.USBManager._RESTART_DELAY_MS
+    _run_restart(mgr, qtbot)
 
 
-def test_every_stop_restarts_once(qapp, usb_controller):
+def test_every_stop_restarts_once(qapp, qtbot, usb_controller):
     parent = QtCore.QObject()
     mgr = usb_controller.USBManager(parent, gcodes_dir=None)
     for _ in range(2):
         mgr.udisks.finished.emit()
+        _run_restart(mgr, qtbot)
     assert mgr.udisks.starts == 3
+
+
+def test_close_during_delay_cancels_restart(qapp, usb_controller):
+    parent = QtCore.QObject()
+    mgr = usb_controller.USBManager(parent, gcodes_dir=None)
+    mgr.udisks.finished.emit()
+    mgr.close()
+    assert not mgr._restart_timer.isActive()
+    mgr._restart_monitor()
+    assert mgr.udisks.starts == 1
