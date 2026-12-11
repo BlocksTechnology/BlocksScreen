@@ -717,6 +717,9 @@ class Printer(QtCore.QObject):
         status.update(values)
         if "state" not in values and "step" not in values:
             return None
+        if "state" not in values and not status["state"]:
+            # Load resets its step seconds after stopping; re-emitting would end it twice
+            return None
         step = status["step"]
         return status | {"step": "" if step in (None, "None") else str(step)}
 

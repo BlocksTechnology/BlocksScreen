@@ -168,18 +168,29 @@ class TestFilamentRoutineStatus:
             (False, ""),
         ]
 
+    def test_load_end_order_emits_stop_once(self, printer) -> None:
+        seen = self._collect(printer.load_filament_update)
+        name = "load_filament load_toolhead"
+        printer._check_callback(name, {"state": True, "step": "purging"})
+        printer._check_callback(name, {"state": False})
+        printer._check_callback(name, {"step": "None"})
+        assert [(s["state"], s["step"]) for s in seen] == [
+            (True, "purging"),
+            (False, "purging"),
+        ]
+
     def test_unload_uses_its_own_status(self, printer) -> None:
         seen = self._collect(printer.unload_filament_update)
         printer._check_callback("load_filament a", {"state": True, "step": "x"})
-        printer._check_callback("unload_filament a", {"step": "purge"})
-        assert seen == [{"state": False, "step": "purge"}]
+        printer._check_callback("unload_filament a", {"state": True})
+        assert seen == [{"state": True, "step": ""}]
 
     def test_cleared_with_printer_objects(self, printer) -> None:
         seen = self._collect(printer.load_filament_update)
         printer._check_callback("load_filament a", {"state": True, "step": "x"})
         printer.clear_printer_objs()
-        printer._check_callback("load_filament a", {"step": "y"})
-        assert seen[-1] == {"state": False, "step": "y"}
+        printer._check_callback("load_filament a", {"state": True})
+        assert seen[-1] == {"state": True, "step": ""}
 
     def test_emits_a_copy_not_the_cache(self, printer) -> None:
         seen = self._collect(printer.load_filament_update)
