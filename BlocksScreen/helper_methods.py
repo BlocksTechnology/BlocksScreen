@@ -176,27 +176,6 @@ try:
 
         return {"power_level": onoff, "state": DPMSState(_dpms_state)}
 
-    def check_dpms_capable(display: int):
-        """Return True if display *display* supports DPMS."""
-        _display_name = ctypes.c_char_p(b":%d" % (display))
-
-        libxext.XOpenDisplay.restype = ctypes.c_void_p
-        _display = ctypes.c_void_p(libxext.XOpenDisplay(_display_name))
-
-        major_opcode_p = ctypes.create_string_buffer(8)
-        first_event_p = ctypes.create_string_buffer(8)
-        _capable = False
-        if _display.value:
-            try:
-                if libxext.DPMSQueryExtension(
-                    _display, major_opcode_p, first_event_p
-                ) and libxext.DPMSCapable(_display):
-                    _capable = True
-
-            finally:
-                libxext.XCloseDisplay(display)
-        return _capable
-
     def disable_dpms() -> None:
         """Disable DPMS."""
         set_dpms_mode(DPMSState.OFF)
