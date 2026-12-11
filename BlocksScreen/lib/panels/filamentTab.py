@@ -148,12 +148,12 @@ class FilamentTab(QtWidgets.QStackedWidget):
         self.run_gcode.connect(self.ws.api.run_gcode)
 
     def _spoolman(self, callback, call, *args) -> None:
-        """Run a Spoolman API call; a send that fails offline answers *callback* at once."""
+        """Run a Spoolman API call; an offline send answers *callback* at once."""
         if not call(*args, callback=callback):
             callback({"error": "not connected"})
 
     def _find_or_add_vendor(self, body: dict, callback) -> None:
-        """Reuse the Spoolman vendor named ``body["name"]`` (any case); POST one only if none."""
+        """Reuse the Spoolman vendor named ``body["name"]`` (any case), else add it."""
         name = body["name"]
 
         def on_vendors(result: dict) -> None:
@@ -161,7 +161,7 @@ class FilamentTab(QtWidgets.QStackedWidget):
             if result.get("error") is not None or not isinstance(vendors, list):
                 callback({"error": result.get("error") or "bad vendor list"})
                 return
-            # Spoolman's name filter is a case-insensitive partial match, so recheck here.
+            # Spoolman's name filter is a case-insensitive partial match; recheck here.
             key = name.casefold()
             match = next(
                 (v for v in vendors if (v.get("name") or "").casefold() == key), None
@@ -190,13 +190,13 @@ class FilamentTab(QtWidgets.QStackedWidget):
 
     @QtCore.pyqtSlot(name="hide_load_popup")
     def hide_load_popup(self) -> None:
-        """Hide the load/unload popup; a later Loading/Unloading state shows it again."""
+        """Hide the load/unload popup; a later Loading/Unloading state shows it."""
         self.load_state = False
         self.load_popup.hide()
 
     @QtCore.pyqtSlot(list, name="handle_moonraker_components")
     def handle_moonraker_components(self, components: list) -> None:
-        """Re-check spoolman on each server.info: updates add it without a UI restart."""
+        """Recheck Spoolman on each server.info; it can appear without a restart."""
         available = "spoolman" in components
         if available == self._spoolman_available:
             return
@@ -217,11 +217,7 @@ class FilamentTab(QtWidgets.QStackedWidget):
             self.request_filament_change_page.emit()
 
     def change_page(self, index: int) -> None:
-        """Requests a page change page to the global manager
-
-        Args:
-            index (int): page index
-        """
+        """Request a page change from the global manager."""
         self.request_change_page.emit(1, index)
 
     def _setup_load_popup(self) -> None:
@@ -248,7 +244,7 @@ class FilamentTab(QtWidgets.QStackedWidget):
     def on_extruder_update(
         self, extruder_name: str, field: str, new_value: float
     ) -> None:
-        """Track the extruder's current/target temp and feed it to the load status widget."""
+        """Feed the extruder's current and target temperature to the load status."""
         if extruder_name != "extruder":
             return
         if field == "temperature":
@@ -691,7 +687,7 @@ class FilamentTab(QtWidgets.QStackedWidget):
 
     @QtCore.pyqtSlot(int, str, str, "PyQt_PyObject", name="open-pregate-popup")
     def open_pregate_popup(self, temp, material, name, callback=None):
-        """Open the pre-gate popup pre-filled with a detected filament and *callback*."""
+        """Open the pre-gate popup filled with a detected filament and *callback*."""
         self._popup_name.setText(name)
         self._popup_material.setText(material)
         self._popup_temp.setText(str(temp))
@@ -991,7 +987,7 @@ class FilamentTab(QtWidgets.QStackedWidget):
         return blank
 
     def _setup_ui(self):
-        """Build the tab's landing page (title + Filament Control / Spoolman buttons)."""
+        """Build the landing page with the Filament Control and Spoolman buttons."""
         self.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
         self.setObjectName("filament_page")
         self.filament_control_page = QtWidgets.QWidget()

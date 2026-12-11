@@ -229,7 +229,7 @@ class CustomQwertyKeyboard(QtWidgets.QDialog):
         return validator(value) if validator else True
 
     def _get_mainWindow_widget(self) -> QtWidgets.QMainWindow | None:
-        """Get the main application window"""
+        """Return the main application window."""
         app_instance = QtWidgets.QApplication.instance()
         if not app_instance:
             return None
@@ -242,7 +242,7 @@ class CustomQwertyKeyboard(QtWidgets.QDialog):
         return main_window if isinstance(main_window, QtWidgets.QMainWindow) else None
 
     def _geometry_calc(self) -> None:
-        """Calculate dialog widget position relative to the window"""
+        """Position the keyboard relative to the main window."""
         main_window = self._get_mainWindow_widget()
         if main_window is None:
             return
@@ -255,7 +255,7 @@ class CustomQwertyKeyboard(QtWidgets.QDialog):
         self.setGeometry(x, y, width, height)
 
     def showEvent(self, a0: QtGui.QShowEvent | None) -> None:
-        """Re-implemented method, recompute layout geometry before showing."""
+        """Recompute the layout geometry before showing."""
         self._geometry_calc()
         self.firsttime = True
         return super().showEvent(a0)
@@ -441,7 +441,6 @@ class CustomQwertyKeyboard(QtWidgets.QDialog):
         self.setCursor(QtGui.QCursor(QtCore.Qt.CursorShape.ArrowCursor))
         self.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
 
-        # Row 1: qwertyuiop (grid layout)
         row1_widget = QtWidgets.QWidget(parent=self)
         row1_widget.setGeometry(QtCore.QRect(10, 150, 781, 52))
         row1_layout = QtWidgets.QGridLayout(row1_widget)
@@ -462,7 +461,6 @@ class CustomQwertyKeyboard(QtWidgets.QDialog):
             )
             self._key_buttons.append(btn)
 
-        # Row 2: asdfghjkl (hbox layout)
         row2_widget = QtWidgets.QWidget(parent=self)
         row2_widget.setGeometry(QtCore.QRect(50, 220, 701, 52))
         row2_widget.setMinimumSize(QtCore.QSize(64, 0))
@@ -475,7 +473,6 @@ class CustomQwertyKeyboard(QtWidgets.QDialog):
             row2_layout.addWidget(btn)
             self._key_buttons.append(btn)
 
-        # Row 3: zxcvbnm (hbox layout)
         row3_widget = QtWidgets.QWidget(parent=self)
         row3_widget.setGeometry(QtCore.QRect(100, 290, 591, 52))
         row3_layout = QtWidgets.QHBoxLayout(row3_widget)
@@ -490,20 +487,17 @@ class CustomQwertyKeyboard(QtWidgets.QDialog):
 
         self._row_widgets = [row1_widget, row2_widget, row3_widget]
 
-        # Shift button (left of row 3)
         self.K_shift = QtWidgets.QPushButton(parent=self)
         self.K_shift.setGeometry(QtCore.QRect(10, 280, 81, 51))
         self.K_shift.setCheckable(True)
         self.K_shift.setText("Shift")
         self.K_shift.setObjectName("K_shift")
 
-        # Delete button (right of row 3)
         self.k_delete = QtWidgets.QPushButton(parent=self)
         self.k_delete.setGeometry(QtCore.QRect(700, 280, 81, 51))
         self.k_delete.setText("\u232b")
         self.k_delete.setObjectName("k_delete")
 
-        # Bottom row: [123] [.] [    space    ] [enter]
         self.K_keychange = QtWidgets.QPushButton(parent=self)
         self.K_keychange.setGeometry(QtCore.QRect(20, 350, 93, 60))
         self.K_keychange.setCheckable(True)
@@ -536,7 +530,6 @@ class CustomQwertyKeyboard(QtWidgets.QDialog):
 
         self._setup_numpad()
 
-        # Back button (top-right)
         self.numpad_back_btn = IconButton(parent=self)
         self.numpad_back_btn.setGeometry(QtCore.QRect(720, 20, 60, 60))
         policy = QtWidgets.QSizePolicy(
@@ -556,7 +549,6 @@ class CustomQwertyKeyboard(QtWidgets.QDialog):
         self.numpad_back_btn.setProperty("button_type", "icon")
         self.numpad_back_btn.setObjectName("numpad_back_btn")
 
-        # Input display area
         input_widget = QtWidgets.QWidget(parent=self)
         input_widget.setGeometry(QtCore.QRect(10, 90, 781, 48))
         input_layout = QtWidgets.QVBoxLayout(input_widget)

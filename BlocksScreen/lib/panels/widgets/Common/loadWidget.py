@@ -5,12 +5,10 @@ from configfile import BlocksScreenConfig, get_configparser
 
 
 class LoadingOverlayWidget(QtWidgets.QLabel):
-    """
-    A full-overlay widget to display a loading animation (GIF or spinning arc).
-    """
+    """Full overlay showing a loading animation (GIF or spinning arc)."""
 
     class AnimationGIF(enum.Enum):
-        """Animation type"""
+        """Animation type."""
 
         DEFAULT = None
         PLACEHOLDER = "placeholder"
@@ -80,7 +78,7 @@ class LoadingOverlayWidget(QtWidgets.QLabel):
         self.repaint()
 
     def set_animation_path(self, path: str) -> None:
-        """Set widget animation path"""
+        """Set the animation file path."""
         abs_animation_path = os.path.expanduser(path)
         if os.path.isfile(abs_animation_path):
             self.movie = QtGui.QMovie(abs_animation_path)
@@ -94,11 +92,11 @@ class LoadingOverlayWidget(QtWidgets.QLabel):
                     self.timer.stop()
 
     def set_status_message(self, message: str) -> None:
-        """Set widget message"""
+        """Set the status message."""
         self.label.setText(message)
 
     def close(self) -> bool:
-        """Re-implemented method, close widget"""
+        """Close the widget."""
         self.timer.stop()
         self.label.setText("Loading...")
         self._angle = 0
@@ -125,7 +123,7 @@ class LoadingOverlayWidget(QtWidgets.QLabel):
         self.update()
 
     def paintEvent(self, a0: QtGui.QPaintEvent | None) -> None:
-        """Re-implemented method, paint widget"""
+        """Paint the widget."""
         painter = QtGui.QPainter(self)
         if self.anim_type == LoadingOverlayWidget.AnimationGIF.DEFAULT:
             painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
@@ -154,7 +152,7 @@ class LoadingOverlayWidget(QtWidgets.QLabel):
         super().paintEvent(a0)
 
     def resizeEvent(self, a0: QtGui.QResizeEvent | None) -> None:
-        """Re-implemented method, handle widget resize event"""
+        """Handle a widget resize."""
         super().resizeEvent(a0)
         label_width = self.width()
         label_height = 100
@@ -171,7 +169,7 @@ class LoadingOverlayWidget(QtWidgets.QLabel):
         self.gifshow.setGeometry(gifshow_x, gifshow_y, size, size)
 
     def show(self) -> None:
-        """Re-implemented method, show widget"""
+        """Show the widget."""
         self.repaint()
         return super().show()
 

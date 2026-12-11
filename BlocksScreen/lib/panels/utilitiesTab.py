@@ -49,7 +49,7 @@ class UtilitiesTab(QtWidgets.QStackedWidget):
         self.routines_page: RoutineCheckPage = RoutineCheckPage(self)
         self.troubleshoot_page: TroubleshootPage = TroubleshootPage(self)
 
-        # currently using the logic only so theres no duplicate (logic flag disables render/update Ui)
+        # Headless (logic=True): input shaper logic without a duplicate page.
         self.is_page: InputShaperPage = InputShaperPage(
             self,
             logic=True,
@@ -63,13 +63,11 @@ class UtilitiesTab(QtWidgets.QStackedWidget):
         self.ws = ws
         self.printer: Printer = printer
 
-        # --- UI Setup ---
         self.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
         self.up_update_btn.clicked.connect(
             lambda: self.show_update_page[bool].emit(False)
         )
 
-        # --- Page Navigation ---
         self.up_input_shaper_btn.clicked.connect(self.ask_input_shaper)
 
         self.up_leds_btn.clicked.connect(
@@ -88,17 +86,14 @@ class UtilitiesTab(QtWidgets.QStackedWidget):
             lambda: self.change_page(self.indexOf(self.utilitiesPage))
         )
 
-        # --- Info ---
         self.config_page.request_back_button.connect(self.request_back)
         self.config_page.request_restart.connect(self.restart_screen)
 
-        # --- LEDs ---
         self.leds_page.request_back_button.connect(self.request_back)
         self.leds_page.run_gcode_signal.connect(self.run_gcode_signal)
         self.on_object_list.connect(self.leds_page.on_object_list)
         self.printer.object_updated.connect(self.leds_page.on_object_updated)
 
-        # --- Routines ---
         self.routines_page.run_gcode_signal.connect(self.run_gcode_signal)
         self.routines_page.request_back.connect(self.request_back)
         self.routines_page.call_load_panel.connect(self.call_load_panel)
@@ -114,11 +109,9 @@ class UtilitiesTab(QtWidgets.QStackedWidget):
         self.printer.extruder_update.connect(self.routines_page.on_heater_update)
         self.printer.heater_bed_update.connect(self.routines_page.on_heater_update)
 
-        # --- Axis Maintenance ---
         self.axes_page.call_load_panel.connect(self.call_load_panel)
         self.axes_page.request_back.connect(self.request_back)
 
-        # ---- Input Shaper ----
         self.is_popup: BasePopup = BasePopup(self, dialog=True, floating=True)
         # Unlocked wheels, open lids, unloaded filament or a touch shift the resonances
         self.is_popup.set_message(
@@ -140,7 +133,6 @@ class UtilitiesTab(QtWidgets.QStackedWidget):
         self.is_result_timer.timeout.connect(self.is_result_popup.hide)
         self.is_page.run_finished.connect(self.show_is_result)
 
-        # --- Websocket/Printer Signals ---
         self.run_gcode_signal.connect(self.ws.api.run_gcode)
 
     def restart_screen(self) -> None:
@@ -168,7 +160,7 @@ class UtilitiesTab(QtWidgets.QStackedWidget):
         self.troubleshoot_page.show()
 
     def change_page(self, index: int):
-        """Request change page by index"""
+        """Request a page change by index."""
         self.call_load_panel.emit(False, "", False)
         self.troubleshoot_page.hide()
         if index < self.count():
@@ -304,25 +296,13 @@ class UtilitiesTab(QtWidgets.QStackedWidget):
         self.verticalLayout.addLayout(self.up_content_layout)
         self.addWidget(self.utilitiesPage)
 
-        # Info
-
         self.addWidget(self.config_page)
-
-        # Leds Page
 
         self.addWidget(self.leds_page)
 
-        # Routine Page
-
         self.addWidget(self.routines_page)
 
-        # Axis maintenance Page
-
         self.addWidget(self.axes_page)
-
-        # Input Shaper Page
-
-        # self.addWidget(self.is_page)
 
         self.setCurrentIndex(0)
 

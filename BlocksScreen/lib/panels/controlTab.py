@@ -27,8 +27,8 @@ _logger = logging.getLogger(__name__)
 _ZTILT_PROGRESS = re.compile(
     r"Retries:\s*\d+/\d+.*?range:\s*([\d.]+)\s*tolerance:\s*([\d.]+)"
 )
-# The homing override before RF50-Klipper#7 runs M84, which disables every motor.
-# TODO: drop with _home_keeps_tilt once #7 is on every box; misses M84 in called macros.
+# Older RF50 homing overrides run M84, disabling all motors; called macros go unscanned.
+# TODO: remove with _home_keeps_tilt once every printer has the fixed override.
 _LEGACY_HOME_M84 = re.compile(r"^\s*M84\b", re.MULTILINE | re.IGNORECASE)
 _ZTILT_TEXT = CalibrationText(
     title="Z-Tilt",
@@ -41,7 +41,7 @@ _ZTILT_TEXT = CalibrationText(
 
 
 class ControlTab(QtWidgets.QStackedWidget):
-    """Printer Control Stacked Widget"""
+    """Stacked widget for the printer control tab."""
 
     request_back_button = QtCore.pyqtSignal(name="request-back-button")
     request_change_page = QtCore.pyqtSignal(int, int, name="request-change-page")
@@ -356,7 +356,7 @@ class ControlTab(QtWidgets.QStackedWidget):
 
     @QtCore.pyqtSlot(str, name="on-klippy-status")
     def on_klippy_status(self, state: str):
-        """Handles incoming klippy status changes"""
+        """Handle a Klippy status change."""
         if state.lower() == "ready":
             self._ztilt.forget_replies()
             self.printcores_page.hide()
@@ -404,12 +404,12 @@ class ControlTab(QtWidgets.QStackedWidget):
             self._show_blank(False)
 
     def show_swapcore(self):
-        """Show swap printcore"""
+        """Show the printcore swap page."""
         self.run_gcode_signal.emit("CHANGE_PRINTCORES")
         self.call_load_panel.emit(True, "Preparing to swap print core", False)
 
     def handle_swapcore(self):
-        """Handle swap printcore routine finish"""
+        """Handle the end of the printcore swap routine."""
         self.printcores_page.setText("Executing \n Firmware Restart")
         self.run_gcode_signal.emit("FIRMWARE_RESTART")
 
@@ -423,7 +423,7 @@ class ControlTab(QtWidgets.QStackedWidget):
         min_value: int = 0,
         max_value: int = 100,
     ) -> None:
-        """Handles numpad widget request"""
+        """Open the numpad for a value request."""
 
         with contextlib.suppress(RuntimeError, TypeError):
             self.numpadPage.value_selected.disconnect()
@@ -435,7 +435,7 @@ class ControlTab(QtWidgets.QStackedWidget):
         self.change_page(self.indexOf(self.numpadPage))
 
     def change_page(self, index):
-        """Handles changing page"""
+        """Change the current page."""
         self.request_change_page.emit(2, index)
 
     def _setup_ui(self) -> None:

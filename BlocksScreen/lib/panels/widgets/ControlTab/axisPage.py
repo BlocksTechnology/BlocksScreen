@@ -69,49 +69,21 @@ class AxisPage(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(bool, float, name="handle-select-move-speed")
     def handle_select_move_speed(self, checked: bool, value: float) -> None:
-        """Slot that changes the move speed of manual move commands, mainly used
-        for toggle buttons
-
-        Args:
-            checked (bool): Button checked state
-            value (float): New move speed value
-        """
+        """Set the speed of manual moves from a toggle button."""
         if self.move_speed == value:
             return
         self.move_speed = value
 
     @QtCore.pyqtSlot(bool, float, name="handle-select-move-length")
     def handle_select_move_length(self, checked: bool, value: float) -> None:
-        """Slot that changes the move length of manual move commands,
-        mainly used for toggle buttons
-
-
-        Args:
-            checked (bool): Button checked state
-            value (float): New length value
-        """
+        """Set the length of manual moves from a toggle button."""
         if self.move_length == value:
             return
         self.move_length = value
 
     @QtCore.pyqtSlot(str, name="handle-move-axis")
     def handle_move_axis(self, axis: str) -> None:
-        """Slot that requests manual move command
-
-        Args:
-            axis (str): String that contains one of the following axis `
-                ['X',
-                'X-'
-                ,'Y'
-                ,'Y-'
-                ,'Z'
-                ,'Z-']`. [^1]
-
-        ---
-
-        [^1]: The **-** symbol indicates the negative direction for that axis
-
-        """
+        """Send a manual move for *axis*: X, Y or Z, with a "-" suffix for negative."""
         if axis not in ["X", "X-", "Y", "Y-", "Z", "Z-"]:
             return
         self.run_gcode_signal.emit(
@@ -120,7 +92,7 @@ class AxisPage(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(str, list, name="on-toolhead-update")
     def on_toolhead_update(self, field: str, values: list) -> None:
-        """Handles updated from toolhead printer object"""
+        """Handle updates from the toolhead printer object."""
         if field == "position":
             self.mva_x_value_label.setText(f"{values[0]:.2f}")
             self.mva_y_value_label.setText(f"{values[1]:.2f}")
