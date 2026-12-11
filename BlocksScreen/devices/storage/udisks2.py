@@ -33,17 +33,7 @@ _T = typing.TypeVar(name="_T")
 
 
 def validate_label(label: str, strict: bool = True, max_length: int = 100) -> str:
-    """
-    Comprehensive validation for filesystem labels with security protection.
-
-    Args:
-        label: Raw input label to validate
-        strict: If True, returns empty string for any invalid input
-        max_length: Maximum allowed length in bytes
-
-    Returns:
-        Sanitized and validated label safe for filesystem use
-    """
+    """Sanitize a filesystem label; *strict* returns "" on any invalid input."""
     if not label:
         return ""
     if not label.strip():
@@ -111,7 +101,7 @@ def fire_n_forget(
     """
 
     def cleanup(task: asyncio.Task[_T]) -> None:
-        """Cleanup task"""
+        """Drop the finished task and log its outcome."""
         task_stack.discard(task)
         try:
             task.result()
@@ -177,9 +167,7 @@ class UDisksDBusAsync(QtCore.QThread):
     def run(self) -> None:
         """Start UDisks2 USB monitoring.
 
-        Shutdown is driven by cancelling the listener tasks (see :meth:`close`),
-        not by stopping the loop out from under ``run_until_complete``. Cancelling makes
-        ``monitor_dbus``'s ``gather`` finish, so ``run_until_complete`` returns normally.
+        close() cancels the listener tasks, so run_until_complete returns normally.
         """
         self.stop_event.clear()
         self.loop = asyncio.new_event_loop()
@@ -235,10 +223,7 @@ class UDisksDBusAsync(QtCore.QThread):
     def close(self) -> None:
         """Stop the monitor thread and tear the event loop down cleanly.
 
-        Requests cancellation of the tracked tasks from inside the loop thread
-        and lets :meth:`run` unwind on its own, instead of stopping the loop
-        mid-future (which raised ``RuntimeError``). Never ``terminate``: it can
-        kill the thread while it holds the GIL and hang the app.
+        Never ``terminate``: it can kill the thread while it holds the GIL and hang the app.
         """
         try:
             loop = self.loop
@@ -270,10 +255,7 @@ class UDisksDBusAsync(QtCore.QThread):
         _DETACHED.append(self)
 
     async def monitor_dbus(self) -> None:
-        """Schedule coroutines for UDisks2 signals `interfaces_added`, `interfaces_removed`
-        and `properties_changed`. Creates symlink upon device insertion and cleans up symlink on removal.
-
-        """
+        """Listen to UDisks2 add, remove and change signals; symlink new drives."""
         tasks: dict[str, Coroutine[typing.Any, typing.Any, typing.Any]] = {
             "add": self._add_interface_listener(),
             "rem": self._rem_interface_listener(),
@@ -305,7 +287,7 @@ class UDisksDBusAsync(QtCore.QThread):
             self._active = False
 
     async def restore_tracked(self) -> None:
-        """Get and restore controlled mass storage devices"""
+        """Restore tracking of the mass storage devices already present."""
         info = await self.obj_manager.get_managed_objects()
         for path, interfaces in info.items():
             fire_n_forget(
@@ -315,11 +297,7 @@ class UDisksDBusAsync(QtCore.QThread):
             )
 
     async def _add_interface_listener(self) -> None:
-        """Handle add interface signal from UDisks2 DBus connection
-
-        Adds the new device to internal tracking, can be retrieved with device path
-        Creates symlink onto specified directory configured on the class
-        """
+        """Track a new UDisks2 interface and symlink it into the gcodes directory."""
         async for path, interfaces in self.obj_manager.interfaces_added:
             fire_n_forget(
                 self._handle_new_device(path, interfaces),
@@ -328,10 +306,7 @@ class UDisksDBusAsync(QtCore.QThread):
             )
 
     async def _handle_new_device(self, path: str, interfaces) -> None:
-        """Handle new devices, can be used on `interfaces_added` signal and
-        when recovering states from `get_managed_objects`
-
-        """
+        """Track a new device, from interfaces_added or from get_managed_objects."""
         try:
             if Interfaces.Drive.value in interfaces:
                 ddev: UDisks2DriveAsyncInterface = UDisks2DriveAsyncInterface.new_proxy(
@@ -349,7 +324,7 @@ class UDisksDBusAsync(QtCore.QThread):
                     ddev.media_removable, ddev.ejectable, ddev.connection_bus
                 )
                 if not (media_removable and ejectable and con_bus == "usb"):
-                    # Only handle usb devices and removable storage media
+                    # Only removable USB storage media
                     return
                 device: Device = Device(
                     path, DriveInterface=ddev, symlink_path=self.gcodes_path.as_posix()
@@ -368,7 +343,7 @@ class UDisksDBusAsync(QtCore.QThread):
                 )
                 dev_name = await bdev.hint_name or await bdev.id_label
                 if hint_sys or hint_ignore:
-                    # Always ignore device if these flags are set
+                    # Ignore devices flagged as system or hidden.
                     return
                 if drv_path in self.controlled_devs:
                     dev: Device = self.controlled_devs[drv_path]
@@ -431,10 +406,7 @@ class UDisksDBusAsync(QtCore.QThread):
             )
 
     async def _properties_changed_listener(self) -> None:
-        """Handle properties_changed signal from UDisks2 Dbus connection
-
-        Updates tracked objects
-        """
+        """Update tracked objects on a UDisks2 properties_changed signal."""
         async for (
             path,
             changed_properties,
@@ -443,10 +415,7 @@ class UDisksDBusAsync(QtCore.QThread):
             pass
 
     async def _rem_interface_listener(self) -> None:
-        """Handle device removal signals from UDisks2 Dbus connection
-
-        Removes tracked interface and cleans up any left behind data
-        """
+        """Untrack a removed device and clean up what it left behind."""
         async for path, interfaces in self.obj_manager.interfaces_removed:
             try:
                 if Interfaces.Drive.value in interfaces:
@@ -480,7 +449,7 @@ class UDisksDBusAsync(QtCore.QThread):
                 )
 
     def mount(self, device: Device, label: str = ""):
-        """Mounts the devices mountpoints"""
+        """Mount the device's filesystems."""
         for path, filesystem in device.file_systems.items():
             _ = fire_n_forget(
                 coro=self._mount_filesystem(filesystem, label, path),
@@ -554,19 +523,10 @@ class UDisksDBusAsync(QtCore.QThread):
         _index: int = 0,
         _validated: bool = False,
     ) -> str:
-        """Create symlink on `dst_path`
+        """Create a symlink to *path* in *dst_path*; an existing link to it is reused.
 
-        If there is a symlink created on `dst_path` with the same label,
-        which points to the same `path` then it will return the `dst_path`
-        as validation. If `dst_path` does not resolve to the same `path`
-        then it will cleanup that symlink and create a replacement.
-
-        In case there is no `label` then the created `symlink` on `dst_path`
-        will default to **USB DRIVE**. If *USB DRIVE* symlink already exists
-        then it will create a variant of that fallback **USB DRIVE [1-254]**
-
-        Be careful with the provided directories and labels. They must come
-        clean or else this method won't work.
+        Unlabelled drives become "USB DRIVE", then "USB DRIVE [1-254]".
+        Labels and directories must already be sanitized.
         """
         if not _validated and label:
             label = validate_label(label, strict=True)
@@ -596,7 +556,7 @@ class UDisksDBusAsync(QtCore.QThread):
         return ""
 
     def rem_symlink(self, path: str | pathlib.Path) -> bool:
-        """Remove `ONLY` symlinks located in `path` if it is allowed"""
+        """Remove only symlinks in *path* we may remove."""
         resolved_path = pathlib.Path(path)
         resolved_gcodes_path = pathlib.Path(self.gcodes_path).as_posix()
         try:
@@ -616,13 +576,7 @@ class UDisksDBusAsync(QtCore.QThread):
         return False
 
     def _cleanup_symlinks(self) -> None:
-        """Cleanup all symlinks on gcodes directory
-
-        This method is private, if used outside of it's intended purpose
-        devices will lose track of what symlinks are associated with them
-
-        USE WITH CARE
-        """
+        """Remove all USB symlinks in gcodes; devices lose track of their links."""
         for dir in self.gcodes_path.rglob("*"):
             if os.path.islink(dir):
                 _ = self.rem_symlink(dir.as_posix())
@@ -647,27 +601,18 @@ class UDisksDBusAsync(QtCore.QThread):
     def _resolve_symlinks(
         self, path: str | pathlib.Path, mount_path: str | pathlib.Path
     ) -> bool:
-        """Checks if `gcodes directory` already has a symlink that
-        resolves to the same mount directory.
-
-
-        This method returns on the first encounter. It does not
-        evaluate any other symlinks after that.
-        """
+        """Return True on the first gcodes symlink resolving to *mount_path*."""
         for dir in self.gcodes_path.rglob("*"):
             if os.path.islink(dir):
                 if (
                     pathlib.Path(path).resolve().as_posix()
                     == pathlib.Path(mount_path).as_posix()
                 ):
-                    # This `path` resolves to the `mount_path`
                     return True
         return False
 
     def _cleanup_legacy_dir(self) -> None:
-        """Removes legacy directory that contained symlinks
-        for all mounted USB devices on the machine
-        """
+        """Remove the legacy USB directory that held every USB symlink."""
         try:
             legacy_dir = self.gcodes_path.joinpath("USB")
             if legacy_dir.is_dir() and not (

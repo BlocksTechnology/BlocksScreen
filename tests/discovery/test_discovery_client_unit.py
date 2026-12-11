@@ -1,7 +1,7 @@
 """DeviceDiscoveryClient against a fake device_discoveryd socket.
 
-Signals are connected with DirectConnection so they fire on the client's
-reader thread and land in a queue - no Qt event loop needed.
+Signals use DirectConnection, so they fire on the client's reader thread and
+land in a queue without a Qt event loop.
 """
 
 import json
@@ -66,9 +66,8 @@ class TestLateDaemon:
     def test_socket_created_after_start_is_found(
         self, sock_path, tmp_path, monkeypatch
     ):
-        # BlocksScreen can start before device-discoveryd has bound its socket
-        # (Type=simple). The client must look the path up again on each retry
-        # instead of sticking with the $XDG_RUNTIME_DIR fallback it saw first.
+        # device-discoveryd may bind its socket after BlocksScreen starts;
+        # each retry must re-resolve the path, not keep the $XDG_RUNTIME_DIR fallback.
         monkeypatch.delenv("DEVICE_DISCOVERY_SOCKET", raising=False)
         monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
         monkeypatch.setattr(dd_client, "SYSTEMD_SOCKET_PATH", sock_path)

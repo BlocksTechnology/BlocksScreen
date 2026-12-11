@@ -1,20 +1,7 @@
-"""Qt client for the device_discoveryd daemon.
+"""Qt client for device_discoveryd, per DeviceDiscovery's docs/PROTOCOL.md.
 
-The daemon lives in its own repo (BlocksTechnology/DeviceDiscovery) and runs
-as device-discoveryd.service; its docs/PROTOCOL.md is the contract this client
-implements.
-
-Owns a dedicated background thread that connects to the daemon's Unix
-socket and blocks reading newline-delimited JSON messages. Results are
-bridged back to Qt via pyqtSignals, mirroring the shape of
-lib/updater_worker.py's D-Bus client - a background thread doing blocking
-I/O, reconnecting with backoff, never touching Qt objects except through
-signal emission (which is thread-safe: PyQt auto-queues the connection
-when emitter and receiver live on different threads).
-
-Unlike updater_worker.py this doesn't need asyncio: the protocol here is
-one blocking recv() loop, so an event loop would add ceremony without
-buying anything.
+A background thread reads newline-delimited JSON from the Unix socket and reconnects
+with backoff; results reach Qt only through thread-safe signal emission.
 """
 
 from __future__ import annotations
@@ -33,9 +20,7 @@ _log = logging.getLogger(__name__)
 
 _RECONNECT_DELAYS = (2.0, 5.0, 10.0, 30.0)
 _RECV_CHUNK = 65536
-# A line longer than this is not a real message (the daemon caps what it
-# queues per client at the same size): drop the connection instead of
-# buffering without bound.
+# Longer lines are not real messages (the daemon caps the same): disconnect.
 _MAX_LINE = 1 << 20
 
 SUPPORTED_PROTOCOL = 1
@@ -46,14 +31,10 @@ SYSTEMD_SOCKET_PATH = "/run/device-discovery/device_discovery.sock"
 
 
 def default_socket_path() -> str:
-    """Resolve the daemon socket path.
+    """Resolve the daemon socket path; the systemd path if nothing else exists.
 
-    `$DEVICE_DISCOVERY_SOCKET` wins, then the systemd service's path if it
-    exists, then the daemon's fallback for runs outside systemd
-    (`$XDG_RUNTIME_DIR`). The daemon's last-resort /tmp path is deliberately
-    not followed: any local user could create it and feed the UI fake
-    devices. With no match, the systemd path is returned and the client
-    keeps retrying until the service comes up.
+    $DEVICE_DISCOVERY_SOCKET, then the systemd path, then $XDG_RUNTIME_DIR. The daemon's
+    /tmp fallback is never used: any local user could create it and spoof devices.
     """
     env_path = os.environ.get("DEVICE_DISCOVERY_SOCKET")
     if env_path:
@@ -83,12 +64,7 @@ def _describe(device: dict[str, Any]) -> str:
 
 
 def _parse_message(line: bytes) -> dict[str, Any] | None:
-    """Decode and validate one protocol line.
-
-    Returns None for anything that isn't a well-formed message, so a broken
-    or misbehaving daemon can never raise into the caller: unhandled
-    exceptions (in any thread) make CrashHandler exit BlocksScreen.
-    """
+    """Decode and validate one protocol line; None if malformed, never raising."""
     try:
         msg = json.loads(line)
     except (ValueError, RecursionError):  # JSONDecodeError, bad UTF-8, deep nesting
@@ -111,7 +87,7 @@ def _parse_message(line: bytes) -> dict[str, Any] | None:
 
 
 def _split_lines(buf: bytes) -> tuple[list[bytes], bytes] | None:
-    """Complete non-empty lines in buf and the unterminated rest, None if oversized"""
+    """Complete non-empty lines in buf and the unterminated rest; None if oversized."""
     *lines, rest = buf.split(b"\n")
     if len(rest) > _MAX_LINE:
         _log.warning("device_discoveryd sent an oversized line")
@@ -120,7 +96,7 @@ def _split_lines(buf: bytes) -> tuple[list[bytes], bytes] | None:
 
 
 def _proto_supported(msg: dict[str, Any]) -> bool:
-    """False, with a warning, for a hello in a protocol this client doesn't speak"""
+    """Return False, with a warning, for a hello in an unsupported protocol."""
     if msg["type"] != "hello" or msg.get("proto") == SUPPORTED_PROTOCOL:
         return True
     _log.warning(
@@ -134,14 +110,7 @@ def _proto_supported(msg: dict[str, Any]) -> bool:
 def fetch_snapshot(
     socket_path: str | None = None, timeout: float = 2.0
 ) -> list[dict[str, Any]] | None:
-    """One-shot blocking query: connect, read hello + snapshot, disconnect.
-
-    For code that needs the current device list synchronously and has no Qt
-    event loop, such as the configuration manager at startup. Returns the
-    snapshot's device dicts, or None when the daemon is unreachable, speaks
-    an unsupported protocol, or sends no snapshot within `timeout` seconds -
-    callers treat None as "fall back to another source".
-    """
+    """One-shot blocking read of hello and snapshot; device dicts, or None."""
     path = socket_path or default_socket_path()
     deadline = time.monotonic() + timeout
     try:
@@ -176,10 +145,9 @@ def fetch_snapshot(
 
 
 class DeviceDiscoveryClient(QtCore.QObject):
-    """Background client for the device-discovery daemon's report socket.
+    """Background client for the daemon's report socket.
 
-    Connect to the signals first, then call start(): the daemon sends its
-    snapshot immediately on connect, so starting earlier can drop it.
+    Connect the signals before start(): the snapshot arrives on connect.
     """
 
     device_added = QtCore.pyqtSignal(dict, name="dd-device-added")
@@ -190,10 +158,7 @@ class DeviceDiscoveryClient(QtCore.QObject):
 
     def __init__(self, socket_path: str | None = None) -> None:
         super().__init__()
-        # None = resolve on every connection attempt: the systemd socket may
-        # not exist yet when BlocksScreen starts (the daemon is Type=simple,
-        # so it can still be binding), and a path fixed at construction
-        # would then point at the fallback forever.
+        # None: resolve per attempt, as the systemd socket may not exist yet at startup.
         self._explicit_path = socket_path
         self._stop_event = threading.Event()
         self._sock: socket.socket | None = None
@@ -202,11 +167,11 @@ class DeviceDiscoveryClient(QtCore.QObject):
         )
 
     def start(self) -> None:
-        """Starts the reader thread. Call once, after connecting signals."""
+        """Start the reader thread; call once, after connecting signals."""
         self._thread.start()
 
     def stop(self) -> None:
-        """Stops the client and joins its thread. Safe to call once, from any thread."""
+        """Stop the client and join its thread; safe once, from any thread."""
         self._stop_event.set()
         sock = self._sock
         if sock is not None:
@@ -230,13 +195,11 @@ class DeviceDiscoveryClient(QtCore.QObject):
                     _log.info("device_discoveryd closed the connection, reconnecting")
                 attempt = 0  # clean disconnect after a working connection
             except OSError as exc:
-                # First failure at INFO so a missing/unreachable daemon shows
-                # up in the journal; the retries after it stay at DEBUG.
+                # First failure at INFO so a missing daemon shows; retries at DEBUG.
                 log = _log.info if attempt == 0 else _log.debug
                 log("device_discoveryd not reachable at %s: %s", path, exc)
             except Exception:  # noqa: BLE001  # pylint: disable=broad-except
-                # A bug here must not end the thread: CrashHandler would
-                # exit the whole UI. Log it and reconnect with backoff.
+                # Never end the thread (CrashHandler exits the UI): log and reconnect.
                 _log.exception("device_discoveryd client error, reconnecting")
 
             if self._stop_event.is_set():
