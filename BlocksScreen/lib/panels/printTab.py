@@ -1,5 +1,4 @@
 import logging
-import os
 import pathlib
 import threading
 import typing
@@ -152,8 +151,7 @@ class PrintTab(QtWidgets.QStackedWidget):
         gcode_loader.configure(ws._moonRest)
         self.printer: Printer = printer
         self.config: BlocksScreenConfig = get_configparser()
-        # TODO: Get the gcode path from the configfile by asking the websocket first
-        self.gcode_path = os.path.expanduser("~/printer_data/gcodes")
+        self.gcode_path: pathlib.Path = file_data.gcode_path
         self.setMouseTracking(True)
 
         self.sliderPage = SliderPage(self)
@@ -510,7 +508,7 @@ class PrintTab(QtWidgets.QStackedWidget):
         task = UsbImportTask(
             self._usb_signals,
             self._usb_token,
-            pathlib.Path(self.gcode_path),
+            self.gcode_path,
             file,
             self._usb_cancel,
         )
@@ -547,9 +545,7 @@ class PrintTab(QtWidgets.QStackedWidget):
             logger.info("Dropping result of aborted USB import %s", usb_file)
             if local_file and not reused:  # committed just before the abort
                 if local_file in self._usb_created:  # Moonraker announced it already
-                    remember_import_async(
-                        pathlib.Path(self.gcode_path), key, local_file
-                    )
+                    remember_import_async(self.gcode_path, key, local_file)
                 else:
                     self._index_when_processed(local_file, key)
             return
@@ -571,7 +567,7 @@ class PrintTab(QtWidgets.QStackedWidget):
         name = str(item.get("path", "")).removeprefix("/")
         if (key := self._usb_unindexed.pop(name, None)) is not None:
             # Processed now, so a retry of the same USB file can reuse it.
-            remember_import_async(pathlib.Path(self.gcode_path), key, name)
+            remember_import_async(self.gcode_path, key, name)
         if not self._usb_pending:
             return
         self._usb_created.add(name)  # may beat the worker's done signal
@@ -611,7 +607,7 @@ class PrintTab(QtWidgets.QStackedWidget):
         """Index an aborted import's copy now if processed, else once announced."""
         # Its announcement may have come while no import was pending, so ask Moonraker.
         self._mark_unindexed(local, key)
-        root = pathlib.Path(self.gcode_path)
+        root = self.gcode_path
 
         def on_reply(reply: object) -> None:
             processed = isinstance(reply, dict) and "error" not in reply
@@ -627,7 +623,7 @@ class PrintTab(QtWidgets.QStackedWidget):
         local, key = self._usb_local, self._usb_key
         from_console, self._usb_from_console = self._usb_from_console, False
         self._end_usb_print()
-        remember_import_async(pathlib.Path(self.gcode_path), key, local)
+        remember_import_async(self.gcode_path, key, local)
         logger.info("Printing local copy %s", local)
         # Checked again: another client may have started a job during the copy.
         if (reason := self._begin_print(local)) and from_console:

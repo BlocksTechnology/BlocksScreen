@@ -158,16 +158,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self._klipper_disconnect_grace.setInterval(15_000)
         self._klipper_disconnect_grace.timeout.connect(self._auto_restart_klipper)
 
-        usb_config = self.config.get_section("usb_manager", fallback=None)
-        gdir = None
-        if usb_config:
-            gdir = usb_config.get("gcodes_dir", default=None)
-        self.usb_manager: USBManager = USBManager(parent=self, gcodes_dir=gdir)
         self.ws = MoonWebSocket(self)
         self.amu_manager: AMUManager = AMUManager(ws=self.ws, parent=self)
         self.notiPage = NotificationPage(self)
         self.mc = MachineControl(self)
-        self.file_data = Files(self, self.ws)
+        usb_config = self.config.get_section("usb_manager", fallback=None)
+        gdir = usb_config.get("gcodes_dir", default=None) if usb_config else None
+        self.file_data = Files(self, self.ws, gcodes_dir=gdir)
+        # Files resolves the gcodes dir once; USB links and thumbnails share it
+        self.usb_manager: USBManager = USBManager(
+            parent=self, gcodes_dir=self.file_data.gcode_path
+        )
         self.index_stack = deque(maxlen=4)
         self.printer = Printer(self, self.ws)
         bs_config = self.config.get_section("blockscreen", fallback=None)

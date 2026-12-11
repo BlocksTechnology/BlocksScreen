@@ -36,7 +36,9 @@ class USBManager(QtCore.QObject):
 
     _RESTART_DELAY_MS: typing.ClassVar[int] = 2000
 
-    def __init__(self, parent: QtCore.QObject, gcodes_dir: str | None) -> None:
+    def __init__(
+        self, parent: QtCore.QObject, gcodes_dir: str | pathlib.Path | None
+    ) -> None:
         super().__init__(parent)
 
         self.gcodes_dir: pathlib.Path = (

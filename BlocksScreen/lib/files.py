@@ -139,9 +139,14 @@ class Files(QtCore.QObject):
         str, list, name="usb_files_loaded"
     )  # (usb_path, files)
     GCODE_EXTENSION = ".gcode"
-    GCODE_PATH = "~/printer_data/gcodes"
+    DEFAULT_GCODES_DIR = "~/printer_data/gcodes"
 
-    def __init__(self, parent: QtCore.QObject, ws: MoonWebSocket) -> None:
+    def __init__(
+        self,
+        parent: QtCore.QObject,
+        ws: MoonWebSocket,
+        gcodes_dir: str | Path | None = None,
+    ) -> None:
         super().__init__(parent)
         self.ws = ws
 
@@ -151,7 +156,7 @@ class Files(QtCore.QObject):
         self._metadata_retry_count: dict[str, int] = {}
         self._current_directory: str = ""
         self._initial_load_complete: bool = False
-        self.gcode_path = Path(self.GCODE_PATH).expanduser()
+        self.gcode_path = Path(gcodes_dir or self.DEFAULT_GCODES_DIR).expanduser()
         # USB preloaded files cache: usb_path -> list of files
         self._usb_files_cache: dict[str, list[dict]] = {}
         # Pending USB preloads: the set for lookups, the deque for FIFO order.

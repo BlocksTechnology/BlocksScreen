@@ -1,5 +1,6 @@
 """PrintTab.start_print blocks a print the start macros would refuse as unloaded."""
 
+import pathlib
 import sys
 import threading
 import types
@@ -247,7 +248,7 @@ class TestUsbImportDone:
         tab._usb_settle_timer = MagicMock()
         tab._cancel_pending = False
         tab._cancel_timer = tab._cancel_settle = MagicMock()
-        tab.gcode_path = "/tmp/gcodes"
+        tab.gcode_path = pathlib.Path("/tmp/gcodes")
         tab.call_load_panel = MagicMock()
         tab.ws = MagicMock()
         _bind(
