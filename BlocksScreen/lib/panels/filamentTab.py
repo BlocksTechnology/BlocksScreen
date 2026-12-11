@@ -982,7 +982,7 @@ class FilamentTab(QtWidgets.QStackedWidget):
             else QtGui.QColor("#ffffff")
         )
 
-        self.load_status_label.setText(mmu_state.action)
+        self.load_status_label.setText(mmu_state.action_label)
 
     @staticmethod
     def _hblank() -> QtWidgets.QWidget:
