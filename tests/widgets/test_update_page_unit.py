@@ -118,7 +118,7 @@ class TestNeedsUpdate:
         assert page._needs_update(_make_status(packages_upgradable=5)) is True
 
     def test_errored_git_is_updatable(self, page):
-        # An errored git repo (e.g. a corrupt repo) is now updatable: pressing
+        # An errored git repo (e.g. a corrupt repo) is updatable: pressing
         # the one Update button heals it via the update flow.
         assert page._needs_update(_make_status(error="boom")) is True
 

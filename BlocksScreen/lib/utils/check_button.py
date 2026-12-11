@@ -2,12 +2,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 
 class BlocksCustomCheckButton(QtWidgets.QAbstractButton):
-    """Custom Blocks QPushButton
-        Rounded button with a hole on the left side where an icon can be inserted
-
-    Args:
-        parent (QWidget): Parent of the button
-    """
+    """Rounded button with a hole on the left for an icon."""
 
     def __init__(
         self,
@@ -28,7 +23,7 @@ class BlocksCustomCheckButton(QtWidgets.QAbstractButton):
         return
 
     def text(self) -> str:
-        """returns Widget text"""
+        """Return the widget text."""
         return self._text
 
     def setFont(self, font: QtGui.QFont):
@@ -36,7 +31,7 @@ class BlocksCustomCheckButton(QtWidgets.QAbstractButton):
         self.update()
 
     def setText(self, text: str | None) -> None:
-        """Set widget text"""
+        """Set the widget text."""
         if text is None:
             return
         self._text = text
@@ -44,7 +39,7 @@ class BlocksCustomCheckButton(QtWidgets.QAbstractButton):
         return
 
     def paintEvent(self, e: QtGui.QPaintEvent | None):
-        """Re-implemented method, paint widget, optimized for performance."""
+        """Paint the widget."""
 
         painter = QtGui.QPainter(self)
         rect_f = self.rect().toRectF().normalized()

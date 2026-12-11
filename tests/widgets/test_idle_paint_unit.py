@@ -1,4 +1,4 @@
-"""Idle repaint tests for pages whose paintEvent used to change child widgets."""
+"""Idle repaints must not change child widgets."""
 
 import importlib.util
 import sys

@@ -64,7 +64,7 @@ class ConfirmWidget(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(str, dict, name="on_show_widget")
     def on_show_widget(self, text: str, metadata: dict | None = None) -> None:
-        """Handle widget show."""
+        """Show *text*'s file name, metadata and thumbnail."""
         directory = os.path.dirname(text)
         filename = os.path.basename(text)
         self.directory = directory
@@ -154,12 +154,12 @@ class ConfirmWidget(QtWidgets.QWidget):
         self._scene.setSceneRect(graphics_rect)
 
     def showEvent(self, a0: QtGui.QShowEvent) -> None:
-        """Re-implemented method, Handle widget show event"""
+        """Hide the thumbnail view when there is no thumbnail."""
         self.cf_thumbnail.setVisible(not self.thumbnail.isNull())
         return super().showEvent(a0)
 
     def _setup_ui(self) -> None:
-        """Setup widget ui"""
+        """Build the widget UI."""
         sizePolicy = QtWidgets.QSizePolicy(
             QtWidgets.QSizePolicy.Policy.MinimumExpanding,
             QtWidgets.QSizePolicy.Policy.MinimumExpanding,

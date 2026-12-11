@@ -18,16 +18,16 @@ class SwapPrintcorePage(QtWidgets.QDialog):
         self.repaint()
 
     def setText(self, text: str) -> None:
-        """Set widget text"""
+        """Set the widget text."""
         self.label.setText(text)
         self.repaint()
 
     def text(self) -> str:
-        """Return current widget text"""
+        """Return the widget text."""
         return self.label.text()
 
     def _geometry_calc(self) -> None:
-        """Calculate widget position relative to the screen"""
+        """Position the widget relative to the screen."""
         app_instance = QtWidgets.QApplication.instance()
         main_window = app_instance.activeWindow() if app_instance else None
         if main_window is None and app_instance:
@@ -44,10 +44,9 @@ class SwapPrintcorePage(QtWidgets.QDialog):
         self.setGeometry(x, y, width, height)
 
     def sizeHint(self) -> QtCore.QSize:
-        """Re-implemented method, handle widget size"""
+        """Return the widget size hint."""
         popup_width = int(self.geometry().width())
         popup_height = int(self.geometry().height())
-        # Centering logic
 
         popup_x = self.x()
         popup_y = self.y() + (self.height() - popup_height) // 2
@@ -58,7 +57,7 @@ class SwapPrintcorePage(QtWidgets.QDialog):
         return super().sizeHint()
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
-        """Re-implemented method, handle widget resize event"""
+        """Handle a widget resize."""
         super().resizeEvent(event)
         self.tittle.setGeometry(0, 0, self.width(), 60)
         label_margin = 20
@@ -78,7 +77,7 @@ class SwapPrintcorePage(QtWidgets.QDialog):
         )
 
     def show(self) -> None:
-        """Re-implemented method, widget show"""
+        """Show the widget."""
         self._geometry_calc()
         self.repaint()
         return super().show()

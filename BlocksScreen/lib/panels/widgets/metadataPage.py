@@ -59,7 +59,7 @@ _UNITS: dict[str, str] = {
     "first_layer_extr_temp": " °C",
     "first_layer_bed_temp": " °C",
 }
-# Nozzle temp (°C) fallback when the slicer omits it.
+# Nozzle temperature (°C) fallback when the slicer omits it.
 _FILAMENT_NOZZLE_TEMP: dict[str, int] = {
     "PLA": 210,
     "PETG": 235,
@@ -82,12 +82,12 @@ _CARD_STYLE = (
 
 
 def _format_timestamp(value: float) -> str:
-    """Epoch seconds as a local wall-clock stamp."""
+    """Format epoch seconds as a local wall-clock stamp."""
     return QtCore.QDateTime.fromSecsSinceEpoch(int(value)).toString("yyyy-MM-dd hh:mm")
 
 
 def _format_seconds(value: float) -> str | None:
-    """A duration, or None when the slicer left it unset."""
+    """Format a duration, or return None when the slicer left it unset."""
     return helper_methods.format_duration(int(value)) if value > 0 else None
 
 
@@ -169,7 +169,7 @@ class FileMetadataWidget(QtWidgets.QWidget):
             self._rows_layout.setRowStretch(row, 1 if row < used else 0)
 
     def _filament_nozzle_temp(self, filament_type: object) -> int | None:
-        """Typical nozzle temp for a single-material print, or None."""
+        """Return a single-material print's usual nozzle temperature, or None."""
         materials = helper_methods.parse_materials(filament_type)
         if len(materials) != 1:
             return None
@@ -184,14 +184,14 @@ class FileMetadataWidget(QtWidgets.QWidget):
         return _FIELD_LABELS.get(key, key.replace("_", " ").title())
 
     def _format_value(self, key: str, value: object) -> str | None:
-        """Value text with its unit, None to skip."""
+        """Return the value text with its unit, or None to skip."""
         base = self._raw_value(key, value)
         if base is None:
             return None
         return f"{base}{_UNITS.get(key, '')}"
 
     def _raw_value(self, key: str, value: object) -> str | None:
-        """Value text, None to skip."""
+        """Return the value text, or None to skip."""
         if value is None or value in ("", [], {}, "Unknown"):
             return None
         if key == "filament_type":

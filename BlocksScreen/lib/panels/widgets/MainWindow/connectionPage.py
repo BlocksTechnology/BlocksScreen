@@ -404,7 +404,7 @@ class ConnectionPage(QtWidgets.QFrame):
             self.manual_restart_pending
             or (self._state == ConnectionState.KLIPPER_SHUTDOWN and state != prev)
         ):
-            # Keep the shutdown screen during a restart (#220)
+            # Keep the shutdown screen during a restart
             return
         # Set only with the page state so the label and the action always agree
         self._host_restart = (
