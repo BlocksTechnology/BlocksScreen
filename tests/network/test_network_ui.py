@@ -1,26 +1,7 @@
-"""Unit tests for NetworkControlWindow (networkWindow.py).
+"""Unit tests for NetworkControlWindow (networkWindow.py) with all dependencies mocked.
 
-Strategy
---------
-All external dependencies (NetworkManager, Qt resource files,
-custom widgets) are mocked in the ``win`` fixture defined in conftest.py.
-Tests drive the window by calling public slot methods directly, then
-assert on widget visibility and text state.
-
-Coverage targets
-----------------
-* _handle_first_run: all 5 branches (ethernet / wifi-full / hotspot /
-  wifi-on-no-conn / disconnected)
-* _on_network_state_changed: normal display path + loading-state machine
-* _display_connected_state: ethernet vs Wi-Fi vs hotspot
-* _display_disconnected_state / _display_wifi_on_no_connection
-* _sync_ethernet_panel: carrier visibility + toggle sync
-* _set_loading_state / _clear_loading
-* _handle_load_timeout: each pending-operation branch
-* _on_reconnect_complete
-* _on_operation_complete: success/failure branches
-* _handle_wifi_toggle / _handle_hotspot_toggle / _handle_ethernet_toggle
-* _emit_status_icon: ethernet / hotspot / wifi / disconnected
+The ``win`` fixture in conftest.py builds the window; tests call slot methods
+directly and assert on widget visibility and text.
 """
 
 from unittest.mock import MagicMock, patch
@@ -43,19 +24,10 @@ from BlocksScreen.lib.network.models import (
 )
 from BlocksScreen.lib.panels.networkWindow import NetworkControlWindow
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Dead-code removal verification
-# ─────────────────────────────────────────────────────────────────────────────
-
 
 def test_new_ip_signal_removed():
     """Ensure dead new_ip_signal is not present on the class."""
     assert not hasattr(NetworkControlWindow, "new_ip_signal")
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Helpers
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 def _all_on(w) -> None:
@@ -144,11 +116,6 @@ def _wifi_on_no_conn_state(**kw) -> NetworkState:
     return NetworkState(**defaults)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Initialisation
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 class TestInitialisation:
     def test_window_created(self, win):
         w, _nm = win
@@ -174,11 +141,6 @@ class TestInitialisation:
     def test_pending_operation_none_on_init(self, win):
         w, _nm = win
         assert w._pending_operation == PendingOperation.NONE
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# _handle_first_run
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 class TestHandleFirstRun:
@@ -256,11 +218,6 @@ class TestHandleFirstRun:
         assert w.ethernet_button.isEnabled()
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# _display_connected_state
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 class TestDisplayConnectedState:
     def test_ethernet_shows_ethernet_label(self, win):
         w, _ = win
@@ -323,11 +280,6 @@ class TestDisplayConnectedState:
         assert not w.netlist_vlans_combo.isVisible()
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# _display_disconnected_state
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 class TestDisplayDisconnectedState:
     def test_info_box_visible(self, win):
         w, _ = win
@@ -357,11 +309,6 @@ class TestDisplayDisconnectedState:
         assert w.hotspot_button.isEnabled()
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# _display_wifi_on_no_connection
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 class TestDisplayWifiOnNoConnection:
     def test_ssid_label_shows_no_network(self, win):
         w, _ = win
@@ -383,11 +330,6 @@ class TestDisplayWifiOnNoConnection:
         w, _ = win
         w._display_wifi_on_no_connection()
         assert not w.mn_info_box.isVisible()
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# _sync_ethernet_panel
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 class TestSyncEthernetPanel:
@@ -417,11 +359,6 @@ class TestSyncEthernetPanel:
         w._sync_ethernet_panel(state)
         eth_btn = w.ethernet_button.toggle_button
         assert eth_btn.state == eth_btn.State.OFF
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# _set_loading_state / _clear_loading
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 class TestLoadingState:
@@ -478,11 +415,6 @@ class TestLoadingState:
         assert w._load_timer.interval() == 50000
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# _on_reconnect_complete
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 class TestReconnectComplete:
     def test_navigates_to_main_page(self, win, qapp):
         w, _ = win
@@ -492,11 +424,6 @@ class TestReconnectComplete:
         w._on_reconnect_complete()
         qapp.processEvents()
         assert w.currentIndex() == w.indexOf(w.main_network_page)
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# _on_network_state_changed: normal (not connecting) path
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 class TestOnNetworkStateChangedNormal:
@@ -542,11 +469,6 @@ class TestOnNetworkStateChangedNormal:
         state = _eth_state(wifi_enabled=True)
         w._on_network_state_changed(state)
         nm.set_wifi_enabled.assert_not_called()
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# _on_network_state_changed: loading state machine
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 class TestLoadingStateMachine:
@@ -618,11 +540,6 @@ class TestLoadingStateMachine:
         state = _wifi_state(current_ip="192.168.1.50")
         w._on_network_state_changed(state)
         assert w._is_connecting
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# _on_operation_complete
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 class TestOnOperationComplete:
@@ -715,11 +632,6 @@ class TestOnOperationComplete:
             mock_timer.singleShot.assert_called_once()
         # Loading should still be visible: retry is pending
         assert w._is_connecting
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Toggle handlers
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 class TestWifiToggle:
@@ -890,11 +802,6 @@ class TestEthernetToggle:
         nm.set_wifi_enabled.assert_not_called()
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# _emit_status_icon
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 class TestEmitStatusIcon:
     def _capture_icon(self, w, state):
         emitted = []
@@ -926,11 +833,6 @@ class TestEmitStatusIcon:
         w._active_signal = 0
         key = self._capture_icon(w, _disconnected_state())
         assert key == WifiIconKey.from_bars(0, False)
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# _handle_load_timeout
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 class TestHandleLoadTimeout:
@@ -975,11 +877,6 @@ class TestHandleLoadTimeout:
         assert not w.loadingwidget.isVisible()
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# _on_network_error
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 class TestOnVlanApply:
     """Verify _on_vlan_apply requires static IP and sets ETHERNET_ON."""
 
@@ -1019,14 +916,9 @@ class TestOnNetworkError:
         assert not w.loadingwidget.isVisible()
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# _setup_ui smoke test — covers ~1 200 statements in _setup_ui + page helpers
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 @pytest.mark.unit
 class TestSetupUIRunsWithoutError:
-    """Calling _setup_ui() must not raise — covers the entire UI construction path."""
+    """Calling _setup_ui() must not raise; covers the whole UI construction path."""
 
     def test_setup_ui_completes(self, qapp):
         from unittest.mock import patch
@@ -1047,11 +939,6 @@ class TestSetupUIRunsWithoutError:
         assert w.add_network_page is not None
         assert w.saved_connection_page is not None
         assert w.wifi_static_ip_page is not None
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4a: Helper classes PixmapCache, WifiIconProvider, IPAddressLineEdit
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.unit
@@ -1137,11 +1024,6 @@ class TestHelperClasses:
         assert "red" in field.styleSheet()
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4b: _on_hotspot_config_save
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 @pytest.mark.unit
 class TestOnHotspotConfigSave:
     def test_empty_name_shows_error(self, win):
@@ -1182,11 +1064,6 @@ class TestOnHotspotConfigSave:
         assert w.loadingwidget.isVisible()
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4c: _on_vlan_delete
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 @pytest.mark.unit
 class TestOnVlanDelete:
     def test_calls_delete_and_shows_warning(self, win):
@@ -1197,11 +1074,6 @@ class TestOnVlanDelete:
             nm.delete_vlan_connection.assert_called_once_with(100)
             mock_warn.assert_called_once()
             assert "100" in mock_warn.call_args[0][0]
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4d: _on_interface_combo_changed
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.unit
@@ -1217,11 +1089,6 @@ class TestOnInterfaceComboChanged:
         w.netlist_vlans_combo.addItem("eth0 (no IP)", "")
         w._on_interface_combo_changed(0)
         assert "IP: --" in w.netlist_ip.text()
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4e: _on_scan_complete
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 def _make_network_info(**kw) -> NetworkInfo:
@@ -1278,11 +1145,6 @@ class TestOnScanComplete:
         assert "80" in w.netlist_strength.text()
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4f: _sync_active_network_list_icon
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 @pytest.mark.unit
 class TestSyncActiveNetworkListIcon:
     def test_no_scan_networks_resets_bars(self, win):
@@ -1312,7 +1174,7 @@ class TestSyncActiveNetworkListIcon:
         assert w._last_active_signal_bars == bars_before
 
     def test_same_bars_but_stale_saved_status_triggers_rebuild(self, win):
-        """Scan ran before connection established; status must update SAVED→ACTIVE."""
+        """Scan ran before the connection was up; status must update SAVED to ACTIVE."""
         w, _ = win
         w._active_signal = 75
         w._last_active_signal_bars = signal_to_bars(75)
@@ -1358,11 +1220,6 @@ class TestSyncActiveNetworkListIcon:
         with patch.object(w, "_build_network_list_from_scan") as mock_build:
             w._sync_active_network_list_icon(state)
             mock_build.assert_called_once()
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4g: _build_network_list_from_scan
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.unit
@@ -1415,13 +1272,8 @@ class TestBuildNetworkListFromScan:
         first_item = w._item_cache.get("StableNet")
         w._build_network_list_from_scan([net])
         second_item = w._item_cache.get("StableNet")
-        # Same (bars, status) → same ListItem object reused
+        # Same (bars, status) reuses the same ListItem object
         assert first_item is second_item
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4h: _on_ssid_item_clicked
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.unit
@@ -1470,11 +1322,6 @@ class TestOnSsidItemClicked:
         with patch.object(w, "_show_add_network_page") as mock_add:
             w._on_ssid_item_clicked(self._make_item("NewNet"))
             mock_add.assert_called_once_with(net)
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4i: _show_saved_network_page
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.unit
@@ -1537,11 +1384,6 @@ class TestShowSavedNetworkPage:
         assert w._initial_priority == ConnectionPriority.MEDIUM
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4j: _show_add_network_page
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 @pytest.mark.unit
 class TestShowAddNetworkPage:
     def test_populates_ssid_label(self, win):
@@ -1580,11 +1422,6 @@ class TestShowAddNetworkPage:
         assert w.add_network_validation_button.text() == "Activate"
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4k: _add_network
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 @pytest.mark.unit
 class TestAddNetwork:
     def test_empty_password_for_secured_shows_error(self, win):
@@ -1617,11 +1454,6 @@ class TestAddNetwork:
         nm.add_network.assert_called_once_with("OpenCafe", "")
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4l: _on_activate_network
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 @pytest.mark.unit
 class TestOnActivateNetwork:
     def test_sets_pending_and_calls_connect(self, win):
@@ -1634,11 +1466,6 @@ class TestOnActivateNetwork:
         nm.connect_network.assert_called_once_with("HomeNet")
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4m: _on_delete_network
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 @pytest.mark.unit
 class TestOnDeleteNetwork:
     def test_calls_delete_network(self, win):
@@ -1646,11 +1473,6 @@ class TestOnDeleteNetwork:
         w.saved_connection_network_name.setText("OldNet")
         w._on_delete_network()
         nm.delete_network.assert_called_once_with("OldNet")
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4n: _on_save_network_details
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.unit
@@ -1689,11 +1511,6 @@ class TestOnSaveNetworkDetails:
         assert call_kwargs["priority"] == ConnectionPriority.HIGH.value
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4o: _on_hidden_network_connect
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 @pytest.mark.unit
 class TestOnHiddenNetworkConnect:
     def test_empty_ssid_shows_error(self, win):
@@ -1724,11 +1541,6 @@ class TestOnHiddenNetworkConnect:
         assert w._current_network_is_open is True
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4p: _on_ethernet_button_clicked
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 @pytest.mark.unit
 class TestOnEthernetButtonClicked:
     def test_eth_off_shows_warning(self, win):
@@ -1747,11 +1559,6 @@ class TestOnEthernetButtonClicked:
         with patch.object(type(w), "setCurrentIndex") as mock_set:
             w._on_ethernet_button_clicked()
             mock_set.assert_called_with(vlan_idx)
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4q: Wi-Fi static IP methods
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.unit
@@ -1825,11 +1632,6 @@ class TestWifiStaticIp:
         assert not w.wifi_sip_dhcp_button.isEnabled()
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Step 4r: Window lifecycle
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 @pytest.mark.unit
 class TestWindowLifecycle:
     def test_close_calls_nm_close(self, win):
@@ -1856,11 +1658,6 @@ class TestWindowLifecycle:
         nm.refresh_state.assert_called()
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Hotspot config updated slot
-# ─────────────────────────────────────────────────────────────────────────────
-
-
 class TestHotspotConfigUpdated:
     def test_fields_updated_on_hotspot_config_updated(self, win):
         """_on_hotspot_config_updated sets hotspot input field texts."""
@@ -1874,11 +1671,6 @@ class TestHotspotConfigUpdated:
         w, _ = win
         w._on_hotspot_config_updated("AP2", "pass2", "wpa3-sae")
         assert w.hotspot_name_input_field.text() == "AP2"
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Hardware error handling
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 class TestHardwareErrorHandling:
@@ -1899,11 +1691,6 @@ class TestHardwareErrorHandling:
         w, _ = win
         w._on_network_error("connect", "connection failed")
         w._popup.new_message.assert_called()
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# QR Code on Hotspot Page
-# ─────────────────────────────────────────────────────────────────────────────
 
 
 class TestHotspotQRCode:

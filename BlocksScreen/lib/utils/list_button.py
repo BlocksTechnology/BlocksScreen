@@ -34,7 +34,7 @@ class ListCustomButton(QtWidgets.QPushButton):
         self.update()
 
     def text(self) -> str:
-        """Widget text"""
+        """Return the widget text."""
         return self._text
 
     def setRightText(self, text: str) -> None:
@@ -43,7 +43,7 @@ class ListCustomButton(QtWidgets.QPushButton):
         self.update()
 
     def rightText(self) -> str:
-        """Widget right text"""
+        """Return the widget right text."""
         return self._right_text
 
     def setLeftFontSize(self, size: int) -> None:
@@ -67,25 +67,25 @@ class ListCustomButton(QtWidgets.QPushButton):
         self.update()
 
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
-        """Re-implemented method, handle mouse press event"""
+        """Mark the button pressed and repaint."""
         self._is_pressed = True
         self.update()
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
-        """Re-implemented method, handle mouse release event"""
+        """Clear the pressed state and repaint."""
         self._is_pressed = False
         self.update()
         super().mouseReleaseEvent(event)
 
     def leaveEvent(self, event: QtCore.QEvent) -> None:
-        """Re-implemented method, handle leave event"""
+        """Clear the hovered state and repaint."""
         self._is_hovered = False
         self.update()
         super().leaveEvent(event)
 
     def paintEvent(self, e: QtGui.QPaintEvent | None) -> None:
-        """Re-implemented method, paint widget"""
+        """Paint the rounded button with its icons and texts."""
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -93,11 +93,9 @@ class ListCustomButton(QtWidgets.QPushButton):
         rect = self.rect()
         radius = rect.height() / 5.0
 
-        # Main rounded rectangle path (using the adjusted rect)
         path = QtGui.QPainterPath()
         path.addRoundedRect(QtCore.QRectF(rect), radius, radius)
 
-        # Ellipse ("hole") for the icon on the right
         ellipse_margin = rect.height() * 0.05
         ellipse_size = rect.height() * 0.90
         ellipse_rect = QtCore.QRectF(
@@ -110,7 +108,6 @@ class ListCustomButton(QtWidgets.QPushButton):
         ellipse_path.addEllipse(ellipse_rect)
         self.button_ellipse = ellipse_rect
 
-        # Ellipse ("hole") for the icon on the left (only if present)
         left_icon_margin = rect.height() * 0.05
         left_icon_size = rect.height() * 0.50
         left_icon_rect = QtCore.QRectF(
@@ -119,9 +116,9 @@ class ListCustomButton(QtWidgets.QPushButton):
             left_icon_size,
             left_icon_size,
         )
-        left_margin = 10  # default left margin
+        left_margin = 10
 
-        # Gradient background (left to right)
+        # Flat translucent fill, stronger while pressed (no gradient)
         if not self._is_pressed:
             pressed_color = QtGui.QColor(self.pressed_color)
             pressed_color.setAlpha(20)
@@ -135,7 +132,6 @@ class ListCustomButton(QtWidgets.QPushButton):
             painter.setBrush(pressed_color)
             painter.fillPath(path, pressed_color)
 
-        # Draw icon inside the ellipse "hole" (on the right)
         if not self.icon_pixmap.isNull():
             icon_margin = ellipse_size * 0.10
             icon_rect = QtCore.QRectF(
@@ -149,7 +145,6 @@ class ListCustomButton(QtWidgets.QPushButton):
                 QtCore.Qt.AspectRatioMode.KeepAspectRatio,
                 QtCore.Qt.TransformationMode.SmoothTransformation,
             )
-            # Center the icon in the ellipse
             adjusted_x = icon_rect.x() + (icon_rect.width() - icon_scaled.width()) / 2.0
             adjusted_y = (
                 icon_rect.y() + (icon_rect.height() - icon_scaled.height()) / 2.0
@@ -164,23 +159,17 @@ class ListCustomButton(QtWidgets.QPushButton):
                 adjusted_icon_rect, icon_scaled, icon_scaled.rect().toRectF()
             )
 
-        # Draw second icon (on the left, if present)
         if not self.second_icon_pixmap.isNull():
             left_icon_scaled = self.second_icon_pixmap.scaled(
                 left_icon_rect.size().toSize(),
                 QtCore.Qt.AspectRatioMode.KeepAspectRatio,
                 QtCore.Qt.TransformationMode.SmoothTransformation,
             )
-            # Center the icon in the rect
             adjusted_x = (
                 left_icon_rect.x()
                 + (left_icon_rect.width() - left_icon_scaled.width()) // 2.0
             )
-            adjusted_y = (
-                # left_icon_rect.y()
-                # + (left_icon_rect.height() - left_icon_scaled.height()) // 2.0
-                +(self.height() - left_icon_rect.height()) // 2.0
-            )
+            adjusted_y = +(self.height() - left_icon_rect.height()) // 2.0
             adjusted_left_icon_rect = QtCore.QRectF(
                 adjusted_x,
                 adjusted_y,
@@ -194,7 +183,6 @@ class ListCustomButton(QtWidgets.QPushButton):
             )
             left_margin = left_icon_margin + left_icon_size + 8  # 8px gap after icon
 
-        # Draw text, area before the ellipse (adjusted for left icon)
         text_margin = int(
             rect.right() - ellipse_size - ellipse_margin - rect.height() * 0.10
         )
@@ -205,7 +193,6 @@ class ListCustomButton(QtWidgets.QPushButton):
             rect.height(),
         )
 
-        # Draw main text (left-aligned)
         painter.setPen(self.text_color)
         _font = painter.font()
         _font.setPointSize(self._lfontsize)
@@ -213,20 +200,17 @@ class ListCustomButton(QtWidgets.QPushButton):
         metrics = QtGui.QFontMetrics(_font)
         main_text_height = metrics.height()
 
-        # Vertically center text
         text_y = rect.top() + (rect.height() + main_text_height) / 2 - metrics.descent()
 
-        # Calculate where to start the right text: just left of the right icon ellipse
-        gap = 10  # gap between right text and icon ellipse
+        gap = 10
         right_font = QtGui.QFont(_font)
         right_font.setPointSize(self._rfontsize)
         right_metrics = QtGui.QFontMetrics(right_font)
         right_text_width = right_metrics.horizontalAdvance(self._right_text)
 
-        # The right text should end at ellipse_rect.left() - gap
         right_text_x = ellipse_rect.left() - gap - right_text_width
 
-        # Draw main text (left-aligned, but don't overlap right text)
+        # Elide so the main text cannot overlap the right text
         max_main_text_width = (
             right_text_x - text_rect.left() - 10
         )  # 10px gap between main and right text
@@ -243,10 +227,9 @@ class ListCustomButton(QtWidgets.QPushButton):
             elided_main_text,
         )
 
-        # Draw right text (smaller, grey, just left of the icon)
         if self._right_text:
             painter.setFont(right_font)
-            painter.setPen(QtGui.QColor(160, 160, 160))  # grey color
+            painter.setPen(QtGui.QColor(160, 160, 160))
             right_text_height = right_metrics.height()
             right_text_y = (
                 rect.top()

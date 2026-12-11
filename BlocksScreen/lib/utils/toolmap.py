@@ -87,25 +87,22 @@ class MmuToolmapWidget(QtWidgets.QWidget):
         self.update()
 
     def set_gate_color(self, color: QtGui.QColor) -> None:
-        """Set the color of the filament fill bar, e.g. from the selected gate's spool color."""
+        """Set the fill bar color, e.g. the selected gate's spool color."""
         self._gate_color = color
         self.update()
 
     def set_sensor(self, name: str, active: bool) -> None:
-        """Set the active state of a sensor marker ("mmu_pre_gate", "mmu_gate", "toolhead")."""
+        """Set a sensor marker: "mmu_pre_gate", "mmu_gate" or "toolhead"."""
         self._sensors[name] = active
         self.update()
 
     def set_left_text(self, text: str) -> None:
-        """sets left box title (e.g. "AMU" , "AUXILIAR EXTRUDER")"""
+        """Set the left box title, e.g. "AMU"."""
         self.lefttext = text
         self.update()
 
     def set_action(self, action: str) -> None:
-        """Set the current MMU action (e.g. "Idle", "Loading", "Unloading", "Heating").
-
-        Starts/stops the heating-dot animation timer as needed.
-        """
+        """Set the MMU action, such as "Loading"; "Heating" animates the dots."""
         self._action = action
         if action == "Heating":
             if not self._heat_dot_timer.isActive():
@@ -122,19 +119,15 @@ class MmuToolmapWidget(QtWidgets.QWidget):
         self.update()
 
     def set_temps(self, current: float, target: float) -> None:
-        """Set the extruder current/target temperatures shown under the heating message."""
+        """Set the extruder temperatures shown while heating."""
         self._current_temp = current
         self._target_temp = target
         self.update()
 
     def set_filament_pos(self, pos: FilamentPos, bowden_progress: float = -1.0) -> None:
-        """Animate the fill bar to the local-coordinate x matching the given filament position.
+        """Animate the fill bar to the x of filament position *pos*.
 
-        Args:
-            pos: Current position of the filament in the MMU/extruder path.
-            bowden_progress: Percentage (0-100) through the bowden tube; only used
-                when pos is START_BOWDEN/IN_BOWDEN and >= 0, otherwise the fill
-                snaps to fixed checkpoints for that position.
+        *bowden_progress* (0-100) places it in the bowden; below 0 uses checkpoints.
         """
         self._filament_pos = pos
         self._bowden_progress = bowden_progress

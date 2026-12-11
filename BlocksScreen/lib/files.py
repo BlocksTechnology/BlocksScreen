@@ -68,7 +68,7 @@ class FileMetadata:
     print_duration: float | None = None
 
     def to_dict(self) -> dict:
-        """Plain dict for signals, containers deep-copied."""
+        """Return a plain dict for signals, with containers deep-copied."""
         return asdict(self)
 
     @classmethod
@@ -76,7 +76,6 @@ class FileMetadata:
         """Create FileMetadata from Moonraker API response."""
         filename = data.get("filename", "")
 
-        # Helper to safely get values with fallback
         def safe_get(key: str, default: typing.Any) -> typing.Any:
             value = data.get(key, default)
             if value is None or value == -1.0:
@@ -114,14 +113,12 @@ class FileMetadata:
 class Files(QtCore.QObject):
     """Gcode file and dir state, synced from Moonraker notifications."""
 
-    # Signals for API requests
     request_dir_info = QtCore.pyqtSignal(
         [], [str], [str, bool], name="api_get_dir_info"
     )
     request_file_metadata = QtCore.pyqtSignal(str, name="get_file_metadata")
     request_scan_metadata = QtCore.pyqtSignal(str, name="scan_file_metadata")
 
-    # Signals for UI updates
     on_dirs = QtCore.pyqtSignal(list, name="on_dirs")
     on_file_list = QtCore.pyqtSignal(list, name="on_file_list")
     fileinfo = QtCore.pyqtSignal(dict, name="fileinfo")
@@ -129,7 +126,6 @@ class Files(QtCore.QObject):
         str, name="metadata_error"
     )  # filename when metadata fails
 
-    # Signals for incremental updates
     file_added = QtCore.pyqtSignal(dict, name="file_added")
     file_removed = QtCore.pyqtSignal(str, name="file_removed")
     file_modified = QtCore.pyqtSignal(dict, name="file_modified")
@@ -139,7 +135,6 @@ class Files(QtCore.QObject):
     # Hops history replies from the websocket thread to the Qt thread.
     _history_job = QtCore.pyqtSignal(str, str, dict, name="history_job")
 
-    # Signal for preloaded USB files
     usb_files_loaded = QtCore.pyqtSignal(
         str, list, name="usb_files_loaded"
     )  # (usb_path, files)
@@ -155,7 +150,6 @@ class Files(QtCore.QObject):
         super().__init__(parent)
         self.ws = ws
 
-        # Internal state
         self._files: dict[str, dict] = {}
         self._directories: dict[str, dict] = {}
         self._files_metadata: dict[str, FileMetadata] = {}
@@ -165,7 +159,7 @@ class Files(QtCore.QObject):
         self.gcode_path = Path(gcodes_dir or self.DEFAULT_GCODES_DIR).expanduser()
         # USB preloaded files cache: usb_path -> list of files
         self._usb_files_cache: dict[str, list[dict]] = {}
-        # Track pending USB preload requests (ordered FIFO queue)
+        # Pending USB preloads: the set for lookups, the deque for FIFO order.
         self._pending_usb_preloads: set[str] = set()
         self._usb_preload_queue: deque[str] = deque()
         # USB metadata: per-path size/modified, plus the lazy loader.
@@ -194,17 +188,17 @@ class Files(QtCore.QObject):
 
     @property
     def file_list(self) -> list[dict]:
-        """Get list of files in current directory."""
+        """Files in the current directory."""
         return list(self._files.values())
 
     @property
     def directories(self) -> list[dict]:
-        """Get list of directories in current directory."""
+        """Directories in the current directory."""
         return list(self._directories.values())
 
     @property
     def current_directory(self) -> str:
-        """Get current directory path."""
+        """Current directory path."""
         return self._current_directory
 
     @current_directory.setter
@@ -255,7 +249,7 @@ class Files(QtCore.QObject):
 
     @staticmethod
     def _in_gcodes(item: dict) -> bool:
-        """True for a gcodes-root item; config/logs roots notify too."""
+        """Return True for a gcodes-root item; config and logs roots notify too."""
         return bool(item) and item.get("root", "gcodes") == "gcodes"
 
     def _handle_file_created(self, item: dict, _: dict) -> None:
@@ -275,7 +269,6 @@ class Files(QtCore.QObject):
         self._files[path] = item
         self.file_added.emit(item)
 
-        # Request metadata (will update later)
         self._request_gcode_metadata(path.removeprefix("/"), item)
         logger.info(f"File created: {path}")
 
@@ -362,7 +355,6 @@ class Files(QtCore.QObject):
         # A reinserted drive or recreated dir may hold different files.
         self._forget_cached(path or dirname)
 
-        # Clear USB cache if this was a USB mount
         if helper_methods.is_usb_mount(path or dirname):
             self._usb_files_cache.pop(dirname, None)
             self._pending_usb_preloads.discard(dirname)
@@ -408,7 +400,7 @@ class Files(QtCore.QObject):
             self._process_directory_info(data, requested_dir)
 
     def _requested_dir_from_params(self, params: typing.Any) -> str:
-        """Dir asked for by a [method, params, callback] entry."""
+        """Return the directory requested by a [method, params, callback] entry."""
         try:
             path = params[1].get("path", "")
         except (IndexError, TypeError, AttributeError):
@@ -416,7 +408,7 @@ class Files(QtCore.QObject):
         return path.removeprefix("gcodes/").strip("/")
 
     def _full_gcode_path(self, filename: str, directory: str) -> str:
-        """Gcodes-relative path of a bare listing filename."""
+        """Return the gcodes-relative path of a bare listing filename."""
         bare = filename.removeprefix("/")
         parent = directory.removeprefix("/").strip("/")
         return f"{parent}/{bare}" if parent else bare
@@ -500,11 +492,11 @@ class Files(QtCore.QObject):
 
     @staticmethod
     def _has_inline_metadata(file_data: dict) -> bool:
-        """True if a dir entry has real metadata, not only thumbnails."""
+        """Return True if a directory entry has real metadata, not only thumbnails."""
         return "estimated_time" in file_data
 
     def _is_cached(self, path: str, file_data: dict) -> bool:
-        """True if *path* is cached at this entry's size and mtime."""
+        """Return True if *path* is cached at this entry's size and mtime."""
         cached = self._files_metadata.get(path)
         # Moonraker's own freshness test (FileManager._has_valid_data).
         return cached is not None and (cached.size, cached.modified) == (
@@ -601,7 +593,6 @@ class Files(QtCore.QObject):
                 ) and not self._is_cached(full_path, file_data):
                     self._request_gcode_metadata(full_path, file_data)
 
-        # Cache the files
         self._usb_files_cache[usb_path] = files
         self.usb_files_loaded.emit(usb_path, files)
         logger.info(f"Preloaded {len(files)} files from USB: {usb_path}")
@@ -625,7 +616,7 @@ class Files(QtCore.QObject):
         self._dispatch_metadata(requested_dir)
 
     def _match_usb_preload(self, requested_dir: str) -> str | None:
-        """Pending USB preload matching this response, else None."""
+        """Return the pending USB preload matching this response, else None."""
         if not requested_dir or requested_dir not in self._pending_usb_preloads:
             return None
         if requested_dir in self._usb_preload_queue:

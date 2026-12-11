@@ -2342,12 +2342,10 @@ async def wait_for_service_active(name: str, timeout: float = 90.0) -> bool:
 
 
 async def service_unit_missing(name: str) -> bool:
-    """Return True only when systemd reports the unit file does not exist.
+    """Return True only when systemd reports the unit file not found; else False.
 
-    A component can be cloned before its unit is installed (first-time setup
-    runs later, as root, via install-updater.sh). Anything short of a definite
-    'not-found' (query failure, masked, invalid name) returns False so the
-    caller keeps treating the service as real and restart failures still count.
+    A component can be cloned before install-updater.sh installs its unit; any other
+    answer keeps the service real so restart failures still count.
     """
     if not _SERVICE_RE.match(name):
         return False

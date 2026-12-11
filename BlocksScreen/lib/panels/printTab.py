@@ -39,7 +39,7 @@ USB_UNINDEXED_MAX = 20  # imports awaiting their Moonraker announce, oldest drop
 USB_PRINT_ACTION = "// action:blocks_usb_print "
 # The override hands USB files over only once this is True; older pairs print directly.
 USB_PRINT_FLAG = "blocksscreen_usb"
-# Clears the override's fallback; sent even when the print is refused (see _on_gcode_response).
+# Clears the override's fallback, even for a refused print (see _on_gcode_response).
 USB_PENDING_VAR = "usb_pending"
 # Klipper reads VALUE as a Python literal, so '""' stores the empty string.
 USB_PRINT_ACK = f"SET_GCODE_VARIABLE MACRO=SDCARD_PRINT_FILE VARIABLE={USB_PENDING_VAR} VALUE='\"\"'"
@@ -433,7 +433,7 @@ class PrintTab(QtWidgets.QStackedWidget):
         self._begin_print(file)
 
     def _print_refusal(self) -> str:
-        """Why no print may start now, or ""."""
+        """Return why no print may start now, or ""."""
         if self._usb_pending:
             return "A USB file is still being prepared for printing."
         if self._cancel_pending:
@@ -443,13 +443,13 @@ class PrintTab(QtWidgets.QStackedWidget):
             return "Klipper is not ready."
         if self._print_state in ("printing", "paused"):
             return "A print is already running."
-        # R2 PRINT_START refusing would make HH v3 reopen the job; refuse here first.
+        # A refused PRINT_START makes Happy Hare v3 reopen the job; refuse here first.
         if self.amu_manager is not None:
             return self.amu_manager.print_start_refusal()
         return ""
 
     def _begin_print(self, file: str, from_console: bool = False) -> str:
-        """Start or import *file*; returns the refusal shown on screen, or ""."""
+        """Start or import *file*; return the refusal shown on screen, or ""."""
         if reason := self._print_refusal():
             logger.warning("Print start of %s blocked: %s", file, reason)
             self.notify.emit("PrintTab", reason, 2, True)
@@ -487,7 +487,7 @@ class PrintTab(QtWidgets.QStackedWidget):
         """Tell the RF50-Klipper USB override that BlocksScreen handles its files."""
         if name.upper() != "SDCARD_PRINT_FILE":
             return
-        # Status updates are deltas; only the full status after ready lists every variable.
+        # Status updates are deltas; only the full status after ready lists every field.
         if USB_PENDING_VAR in values:
             self._usb_ack_supported = True
         # False only on the override that knows the flag; Klipper resets it on restart.
@@ -576,7 +576,7 @@ class PrintTab(QtWidgets.QStackedWidget):
 
     @QtCore.pyqtSlot(name="on_usb_settle_timeout")
     def _on_usb_settle_timeout(self) -> None:
-        """Ask Moonraker for the copy's metadata: the notification may have been lost."""
+        """Ask Moonraker for the copy's metadata; the notification may be lost."""
         token, local, key = self._usb_token, self._usb_local, self._usb_key
 
         def on_reply(reply: object) -> None:
@@ -632,7 +632,7 @@ class PrintTab(QtWidgets.QStackedWidget):
     @QtCore.pyqtSlot(str, str, name="delete_file")
     @QtCore.pyqtSlot(str, name="delete_file")
     def delete_file(self, filename: str, directory: str = "gcodes") -> None:
-        """Handle Delete file signal, shows confirmation dialog."""
+        """Show the delete-file confirmation dialog."""
         self.BasePopup.set_message("Are you sure you want to delete this file?")
         try:
             self.BasePopup.accepted.disconnect()
@@ -644,7 +644,7 @@ class PrintTab(QtWidgets.QStackedWidget):
         self.BasePopup.open()
 
     def save_config(self) -> None:
-        """Handle Save configuration behaviour, shows confirmation dialog"""
+        """Show the save-config confirmation dialog."""
         self._pending_save_offset = self._active_z_offset
         self.BasePopup_z_offset.set_message(
             f"The Z-Offset is now {self._pending_save_offset + 0.0:.3f} mm.\n"
@@ -660,7 +660,7 @@ class PrintTab(QtWidgets.QStackedWidget):
         self.BasePopup_z_offset.open()
 
     def update_configuration_file(self) -> None:
-        """Runs the `SAVE_CONFIG` gcode"""
+        """Run the SAVE_CONFIG gcode."""
         try:
             self.BasePopup_z_offset.accepted.disconnect(self.update_configuration_file)
         except (RuntimeError, TypeError):
@@ -687,11 +687,11 @@ class PrintTab(QtWidgets.QStackedWidget):
             self._maybe_finish_cancel()
 
     def _maybe_finish_cancel(self) -> None:
-        """Drop the cancelling loadscreen once the cancel macro and its moves are done."""
+        """Drop the cancel loading screen once the cancel macro and moves are done."""
         if not self._cancel_pending:
             return
         busy = self._idle_state.lower() == "printing"
-        # idle_timeout is already Ready when paused; require Printing after the cancel starts.
+        # idle_timeout is Ready when paused; require Printing after the cancel starts.
         self._cancel_saw_busy = self._cancel_saw_busy or busy
         if busy:
             return
@@ -714,7 +714,7 @@ class PrintTab(QtWidgets.QStackedWidget):
         self._cancel_settle.stop()
 
     def _on_cancel_reply(self, gen: int, reply: object) -> None:
-        """Moonraker answers printer.print.cancel only once CANCEL_PRINT has returned."""
+        """Handle the cancel reply, sent only once CANCEL_PRINT has returned."""
         if gen != self._cancel_gen or not self._cancel_pending:
             return
         if isinstance(reply, dict) and "error" in reply:
@@ -746,7 +746,7 @@ class PrintTab(QtWidgets.QStackedWidget):
 
     @QtCore.pyqtSlot(str, name="on_klippy_state")
     def on_klippy_state(self, state: str) -> None:
-        """Dismiss the Z-offset save popup and reset save state on unexpected shutdown."""
+        """Reset the Z-offset save popup and state on an unexpected shutdown."""
         self._klippy_state = state
         if state in ("ready", "startup"):
             return
@@ -789,7 +789,7 @@ class PrintTab(QtWidgets.QStackedWidget):
             pass
 
     def handle_cancel_print(self) -> None:
-        """Handles the print cancel action"""
+        """Handle the print cancel action."""
         if (
             not self._finish_print_handled
             and not self.printer.uses_true_zero_offset
@@ -814,12 +814,12 @@ class PrintTab(QtWidgets.QStackedWidget):
 
     @QtCore.pyqtSlot(name="request-back")
     def back_button(self) -> None:
-        """Goes back to the previous page"""
+        """Go back to the previous page."""
         self.request_back.emit()
 
     @staticmethod
     def _is_on_removed_drive(path: str, gone: str) -> bool:
-        """True if ``path`` is on USB drive ``gone``; empty ``gone`` means any drive."""
+        """Return True if ``path`` is on USB drive ``gone`` (empty: any drive)."""
         drive = path.strip("/").split("/", 1)[0]
         return helper_methods.is_usb_mount(drive) and gone in ("", drive)
 
@@ -867,7 +867,7 @@ class PrintTab(QtWidgets.QStackedWidget):
 
     @QtCore.pyqtSlot(name="finish_print_signal")
     def finish_print_signal(self) -> None:
-        """Behaviour when the print ends — but only once."""
+        """Handle the end of a print, at most once."""
         if self._finish_print_handled:
             return
         self.on_cancel_print.emit()
@@ -881,7 +881,7 @@ class PrintTab(QtWidgets.QStackedWidget):
         )
 
     def setupMainPrintPage(self) -> None:
-        """Setup UI for print page"""
+        """Build the print page UI."""
         self.setObjectName("print_tab")
         self.setWindowModality(QtCore.Qt.WindowModality.WindowModal)
         self.resize(710, 410)

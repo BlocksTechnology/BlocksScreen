@@ -1,14 +1,8 @@
-"""Regression test for the SIGTERM restart-splash shutdown path.
+"""SIGTERM restart-splash shutdown path.
 
-Field crash (BLOCKS-RF50, dev @ dc1a67d4): after a successful self-update the
-SIGTERM handler ran show_splash() + processEvents() directly on Python's signal
-trampoline, re-entering Qt's paint engine mid-paint. This produced
-`QBackingStore::endPaint() called with active painter` / recursive-repaint
-warnings and then a fatal SEGV, crash-looping the only field-update path.
-
-The fix defers the splash/quit work to the Qt event loop via
-QTimer.singleShot(0, ...), so it never runs inline on the signal trampoline.
-This test locks in that structural invariant (deterministic, headless).
+Running show_splash() and processEvents() on the signal trampoline re-entered
+Qt's paint engine and crashed with SIGSEGV after a self-update. The handler must
+defer that work with QTimer.singleShot(0, ...); this test locks that in.
 """
 
 import importlib.util

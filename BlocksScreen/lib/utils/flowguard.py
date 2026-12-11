@@ -4,7 +4,7 @@ from PyQt6 import QtWidgets, QtGui, QtCore
 class FlowguardWidget(QtWidgets.QProgressBar):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.progress_value = 0.0  # Store as -1.0 to 1.0
+        self.progress_value = 0.0  # -1.0 (clog) to 1.0 (tangle)
 
         self._bar_color = QtGui.QColor(223, 223, 223)
 
@@ -16,41 +16,23 @@ class FlowguardWidget(QtWidgets.QProgressBar):
         self.max_tangle = 0.0
         self.max_clog = 0.0
 
-        # Font for labels
         self._label_font = QtGui.QFont("Segoe UI", 9)
         self._label_font.setBold(True)
 
     def setValue(self, value: float) -> None:
-        """Set progress value
-
-        Args:
-            value (float): Progress value between -1.0 and 1.0
-                          -1.0 = maximum clog (top)
-                           0.0 = normal flow (center)
-                          +1.0 = maximum tangle (bottom)
-
-
-        """
+        """Set the flow: -1.0 full clog (top), 0 normal, +1.0 full tangle (bottom)."""
         if not (-1.0 <= value <= 1.0):
             raise ValueError("Argument `value` expected value between -1.0 and 1.0")
         self.progress_value = value
         self.update()
 
     def set_max_clog(self, value: float) -> None:
-        """Set maximum clog value for display
-
-        Args:
-            value (float): Maximum clog value (typically negative, e.g., -0.134)
-        """
+        """Set the peak clog shown, typically negative (e.g. -0.134)."""
         self.max_clog = value
         self.update()
 
     def set_max_tangle(self, value: float) -> None:
-        """Set maximum tangle value for display
-
-        Args:
-            value (float): Maximum tangle value (typically positive, e.g., 0.186)
-        """
+        """Set the peak tangle shown, typically positive (e.g. 0.186)."""
         self.max_tangle = value
         self.update()
 
@@ -125,23 +107,20 @@ class FlowguardWidget(QtWidgets.QProgressBar):
             bar_x, bar_y + bar_height - fill_height, bar_width, fill_height
         )
 
-        # Draw labels
         painter.setPen(QtGui.QColor(180, 180, 180))
         painter.setFont(self._label_font)
 
         x1 = top_margin - 25
         x2 = top_margin + bar_height + 5
 
-        # "CLOG" label (top)
         clog_rect = QtCore.QRectF(0, x1, self.width(), 20)
         painter.drawText(clog_rect, QtCore.Qt.AlignmentFlag.AlignCenter, "CLOG")
 
-        # "TANGLE" label (bottom)
         tangle_rect = QtCore.QRectF(0, x2, self.width(), 20)
         painter.drawText(tangle_rect, QtCore.Qt.AlignmentFlag.AlignCenter, "TANGLE")
 
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:
-        """Re-implemented method, paint widget"""
+        """Paint the widget."""
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
 

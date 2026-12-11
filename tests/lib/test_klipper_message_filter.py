@@ -75,7 +75,7 @@ def test_re_no_match() -> None:
 @pytest.mark.parametrize(
     "source, text, expected_display, expected_severity",
     [
-        # CPU THROTTLE
+        # CPU throttle
         (
             MessageSource.CPU_THROTTLE,
             "Under-Voltage Detected",
@@ -100,7 +100,7 @@ def test_re_no_match() -> None:
             "High CPU Temp",
             Severity.WARNING,
         ),
-        # GCODEs Errors - Heater / Temperature
+        # G-code errors: heater and temperature
         (
             MessageSource.GCODE_ERROR,
             "ADC out of range",
@@ -119,7 +119,7 @@ def test_re_no_match() -> None:
             "Extruder Too Cold",
             Severity.WARNING,
         ),
-        # GCODEs Errors - MCU / Timing
+        # G-code errors: MCU and timing
         (
             MessageSource.GCODE_ERROR,
             "Lost communication with MCU 'mcu'",
@@ -132,7 +132,7 @@ def test_re_no_match() -> None:
             "MCU Overload",
             Severity.ERROR,
         ),
-        # GCODEs Errors - Homing
+        # G-code errors: homing
         (
             MessageSource.GCODE_ERROR,
             "Timeout during homing move",
@@ -151,7 +151,7 @@ def test_re_no_match() -> None:
             "Axis Not Homed",
             Severity.ERROR,
         ),
-        # GCODEs Errors - General
+        # G-code errors: general
         (
             MessageSource.GCODE_ERROR,
             "filament runout detected",
@@ -182,7 +182,7 @@ def test_re_no_match() -> None:
             "Homing Failed",
             Severity.ERROR,
         ),
-        # GCODEs Errors - Beacon
+        # G-code errors: Beacon
         (
             MessageSource.GCODE_ERROR,
             "sensor not in valid range",
@@ -225,7 +225,7 @@ def test_re_no_match() -> None:
             "Probe Start Failed",
             Severity.ERROR,
         ),
-        # GCODEs Errors - Happy Hare
+        # G-code errors: Happy Hare
         (
             MessageSource.GCODE_ERROR,
             "mmu not enabled",
@@ -293,7 +293,7 @@ def test_re_no_match() -> None:
             "Filament Clog or Tangle",
             Severity.ERROR,
         ),
-        # Gcode Echo
+        # G-code echo
         (
             MessageSource.GCODE_ECHO,
             "Recommended shaper_type_x = mzv, shaper_freq_x = 75.3 Hz",
@@ -306,14 +306,14 @@ def test_re_no_match() -> None:
             "Config Needs Saving",
             Severity.INFO,
         ),
-        # Moonraker Errors
+        # Moonraker errors
         (
             MessageSource.MOONRAKER_ERROR,
             "beacon: sensor not in valid range",
             "Probe Error",
             Severity.ERROR,
         ),
-        # GCODEs Errors - Eddy probe
+        # G-code errors: Eddy probe
         (
             MessageSource.GCODE_ERROR,
             "Must calibrate probe_eddy_current first",
@@ -380,14 +380,14 @@ def test_re_no_match() -> None:
             "Eddy Bad Baseline",
             Severity.ERROR,
         ),
-        # GCODEs Errors - Bed leveling
+        # G-code errors: bed leveling
         (
             MessageSource.GCODE_ERROR,
             "Must run Z_TILT_ADJUST before bed_mesh",
             "Z Tilt Required",
             Severity.WARNING,
         ),
-        # GCODEs Errors - Resonance tester
+        # G-code errors: resonance tester
         (
             MessageSource.GCODE_ERROR,
             "no accelerometers specified to measure",
@@ -430,7 +430,7 @@ def test_re_no_match() -> None:
             "No Measurements",
             Severity.ERROR,
         ),
-        # GCODEs Errors - General (macro / LED)
+        # G-code errors: macros and LEDs
         (
             MessageSource.GCODE_ERROR,
             "Error loading template 'gcode_macro START_PRINT'",
@@ -455,14 +455,14 @@ def test_re_no_match() -> None:
             "Emergency Stop",
             Severity.ERROR,
         ),
-        # GCODEs Errors - Kalico / Danger Klipper
+        # G-code errors: Kalico (Danger Klipper)
         (
             MessageSource.GCODE_ERROR,
             "error on unused option 'extruder' 'pressure_advance_smooth_time'",
             "Unused Config Option",
             Severity.WARNING,
         ),
-        # No Match
+        # No match
         (MessageSource.GCODE_ERROR, "unknown gcode error xyz", None, None),
         (MessageSource.GCODE_ECHO, "some echo message", None, None),
         (MessageSource.MOONRAKER_ERROR, "some moonraker error", None, None),

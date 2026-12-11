@@ -54,7 +54,7 @@ def api_handler(func):
     """Decorator for methods that handle api responses"""
 
     def wrapper(*args, **kwargs):
-        """Decorator for api_handler"""
+        """Call the handler, logging any exception before re-raising it."""
         try:
             result = func(*args, **kwargs)
             return result
@@ -94,7 +94,7 @@ class HeaderWifiIconProvider:
 
 
 class MainWindow(QtWidgets.QMainWindow):
-    """GUI MainWindow, handles most of the app logic"""
+    """Main application window; holds most of the app logic."""
 
     HEATER_OFF_SETTLE_MS = 2000
 
@@ -401,28 +401,26 @@ class MainWindow(QtWidgets.QMainWindow):
         self.printer.print_stats_update[str, str].connect(self._track_print_state)
 
         self.print_status = "idle"
-        # Plugged-in devices whose printer.cfg template waits for the user's
-        # OK (the question waits for the end of a running print), and the
-        # ones the open popup is asking about.
+        # Devices awaiting OK for a printer.cfg template, including the open popup's.
         self._pending_device_confirm: list[str] = []
         self._device_confirm_names: list[str] = []
         self._device_config_popup: BasePopup | None = None
         # printer.cfg changed for a device; Klipper must restart to load it.
         self._device_restart_pending = False
-        # Killing Klippy while a heater pin is driven trips the MCU's max_duration shutdown.
+        # Killing Klippy with a heater pin driven trips the MCU max_duration shutdown.
         self._heater_levels: dict[tuple[str, str], float] = {}
         # Restart waits until the print-finished screen closes.
         self._finish_screen_hold = False
-        # hideEvent also fires when an ancestor hides; nothing hides MainWindow at runtime.
+        # hideEvent also fires when an ancestor hides; nothing hides MainWindow.
         self.cancelpage.hidden.connect(self._release_finish_screen_hold)
-        # Reprint sends SDCARD_RESET_FILE first; its standby must not restart Klipper under the new job.
+        # Reprint sends SDCARD_RESET_FILE first; its standby must not restart Klipper.
         self._reprint_hold = QtCore.QTimer(self)
         self._reprint_hold.setSingleShot(True)
-        # Upper bound for the reprint to reach "printing"; a refused start must not hold forever.
+        # Upper bound for a reprint to reach printing; a refused start must not hold.
         self._reprint_hold.setInterval(30_000)
         self._reprint_hold.timeout.connect(self._try_device_config_restart)
         self.cancelpage.reprint_start.connect(self._on_reprint_requested)
-        # Shut down since the change: the operator's Firmware Restart re-reads printer.cfg.
+        # Shut down since the change: an operator Firmware Restart reloads printer.cfg.
         self._config_reload_on_ready = False
         self.chamber_temp_display.hide()
 
@@ -467,7 +465,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(bool, name="show-cancel-page")
     def handle_cancel_print(self, show: bool = True):
-        """Slot for displaying update Panel"""
+        """Show or hide the cancel page."""
         if not show:
             self.cancelpage.hide()
             return
@@ -477,7 +475,7 @@ class MainWindow(QtWidgets.QMainWindow):
         QtCore.QTimer.singleShot(0, self._show_cancel_page_if_operational)
 
     def _show_cancel_page_if_operational(self) -> None:
-        # E-stop/shutdown aborts the print with an error too; the connection page handles that, not the cancel page.
+        # An E-stop also aborts the print with an error; the connection page handles it.
         if not self._klippy_ready:
             self._release_finish_screen_hold()
             return
@@ -491,7 +489,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def show_loadscreen(
         self, show: bool = True, msg: str = "", force: bool = False
     ) -> None:
-        """Show or hide the loading overlay, guarded by the calling panel's visibility."""
+        """Show or hide the loading overlay if the calling panel is visible."""
         _sender = self.sender()
         if not force:
             if _sender is self.update_page:
@@ -537,7 +535,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(bool, name="show-update-page")
     def show_update_page(self, fullscreen: bool):
-        """Slot for displaying update Panel"""
+        """Show the update page."""
         if not fullscreen:
             self.update_page.setParent(self.main_content_widget)
             current_index = self.main_content_widget.currentIndex()
@@ -575,7 +573,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._config_reload_on_ready = self._device_restart_pending
         elif state in ("ready", "error") and self._config_reload_on_ready:
             self._config_reload_on_ready = False
-            # Every route back to ready (FIRMWARE_RESTART, RESTART, service restart) re-reads printer.cfg.
+            # Every route back to ready re-reads printer.cfg, service restart included.
             if state == "ready" and self._device_restart_pending:
                 _logger.info("Firmware Restart loaded the new device config")
                 self._device_restart_pending = False
@@ -627,7 +625,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(name="emit-health-bless")
     def _emit_health_bless(self) -> None:
-        """Bless the running build if moonraker is still reachable after the debounce."""
+        """Bless the running build if Moonraker still answers after the debounce."""
         if not getattr(self.ws, "connected", False):
             _logger.info("health bless skipped: moonraker not connected")
             return
@@ -650,7 +648,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.show_update_page(self.conn_window.isVisible())
 
     def notify_selfheal_fault(self) -> None:
-        """Tell the user once per start that automatic recovery gave up on this build."""
+        """Tell the user, once per start, that auto-recovery gave up on this build."""
         marker = read_fault_marker()
         if marker is None:
             return
@@ -691,7 +689,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(name="on-cancel-print")
     def on_cancel_print(self):
-        """Slot for cancel print signal"""
+        """Re-enable the tab bar and temperature shortcuts after a cancel."""
         self.enable_tab_bar()
         try:
             self.extruder_temp_display.clicked.disconnect()
@@ -713,7 +711,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(name="on-updater-unavailable")
     def on_updater_unavailable(self) -> None:
-        """Handle updater daemon going offline: dismiss loading overlay and hide update page."""
+        """Handle the updater daemon going offline: hide the overlay and update page."""
         _logger.warning(
             "updater daemon unavailable: clearing flags (update_in_progress=%s, post_update_reconnect=%s)",
             self._update_in_progress,
@@ -722,22 +720,19 @@ class MainWindow(QtWidgets.QMainWindow):
         self._post_update_reconnect = False
         self._update_in_progress = False
         self._reconnect_timer.stop()
-        # update_page.handle_daemon_unavailable (connected to the same signal)
-        # resets the page; routing through handle_busy_changed here would issue
-        # a status request that fails and re-emits daemon_unavailable — a storm.
+        # update_page resets itself; handle_busy_changed would loop on failed requests.
         self.show_loadscreen(False, "")
 
     @QtCore.pyqtSlot(name="on-post-update-reconnect")
     def _on_post_update_reconnect(self) -> None:
-        """Called when an update finishes: hold the loading screen and retry Moonraker until it's up."""
+        """Hold the loading screen after an update until Moonraker is back."""
         _logger.debug(
             "_on_post_update_reconnect: ws.connected=%s update_in_progress=%s",
             self.ws.connected,
             self._update_in_progress,
         )
         if self.ws.connected:
-            # Moonraker never restarted — overlay will be dismissed by handle_status_ready
-            # once the post-update status refresh completes (via _post_update_status_pending).
+            # Moonraker did not restart; handle_status_ready dismisses the overlay.
             return
         self._post_update_reconnect = True
         self._reconnect_retries = 0
@@ -745,7 +740,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ws.retry_wb_conn()
         self._reconnect_timer.start()
 
-    _MAX_RECONNECT_RETRIES: int = 10  # 10 × 15 s = 2.5 min before giving up
+    _MAX_RECONNECT_RETRIES: int = 10  # 10 retries at 15 s: give up after 2.5 minutes
 
     @QtCore.pyqtSlot(name="on-reconnect-timer")
     def _on_reconnect_timer(self) -> None:
@@ -790,19 +785,13 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(bool, name="update-available")
     def on_update_available(self, state: bool = False):
-        """Signal render for red dot on utilities tab icon and Update button"""
+        """Show or hide the update dot on the utilities tab and Update button."""
         self.main_content_widget.setNotification(3, state)
         self.utilitiesPanel.up_update_btn.setShowNotification(state)
         self.repaint()
 
     def enable_tab_bar(self) -> bool:
-        """Enables the tab bar
-
-            `This method is only used when a print job is ongoing, so the printTab is never disabled`
-
-        Returns:
-            bool: True if the TabBar was disabled
-        """
+        """Enable the control and utilities tabs; return True if they stay disabled."""
 
         self.main_content_widget.setTabEnabled(
             self.main_content_widget.indexOf(self.controlTab), True
@@ -822,16 +811,7 @@ class MainWindow(QtWidgets.QMainWindow):
         )
 
     def disable_tab_bar(self) -> bool:
-        """Disables the tab bar so to not change the tab.
-
-        `This method is only used when a print job is ongoing, so the printTab is never disabled`
-
-
-        ---
-
-        Returns:
-            boolean: True if the TabBar was disabled
-        """
+        """Disable the control and utilities tabs; return True on success."""
         self.main_content_widget.setTabEnabled(
             self.main_content_widget.indexOf(self.controlTab), False
         )
@@ -866,7 +846,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._prompt_device_confirmation()
 
     def _device_prompt_blocked(self) -> str:
-        """Why the device prompt has to wait ('' when it can be shown)."""
+        """Return why the device prompt must wait, or '' when it can be shown."""
         if self._is_job_active() or self.print_status == "printing":
             return "a job is running"
         if self._popup_toggle:
@@ -929,7 +909,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(list, name="on-device-config-changed")
     def on_device_config_changed(self, profiles: list) -> None:
-        """printer.cfg was updated for plugged-in devices: restart Klipper."""
+        """Restart Klipper after printer.cfg was updated for plugged-in devices."""
         _logger.info("printer.cfg updated for %s", ", ".join(profiles))
         self.request_klipper_restart()
 
@@ -940,7 +920,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._try_device_config_restart()
 
     def _device_restart_blocked(self) -> str:
-        """Why the Klipper restart has to wait ('' when it can go ahead)."""
+        """Return why the Klipper restart must wait, or '' when it can go ahead."""
         if self._klippy_state is None:
             return "Klipper state not known yet"
         if self._klippy_state == "ready" and not self._print_state_known:
@@ -950,7 +930,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._heater_on():
             return "a heater is on"
         if self._config_reload_on_ready:
-            # A service restart cannot clear an MCU shutdown, and E-stops never auto-recover.
+            # Service restarts cannot clear MCU shutdowns; E-stops never auto-recover.
             return "Klipper is shut down, waiting for the operator's Firmware Restart"
         if self._finish_screen_hold:
             return "the print-finished screen is open"
@@ -969,7 +949,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(str, str, float, name="track-heater")
     def _track_heater(self, name: str, field: str, value: float) -> None:
-        """Record heater target and power; a held Klipper restart retries once all are off."""
+        """Track heater targets and power; a held restart retries once all are off."""
         if field not in ("target", "power"):
             return
         was_on = self._heater_on()
@@ -983,7 +963,7 @@ class MainWindow(QtWidgets.QMainWindow):
     @QtCore.pyqtSlot(name="retry-device-restart-after-manual")
     def _retry_device_restart_after_manual(self) -> None:
         """Retry a device restart deferred by a manual restart."""
-        # server.info reports ready after notify_klippy_ready; _on_klippy_state retries then
+        # server.info reports ready after notify_klippy_ready; _on_klippy_state retries
         if self.klippy_status.state == "ready" and self._klippy_state != "ready":
             return
         self._try_device_config_restart()
@@ -996,8 +976,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if reason:
             _logger.info("Klipper restart for new device config deferred: %s", reason)
             return
-        # A service restart (not FIRMWARE_RESTART) works whatever state
-        # Klippy is in, including when the old config kept it from starting.
+        # A service restart, unlike FIRMWARE_RESTART, works in any Klippy state.
         if not self.ws.api.restart_service("klipper"):
             _logger.warning(
                 "Klipper restart for new device config deferred: "
@@ -1009,7 +988,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._begin_klipper_restart()
 
     def _release_finish_screen_hold(self) -> None:
-        """The finished screen closed or never opened: let a held Klipper restart run."""
+        """Let a held Klipper restart run once the finished screen is closed."""
         if self._finish_screen_hold:
             self._finish_screen_hold = False
             self._try_device_config_restart()
@@ -1021,7 +1000,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(bool, name="toggle-popups")
     def popup_toggle(self, toggle: bool) -> None:
-        """Toggles app popups"""
+        """Toggle app popups."""
         self._popup_toggle = toggle
         if not toggle:
             self._prompt_device_confirmation()
@@ -1055,19 +1034,19 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._prompt_device_confirmation()
 
     def _is_job_active(self) -> bool:
-        """True while a job occupies the printer; paused included so runout pauses hold the page."""
+        """Return True while a job holds the printer, paused included (runouts)."""
         return self._print_state in ("printing", "paused")
 
     def _print_tab_index(self) -> int:
-        """Tab index of the print tab in the main content widget."""
+        """Return the tab index of the print tab."""
         return self.main_content_widget.indexOf(self.printTab)
 
     def _job_status_index(self) -> int:
-        """Panel index of the job-status page inside the print tab."""
+        """Return the job-status page index inside the print tab."""
         return self.printPanel.indexOf(self.printPanel.jobStatusPage_widget)
 
     def _main_print_index(self) -> int:
-        """Panel index of the main print page inside the print tab."""
+        """Return the main print page index inside the print tab."""
         return self.printPanel.indexOf(self.printPanel.print_page)
 
     def _guard_print_panel(self, tab_index: int, panel_index: int) -> int:
@@ -1081,10 +1060,7 @@ class MainWindow(QtWidgets.QMainWindow):
         return panel_index
 
     def reset_tab_indexes(self):
-        """
-        Used to grantee all tabs reset to their
-        first page once the user leaves the tab
-        """
+        """Reset every tab to its first page once the user leaves it."""
         self.filamentPanel.setCurrentIndex(0)
 
         if self._is_job_active():
@@ -1096,11 +1072,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.networkPanel.setCurrentIndex(0)
 
     def current_panel_index(self) -> int:
-        """Helper function to get the index of the current page in the current tab
-
-        Returns:
-            int: The index os the page
-        """
+        """Return the index of the current page in the current tab."""
         match self.main_content_widget.currentIndex():
             case 0:
                 return self.printPanel.currentIndex()
@@ -1113,11 +1085,7 @@ class MainWindow(QtWidgets.QMainWindow):
         return -1
 
     def set_current_panel_index(self, panel_index: int) -> None:
-        """Helper function to set the index of the current page in the current tab
-
-        Args:
-            panel_index (int): The index of the page we want to go to
-        """
+        """Set the index of the current page in the current tab."""
         match self.main_content_widget.currentIndex():
             case 0:
                 self.printPanel.setCurrentIndex(panel_index)
@@ -1130,21 +1098,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(int)
     def change_wifi_icon(self, icon_key: int) -> None:
-        """Change the icon of the netowrk by a key enum match
-
-        Args:
-            icon_key (int): WifiIconKey mapping for the current network state
-        """
+        """Set the network header icon from a WifiIconKey value."""
         self.wifi_button.setPixmap(HeaderWifiIconProvider.get_pixmap(icon_key))
 
     @QtCore.pyqtSlot(int, int, name="request-change-page")
     def global_change_page(self, tab_index: int, panel_index: int) -> None:
-        """Changes panels pages globally
-
-        Args:
-            tab_index (int): The tab index of the panel
-            panel_index (int): The index of the panel page
-        """
+        """Go to page *panel_index* of tab *tab_index*."""
         if not isinstance(tab_index, int):
             _logger.debug(
                 "Tab index argument expected type int, got %s", str(type(tab_index))
@@ -1172,11 +1131,7 @@ class MainWindow(QtWidgets.QMainWindow):
         )
 
     def global_change_tab(self, tab_index: int) -> None:
-        """Changes the current tab while keeping the current panel page index if possible
-
-        Args:
-            tab_index (int): The index of the tab to change to
-        """
+        """Change tab, keeping the current panel page index when possible."""
         if not isinstance(tab_index, int):
             _logger.debug(
                 "Tab index argument expected type int, got %s", str(type(tab_index))
@@ -1189,7 +1144,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(name="request-back")
     def global_back(self) -> None:
-        """Requests to go back a page globally"""
+        """Go back one page globally."""
         if not bool(self.index_stack):
             _logger.debug("Index stack is empty, cannot go back any further")
             return
@@ -1197,7 +1152,7 @@ class MainWindow(QtWidgets.QMainWindow):
         _panel = self._guard_print_panel(_tab, _panel)
         self.main_content_widget.setCurrentIndex(_tab)
         self.set_current_panel_index(_panel)
-        self.index_stack.pop()  # Remove the last position.
+        self.index_stack.pop()
         _logger.debug("Successfully went back a page.")
 
     @QtCore.pyqtSlot(int, list, name="forget-pages")
@@ -1213,7 +1168,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(name="bo-start-websocket-connection")
     def bo_start_websocket_connection(self) -> None:
-        """Starts the Websocket connection with moonraker"""
+        """Start the websocket connection with Moonraker."""
         self.ws.start()
         self.ws.try_connection()
 
@@ -1258,16 +1213,14 @@ class MainWindow(QtWidgets.QMainWindow):
         if "ok" in data:
             return
         if "update" in method:
-            # Same behaviour as the old ("status" or "refresh"), which never matched refresh
+            # Only status updates are forwarded; refresh methods never matched.
             if "status" in method:
                 self.on_update_message.emit(dict(data))
 
     @api_handler
     def _handle_notify_update_response_message(self, method, data, metadata) -> None:
         """Handle update response messages"""
-        self.on_update_message.emit(
-            dict(dict(data.get("params", {})[0]))
-        )  # Also necessary, notify klippy can also signal update complete
+        self.on_update_message.emit(dict(dict(data.get("params", {})[0])))
 
     @api_handler
     def _handle_notify_update_refreshed_message(self, method, data, metadata) -> None:
@@ -1300,7 +1253,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @api_handler
     def _handle_notify_klippy_message(self, method, data, metadata) -> None:
-        """Route notify_klippy_* to KlippyStatus (KlipperScreen notification_handler)."""
+        """Route notify_klippy_* to KlippyStatus, as KlipperScreen does."""
         state = method.removeprefix("notify_klippy_")
         try:
             self.klippy_status.on_klippy_notify(state)
@@ -1317,11 +1270,11 @@ class MainWindow(QtWidgets.QMainWindow):
     def _handle_notify_service_state_changed_message(
         self, method, data, metadata
     ) -> None:
-        """Notify only when a service fails; routine start/stop transitions are noise."""
+        """Notify only on service failures; routine start and stop are noise."""
         entry = data.get("params")
         if not entry or self._popup_toggle:
             return
-        # Mainsail stores these silently and KlipperScreen ignores them: every boot and restart emits several.
+        # Mainsail and KlipperScreen hide these; every boot and restart emits several.
         for service_name, service_info in entry[0].items():
             if service_info.get("active_state") == "failed":
                 self.show_notifications.emit(
@@ -1362,7 +1315,7 @@ class MainWindow(QtWidgets.QMainWindow):
         return False
 
     def _clear_overlay_for_error(self) -> None:
-        """Drop the loading overlay for an error unless an update or restart holds it."""
+        """Drop the loading overlay on an error unless an update or restart holds it."""
         if not (
             self._update_in_progress
             or self._post_update_reconnect
@@ -1498,7 +1451,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def on_extruder_update(
         self, extruder_name: str, field: str, new_value: float
     ) -> None:
-        """Handles extruder printer object updates"""
+        """Handle extruder printer object updates."""
         if extruder_name == "extruder":
             if field == "temperature":
                 self.extruder_temp_display.setText(f"{new_value:.0f}")
@@ -1509,7 +1462,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(str, str, float, name="on-heater-bed-update")
     def on_heater_bed_update(self, name: str, field: str, new_value: float) -> None:
-        """Handles heater_bed printer object updates"""
+        """Handle heater_bed printer object updates."""
         if field == "temperature":
             self.bed_temp_display.setText(f"{new_value:.0f}")
         elif field == "target":
@@ -1517,7 +1470,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(str, str, float, name="sensor_update")
     def on_temp_sensor_update(self, name: str, field: str, value: float) -> None:
-        """Handles Chamber temperature if a sensor with that name exists"""
+        """Handle the chamber temperature sensor, if one exists."""
         if name == "Chamber":
             if self.chamber_temp_display.isHidden():
                 self.chamber_temp_display.show()
@@ -1528,18 +1481,18 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.pyqtSlot(str, name="set-header-filament-type")
     def set_header_filament_type(self, type: str):
-        """Sets header filament text label"""
+        """Set the header filament type label."""
         self.filament_type_icon.setText(f"{type}")
         self.filament_type_icon.update()
 
     @QtCore.pyqtSlot(str, name="set-header-nozzle-diameter")
     def set_header_nozzle_diameter(self, diam: str):
-        """Sets header nozzle diameter text label"""
+        """Set the header nozzle diameter label."""
         self.nozzle_size_icon.setText(f"{diam}mm")
         self.nozzle_size_icon.update()
 
     def closeEvent(self, a0: QtGui.QCloseEvent | None) -> None:
-        """Handles GUI closing"""
+        """Handle the window closing."""
         try:
             self.networkPanel.close()
             self.usb_manager.close()
@@ -1553,7 +1506,7 @@ class MainWindow(QtWidgets.QMainWindow):
         super().closeEvent(a0)
 
     def event(self, event: QtCore.QEvent) -> bool:
-        """Receives PyQt Events, reimplemented method from the QEvent class"""
+        """Handle websocket messages and print start; pass other events on."""
         if event.type() == events.WebSocketMessageReceived.type():
             if isinstance(event, events.WebSocketMessageReceived):
                 self.messageReceivedEvent(event)
@@ -1613,7 +1566,7 @@ class MainWindow(QtWidgets.QMainWindow):
         return super().event(event)
 
     def sizeHint(self) -> QtCore.QSize:
-        """Sets default size for the widget"""
+        """Return the default widget size."""
         self.adjustSize()
         return QtCore.QSize(800, 480)
 

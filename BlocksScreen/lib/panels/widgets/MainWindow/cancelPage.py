@@ -87,10 +87,8 @@ class CancelPage(QtWidgets.QWidget):
             self._scene = QtWidgets.QGraphicsScene(self)
             self.cf_thumbnail.setScene(self._scene)
 
-        # Scene rectangle (available display area)
         graphics_rect = self.cf_thumbnail.rect().toRectF()
 
-        # Scale pixmap preserving aspect ratio
         pixmap = pixmap.scaled(
             graphics_rect.size().toSize(),
             QtCore.Qt.AspectRatioMode.KeepAspectRatio,
@@ -133,7 +131,7 @@ class CancelPage(QtWidgets.QWidget):
         return QtGui.QPixmap(_LOGO)
 
     def _setup_ui(self) -> None:
-        """Setup widget ui"""
+        """Build the widget UI."""
         sizePolicy = QtWidgets.QSizePolicy(
             QtWidgets.QSizePolicy.Policy.MinimumExpanding,
             QtWidgets.QSizePolicy.Policy.MinimumExpanding,
@@ -222,7 +220,6 @@ class CancelPage(QtWidgets.QWidget):
             "icon_pixmap", QtGui.QPixmap(":/dialog/media/btn_icons/yes.svg")
         )
         self.confirm_button.setText("Reprint")
-        # 2. Align buttons to the right
         self.cf_confirm_layout.addWidget(
             self.confirm_button, 0, QtCore.Qt.AlignmentFlag.AlignCenter
         )
@@ -236,7 +233,6 @@ class CancelPage(QtWidgets.QWidget):
             "icon_pixmap", QtGui.QPixmap(":/dialog/media/btn_icons/no.svg")
         )
         self.refuse_button.setText("Ignore")
-        # 2. Align buttons to the right
         self.cf_confirm_layout.addWidget(
             self.refuse_button, 0, QtCore.Qt.AlignmentFlag.AlignCenter
         )

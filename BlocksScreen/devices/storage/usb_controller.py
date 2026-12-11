@@ -77,7 +77,7 @@ class USBManager(QtCore.QObject):
             self.udisks.finished.connect(self._handle_monitor_finished)
 
     def restart(self) -> None:
-        """Restart usb monitoring tool"""
+        """Restart the USB monitor."""
         if self._closing:
             return
         if not self.udisks.active:
@@ -87,7 +87,7 @@ class USBManager(QtCore.QObject):
         self.need_restart = True
 
     def close(self) -> None:
-        """Close usb monitoring tool"""
+        """Close the USB monitor."""
         # A queued `finished` must not restart the thread deleteLater destroys (qFatal).
         self._closing = True
         self.udisks.close()
@@ -104,12 +104,7 @@ class USBManager(QtCore.QObject):
 
     @restart_type.setter
     def restart_type(self, type: ResType) -> None:
-        """Tool restart type, currently there are only two
-        options available.
-
-            - `always` - restarts the tool every time it stops
-            - `none` - doesn't restart the tool at all
-        """
+        """Set the restart policy: "always" restarts on every stop, "none" never."""
         if type not in ("always", "none"):
             logging.info("Unknown restart type %s", (type,))
         if type == "always":
@@ -124,12 +119,11 @@ class USBManager(QtCore.QObject):
 
     @QtCore.pyqtSlot(name="monitor-finished")
     def _handle_monitor_finished(self) -> None:
-        # Just restart the monitor for now
         self.restart()
 
     @QtCore.pyqtSlot(str, str, name="device-mounted")
     def handle_mounted_device(self, path, symlink) -> None:
-        """Handle new mounted device"""
+        """Handle a mounted device."""
         pass
 
     @QtCore.pyqtSlot(str, name="device-unmounted")
@@ -138,20 +132,20 @@ class USBManager(QtCore.QObject):
 
     @QtCore.pyqtSlot(str, dict, name="device-added")
     def handle_new_device(self, path, interface) -> None:
-        """Handle new device"""
+        """Handle a new device."""
         pass
 
     @QtCore.pyqtSlot(str, name="device-removed")
     def handle_rem_device(self, path) -> None:
-        """Handle device removed"""
+        """Handle a removed device."""
         pass
 
     @QtCore.pyqtSlot(str, name="hardware_detected")
     def handle_new_hardware(self, path: str) -> None:
-        """Handle new usb device hardware"""
+        """Handle new USB hardware."""
         self.banner.new_message(self.banner.MessageType.CONNECT)
 
     @QtCore.pyqtSlot(str, name="hardware_removed")
     def handle_rem_hardware(self, path: str) -> None:
-        """Handle usb device hardware removed"""
+        """Handle removed USB hardware."""
         self.banner.new_message(self.banner.MessageType.DISCONNECT)

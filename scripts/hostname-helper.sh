@@ -58,7 +58,7 @@ EOF
 }
 
 install_service() {
-    # The old guard skipped whenever the file existed, so every field box kept its broken unit forever.
+    # Compare content, not existence, so an outdated unit is always replaced.
     if [ "$(cat "$SERVICE_PATH" 2>/dev/null || true)" = "$(service_unit)" ]; then
         echo_ok "Service '$SERVICE_PATH' already current. Skipping installation"
         return 0
@@ -71,7 +71,7 @@ install_service() {
 
 ensure_hosts_entry() {
     local want="$1" file="${2:-/etc/hosts}" fixed
-    # Collapse to one 127.0.1.1 line: the Release-2.0 script prepended another on every boot.
+    # Collapse to one 127.0.1.1 line; older releases prepended one on every boot.
     fixed="$(awk -v h="$want" '
         /^127\.0\.1\.1[[:space:]]/ { if (!done) print "127.0.1.1\t" h; done = 1; next }
         { print }
@@ -95,7 +95,7 @@ set_hostname() {
         # hostname(1) calls sethostname(2) directly, so it needs no D-Bus and no reboot to take effect.
         as_root hostname "$want" 2>/dev/null || true
     fi
-    # Runs on unchanged hostnames too, so boxes updated from Release-2.0 shed their duplicate lines.
+    # Runs on unchanged hostnames too, so boxes from older releases lose duplicates.
     ensure_hosts_entry "$want"
 }
 

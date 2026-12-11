@@ -4,25 +4,20 @@ import threading
 
 class RoutingQueue(queue.LifoQueue):
     def __init__(self):
-        # Create a a new LifoQueue object
         queue.LifoQueue.__init__(self)
-        # Create another queue associated with the main one
-        # This one will be used for resends
         self._resend_queue = queue.Queue()
 
-        # events
         self._clear_to_move = threading.Event()
         self._clear_to_move.set()
 
-        # Resend flag
         self._resend = False
 
-        # Lines in queue
+        # Count of commands added
         self._read_lines = 0
 
     @property
     def resend(self):
-        """Resend queue"""
+        """Resend flag."""
         return self._resend
 
     @resend.setter
@@ -31,13 +26,11 @@ class RoutingQueue(queue.LifoQueue):
             self._resend = new_resend
 
     def block(self):
-        """Blocks queue"""
-        # Sets the flag to false
+        """Hold add_command and get_command until unblock."""
         self._clear_to_move.clear()
 
     def unblock(self):
-        """Unblock queue"""
-        # Sets the flag to True
+        """Release add_command and get_command."""
         self._clear_to_move.set()
 
     def add_command(
@@ -49,10 +42,7 @@ class RoutingQueue(queue.LifoQueue):
         block=True,
         timeout=None,
     ):
-        """
-        Adds a command to the send queue if resend is False
-        Adds a command to the resend queue if resend is True
-        """
+        """Add a command to both the send and the resend queue."""
         self._clear_to_move.wait()
         try:
             if command is not None:
@@ -69,12 +59,7 @@ class RoutingQueue(queue.LifoQueue):
             ) from e
 
     def get_command(self, block=True, timeout=None, resend=False):
-        """
-        Gets a command depending if resend if True or False
-            If resend is True then it gets the command from the resend queue.
-
-
-        """
+        """Pop a command from the resend queue if *resend*, else the send queue."""
         self._clear_to_move.wait()
         try:
             _command = _line_number = _timestamp = None
@@ -98,25 +83,16 @@ class RoutingQueue(queue.LifoQueue):
                 )
 
         finally:
-            # TODO: This is incorrect, i need to return just None if an exception is raised, not a tuple with None
+            # TODO: this return swallows the queue.Empty above; return None instead.
             return _command, _line_number, _timestamp
 
     def clear_queues(self):
-        """
-        Clears both the MAIN and RESEND queues
-
-        Returns:
-            True if the queues are all empty
-            False if one of the queues or both of them are not emty
-        """
+        """Clear the send and resend queues."""
         if self.empty():
             return
 
         try:
-            with (
-                self.mutex
-            ):  # This mutex is already associated with queeus no need to declare it
-                # Clear the MAIN queue and the RESEND queue
+            with self.mutex:
                 self.queue.clear()
             with self._resend_queue.mutex:
                 self._resend_queue.queue.clear()
