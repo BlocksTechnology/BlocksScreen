@@ -146,7 +146,7 @@ elif [ "$(cat "$BSENV/.blockscreen-updater-hash" 2>/dev/null)" != "$(bs_updater_
         echo "[bs-bootstrap] updater install owed, but an update or install is running - next boot"
     else
         echo "[bs-bootstrap] updater install owed (stale stamp) - running install-updater.sh"
-        bash "$SCRIPT_PATH/install-updater.sh" && _installed=1
+        BS_INSTALL_IF_STALE=1 bash "$SCRIPT_PATH/install-updater.sh" && _installed=1
     fi
 fi
 

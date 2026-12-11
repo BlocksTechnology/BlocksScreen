@@ -28,6 +28,12 @@ BSENV="${BLOCKSSCREEN_VENV:-${_BSENV_HOME}/.BlocksScreen-env}"
 sync -f "$BS_PATH" || true
 # shellcheck source=/dev/null
 . "$SCRIPT_PATH/bs-common.sh"
+# BS_INSTALL_IF_STALE=1: an install that held the lock first may already be done
+if [ -n "${BS_INSTALL_IF_STALE:-}" ] \
+    && [ "$(cat "$BSENV/.blockscreen-updater-hash" 2>/dev/null)" = "$(bs_updater_install_hash "$SCRIPT_PATH")" ]; then
+    echo_info "Updater install already current - skipping"
+    exit 0
+fi
 _MOONRAKER_CONF="$_BSENV_HOME/printer_data/config/moonraker.conf"
 # Builds and service restarts starve the MCU mid-print (Timer too close): wait prints out, never an update.
 # BS_SKIP_PRINT_WAIT=1 for callers that block the UI (bs-deploy-check fallback): no Pause without a touchscreen.
