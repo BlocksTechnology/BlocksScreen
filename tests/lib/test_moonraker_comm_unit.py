@@ -4,6 +4,7 @@ import base64
 import hashlib
 import importlib
 import json
+import logging
 import socket
 import sys
 import threading
@@ -46,6 +47,15 @@ def ws(qtbot, monkeypatch):
     sock = moonrakerComm.MoonWebSocket(parent)
     yield sock
     del parent
+
+
+@pytest.fixture
+def real_websocket(monkeypatch):
+    """Swap the conftest websocket stub for the real library."""
+    monkeypatch.delitem(sys.modules, "websocket", raising=False)
+    real = importlib.import_module("websocket")
+    monkeypatch.setattr(moonrakerComm, "websocket", real)
+    return real
 
 
 def _notify(sock, method: str) -> None:
@@ -321,13 +331,75 @@ class TestReconnectCycle:
         qtbot.wait(20)
         assert got == [{"error": {"code": -1, "message": "disconnected"}}]
 
-    def test_callback_error_keeps_socket_usable(self, ws):
+    def test_callback_error_keeps_socket_usable(self, ws, real_websocket):
         """A raising callback reaches on_error but the socket stays open."""
         ws.connected = True
         ws.ws = MagicMock()
         ws.on_error(ws.ws, AttributeError("'FilamentTab' has no '_material_filter'"))
         assert ws.send_request("server.info") is True
         ws.ws.close.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("payload", "level", "message"),
+        [
+            (
+                (1001).to_bytes(2, "big") + b"bye",
+                logging.INFO,
+                "code: 1001 | message bye",
+            ),
+            (
+                (1011).to_bytes(2, "big") + b"bye",
+                logging.ERROR,
+                "code: 1011 | message bye",
+            ),
+            (b"", logging.INFO, "code: 1005 | message None"),
+        ],
+    )
+    def test_server_close_logged_by_code(
+        self, ws, real_websocket, caplog, payload, level, message
+    ):
+        """Shutdown and codeless closes log INFO, an abnormal close stays ERROR."""
+        caplog.set_level(logging.DEBUG)
+        ws.ws = MagicMock()
+        frame = real_websocket.ABNF(
+            opcode=real_websocket.ABNF.OPCODE_CLOSE, data=payload
+        )
+        lost = []
+        ws.connection_lost[str].connect(lost.append)
+        # websocket-client 1.9.0 order: on_error(frame), goodbye log, on_close bare
+        ws.on_error(ws.ws, frame)
+        logging.getLogger("websocket").error(f"{frame} - goodbye")
+        ws.on_close(ws.ws, None, None)
+        top = max(r.levelno for r in caplog.records)
+        assert top == level
+        assert lost == [message]
+
+    @pytest.mark.parametrize(
+        ("attrs", "expected"),
+        [
+            ({"status_code": 1001, "reason": "bye"}, (1001, "bye")),
+            ({"status_code": None, "reason": None}, (1005, None)),
+            ({}, None),
+        ],
+    )
+    def test_closed_exception_args(self, real_websocket, attrs, expected):
+        """1.9.1+ close exceptions carry status_code; a plain drop does not."""
+        error = real_websocket.WebSocketConnectionClosedException("closed")
+        for name, value in attrs.items():
+            setattr(error, name, value)
+        assert moonrakerComm._server_close_args(error) == expected
+
+    def test_only_our_goodbye_is_demoted(self, ws, real_websocket, caplog):
+        """A goodbye line on_error did not log first keeps its ERROR level."""
+        caplog.set_level(logging.DEBUG)
+        ws.ws = MagicMock()
+        lib_logger = logging.getLogger("websocket")
+        ws.on_error(ws.ws, ConnectionResetError("reset"))
+        lib_logger.error("other - goodbye")
+        lib_logger.error("reset - goodbye")
+        lib_logger.error("reset - goodbye")
+        levels = [r.levelno for r in caplog.records if r.name == "websocket"]
+        assert levels == [logging.ERROR, logging.DEBUG, logging.ERROR]
 
     def test_send_while_disconnected_never_calls_back(self, ws, qtbot):
         callback = MagicMock()
