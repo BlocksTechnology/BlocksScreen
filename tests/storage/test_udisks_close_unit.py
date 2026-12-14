@@ -5,6 +5,7 @@ import os
 import pathlib
 import subprocess  # nosec B404
 import sys
+import types
 
 import pytest
 
@@ -183,3 +184,16 @@ def test_bus_open_failure_stays_inside_run(fake_sdbus, caplog) -> None:
     assert mon.buses_seen == []
     assert mon._active is False
     assert "could not open the system bus" in caplog.text
+
+
+def test_close_before_the_loop_runs_still_stops_the_run() -> None:
+    mon = types.SimpleNamespace(
+        loop=None,
+        isRunning=lambda: False,
+        deleteLater=lambda: None,
+    )
+    mon._closing = False
+    UDisksDBusAsync.close(mon)
+    assert mon._closing is True
+    # Returns before creating listeners: the fake has none to start.
+    asyncio.run(UDisksDBusAsync.monitor_dbus(mon))

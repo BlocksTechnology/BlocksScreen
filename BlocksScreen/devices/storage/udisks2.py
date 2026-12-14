@@ -137,6 +137,7 @@ class UDisksDBusAsync(QtCore.QThread):
         self.system_bus: sdbus.SdBus | None = None
         self.obj_manager: UDisks2AsyncManager | None = None
         self._active: bool = False
+        self._closing: bool = False
         self.loop: asyncio.AbstractEventLoop | None = None
         self.controlled_devs: dict[str, Device] = {}
         self.stop_event: asyncio.Event = asyncio.Event()
@@ -188,6 +189,7 @@ class UDisksDBusAsync(QtCore.QThread):
     def _close_bus(self) -> None:
         """Close this run's bus connection so a restart never leaves one open."""
         bus, self.system_bus = self.system_bus, None
+        self.obj_manager = None
         if bus is None:
             return
         try:
@@ -235,11 +237,15 @@ class UDisksDBusAsync(QtCore.QThread):
         Never ``terminate``: it can kill the thread while it holds the GIL and hang the app.
         """
         try:
+            in_thread = QtCore.QThread.currentThread() is self
+            if not in_thread:
+                # Covers a stop before the loop runs; monitor_dbus checks it.
+                self._closing = True
             loop = self.loop
             if loop is not None and loop.is_running():
                 self.stop_event.set()
                 loop.call_soon_threadsafe(self._cancel_tasks)
-            if QtCore.QThread.currentThread() is self:
+            if in_thread:
                 # In-thread call from monitor_dbus: run() finishes the teardown.
                 return
             if self.isRunning() and not self.wait(_STOP_WAIT_MS):
@@ -265,6 +271,8 @@ class UDisksDBusAsync(QtCore.QThread):
 
     async def monitor_dbus(self) -> None:
         """Listen to UDisks2 add, remove and change signals; symlink new drives."""
+        if self._closing:
+            return
         tasks: dict[str, Coroutine[typing.Any, typing.Any, typing.Any]] = {
             "add": self._add_interface_listener(),
             "rem": self._rem_interface_listener(),
