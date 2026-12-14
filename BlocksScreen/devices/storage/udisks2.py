@@ -133,20 +133,12 @@ class UDisksDBusAsync(QtCore.QThread):
         super().__init__(parent)
         self.task_stack: set[asyncio.Task[typing.Any]] = set()
         self.gcodes_path: pathlib.Path = pathlib.Path(gcodes_dir)
-        self.system_bus: sdbus.SdBus = sdbus.sd_bus_open_system()
+        # Opened per run: sd-bus binds a connection to the first event loop using it.
+        self.system_bus: sdbus.SdBus | None = None
+        self.obj_manager: UDisks2AsyncManager | None = None
         self._active: bool = False
-        # Set before the bus check: close() reads both on the failure path.
         self.loop: asyncio.AbstractEventLoop | None = None
         self.controlled_devs: dict[str, Device] = {}
-        if not self.system_bus:
-            self.close()
-            return
-        sdbus.set_default_bus(self.system_bus)
-        self.obj_manager: UDisks2AsyncManager = UDisks2AsyncManager.new_proxy(
-            service_name="org.freedesktop.UDisks2",
-            object_path="/org/freedesktop/UDisks2",
-            bus=self.system_bus,
-        )
         self.stop_event: asyncio.Event = asyncio.Event()
         self.listener_running: bool = False
         self._cleanup_broken_symlinks()
@@ -166,7 +158,10 @@ class UDisksDBusAsync(QtCore.QThread):
         asyncio.set_event_loop(self.loop)
         self._active = True
         try:
+            self._open_bus()
             self.loop.run_until_complete(self.monitor_dbus())
+        except sdbus.SdBusBaseError as err:
+            logging.error("UDisks2 monitor could not open the system bus: %s", err)
         except asyncio.CancelledError as err:
             logging.info("UDisks2 monitor cancelled: %s", err)
         except RuntimeError as err:
@@ -177,7 +172,29 @@ class UDisksDBusAsync(QtCore.QThread):
         finally:
             self._drain_loop()
             self._release_devices()
+            self._close_bus()
             self._active = False
+
+    def _open_bus(self) -> None:
+        """Open this run's system bus connection and UDisks2 object manager proxy."""
+        self.system_bus = sdbus.sd_bus_open_system()
+        sdbus.set_default_bus(self.system_bus)
+        self.obj_manager = UDisks2AsyncManager.new_proxy(
+            service_name="org.freedesktop.UDisks2",
+            object_path="/org/freedesktop/UDisks2",
+            bus=self.system_bus,
+        )
+
+    def _close_bus(self) -> None:
+        """Close this run's bus connection so a restart never leaves one open."""
+        bus, self.system_bus = self.system_bus, None
+        if bus is None:
+            return
+        try:
+            bus.close()
+        except Exception as e:
+            # An exception escaping QThread.run() is a qFatal in PyQt6.
+            logging.debug("UDisks2 bus close encountered: %s", e)
 
     def _release_devices(self) -> None:
         """Drop every tracked device; restore_tracked rebuilds them on the next start."""
