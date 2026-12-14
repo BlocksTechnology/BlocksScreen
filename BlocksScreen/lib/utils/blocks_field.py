@@ -123,7 +123,7 @@ class BlocksField(QtWidgets.QWidget):
         self._right.setText(text)
 
     def set_right_stylesheet(self, stylesheet: str) -> None:
-        """Set the stylesheet of the right-hand label ."""
+        """Set the stylesheet of the right-hand label."""
         self._require(None, "set_right_stylesheet")
         self._right.setStyleSheet(stylesheet)
 
@@ -168,7 +168,7 @@ class BlocksField(QtWidgets.QWidget):
         self._static_lbl.setText(text)
 
     def set_editable(self, editable: bool) -> None:
-        """set editable true or false (changes widget to label if False)"""
+        """Show the editor, or a read-only label when *editable* is False."""
         if self._static_lbl is None:
             return
         self._sync_static_label()

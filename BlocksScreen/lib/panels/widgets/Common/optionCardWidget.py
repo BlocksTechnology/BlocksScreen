@@ -47,17 +47,17 @@ class OptionCard(QtWidgets.QAbstractButton):
         self.set_card_text(text)
 
     def disable_button(self) -> None:
-        """Disable widget button"""
+        """Disable the card button."""
         self.continue_button.setDisabled(True)
         self.repaint()
 
     def enable_button(self) -> None:
-        """Enable widget button"""
+        """Enable the card button."""
         self.continue_button.setEnabled(True)
         self.repaint()
 
     def set_card_icon(self, pixmap: QtGui.QPixmap) -> None:
-        """Set widget icon"""
+        """Set the card icon."""
         scaled = pixmap.scaled(
             300,
             300,
@@ -68,12 +68,12 @@ class OptionCard(QtWidgets.QAbstractButton):
         self.repaint()
 
     def set_card_text(self, text: str) -> None:
-        """Set widget text"""
+        """Set the card text."""
         self.option_text.setText(text)
         self.repaint()
 
     def set_card_text_color(self, color: QtGui.QColor) -> None:
-        """Set widget text color"""
+        """Set the card text color."""
         self.text_color = color
         _palette = self.option_text.palette()
         _palette.setColor(QtGui.QPalette.ColorRole.WindowText, color)
@@ -81,26 +81,22 @@ class OptionCard(QtWidgets.QAbstractButton):
         self.repaint()
 
     def set_background_color(self, color: QtGui.QColor) -> None:
-        """Set widget background color"""
+        """Set the card background color."""
         self.color = color
         self.repaint()
 
     def enterEvent(self, event: QtGui.QEnterEvent) -> None:
-        """Re-implemented method, highlight widget edges"""
-        # Illuminate the edges to a lighter blue
-        # To achieve this just Force update the widget
+        """Repaint with the edges highlighted on hover."""
         self.update()
         return super().enterEvent(event)
 
     def leaveEvent(self, a0: QtCore.QEvent) -> None:
-        """Re-implemented method, disable widget edges highlight"""
-        # Reset the color
-        # Just as before force update the widget
+        """Repaint without the edge highlight."""
         self.update()
         return super().leaveEvent(a0)
 
     def mousePressEvent(self, a0: QtGui.QMouseEvent) -> None:
-        """Re-implemented method, handle mouse press event"""
+        """Handle a mouse press on the card."""
         self.clicked.emit(self)
         self.update()
         return super().mousePressEvent(a0)
@@ -109,7 +105,6 @@ class OptionCard(QtWidgets.QAbstractButton):
         """Set the mode of the layout: single or double text."""
         self.doubleT = double_mode
 
-        # Clear existing widgets from layout before adding new ones
         while self.verticalLayout.count():
             item = self.verticalLayout.takeAt(0)
             widget = item.widget()
@@ -145,8 +140,7 @@ class OptionCard(QtWidgets.QAbstractButton):
         self.update()
 
     def paintEvent(self, a0: QtGui.QPaintEvent) -> None:
-        """Re-implemented method, paint widget"""
-        # Rounded background edges
+        """Paint the widget."""
         background_path = QtGui.QPainterPath()
         background_path.addRoundedRect(
             self.rect().toRectF(), 20.0, 20.0, QtCore.Qt.SizeMode.AbsoluteSize

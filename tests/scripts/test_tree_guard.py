@@ -371,7 +371,9 @@ def test_emptied_head_with_an_unknown_branch_is_left_alone(repo, tmp_path, env):
     assert (repo / ".git/index").read_bytes() == index
 
 
-def test_emptied_head_after_a_detached_checkout_uses_the_only_branch(repo, tmp_path, env):
+def test_emptied_head_after_a_detached_checkout_uses_the_only_branch(
+    repo, tmp_path, env
+):
     branch = _git(repo, "symbolic-ref", "--short", "HEAD").strip()
     _git(repo, "checkout", "-q", "--detach", "HEAD")
     (repo / ".git/HEAD").write_bytes(b"")
@@ -380,11 +382,15 @@ def test_emptied_head_after_a_detached_checkout_uses_the_only_branch(repo, tmp_p
     assert f"pointed it back at {branch}" in res.stdout
 
 
-def test_emptied_head_with_two_branches_uses_the_one_at_the_last_tip(repo, tmp_path, env):
+def test_emptied_head_with_two_branches_uses_the_one_at_the_last_tip(
+    repo, tmp_path, env
+):
     _git(repo, "branch", "other")
     _, new = _commit_v2(repo, env)
     branch = _git(repo, "symbolic-ref", "--short", "HEAD").strip()
-    _git(repo, "checkout", "-q", "--detach", new)  # last checkout names a commit, not a branch
+    _git(
+        repo, "checkout", "-q", "--detach", new
+    )  # last checkout names a commit, not a branch
     (repo / ".git/HEAD").write_bytes(b"")
     res = _run(repo, tmp_path / "home", env)
     assert res.returncode == 0, res.stderr
@@ -416,7 +422,9 @@ def test_foreign_owned_git_entries_are_chowned_to_the_tree_owner(tmp_path, env):
 def _drop_entry(repo: Path, env: dict[str, str], path: str) -> str:
     """Commit a tree without one unit entry point, like an old main; returns its hash."""
     _git(repo, "rm", "-q", path)
-    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "old"], check=True, env=env)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-qm", "old"], check=True, env=env
+    )
     return _git(repo, "rev-parse", "HEAD").strip()
 
 

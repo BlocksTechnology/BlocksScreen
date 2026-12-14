@@ -469,7 +469,7 @@ class SpoolInfoPanel(QtWidgets.QWidget):
         idle: bool,
         printing: bool,
     ) -> None:
-        """Show the selected gate *btn*; bare HH gate commands act only on it."""
+        """Show the selected gate *btn*; bare Happy-Hare gate commands target it."""
         color = btn.color
         r, g, b = color.red(), color.green(), color.blue()
 

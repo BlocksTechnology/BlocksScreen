@@ -8,7 +8,7 @@ class CustomScrollBar(QtWidgets.QScrollBar):
         self.setFixedWidth(40)
 
     def paintEvent(self, event):
-        """Re-implemented method, paint widget"""
+        """Paint the scrollbar."""
         painter = QtGui.QPainter(self)
         painter.setRenderHint(painter.RenderHint.Antialiasing, True)
         painter.setRenderHint(painter.RenderHint.SmoothPixmapTransform, True)

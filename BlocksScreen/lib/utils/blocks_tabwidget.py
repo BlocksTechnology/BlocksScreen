@@ -2,21 +2,21 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 
 class NotificationTabBar(QtWidgets.QTabBar):
-    """Re-implemented QTabBar so that the widget can have notifications"""
+    """QTabBar that draws a notification dot on chosen tabs."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._notifications = {}  # {tab_index: bool}
 
     def setNotification(self, index: int, show: bool):
-        """Set notification"""
+        """Show or hide the notification dot on tab *index*."""
         if index < 0 or index >= self.count():
             return
         self._notifications[index] = show
         self.update(self.tabRect(index))  # repaint only that tab
 
     def paintEvent(self, event):
-        """Re-implemented method, paint widget"""
+        """Paint the tabs and their notification dots."""
         super().paintEvent(event)
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
@@ -35,7 +35,7 @@ class NotificationTabBar(QtWidgets.QTabBar):
 
 
 class NotificationQTabWidget(QtWidgets.QTabWidget):
-    """Re-implemented QTabWidget so that we can have notifications"""
+    """QTabWidget whose tab bar shows notification dots."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -43,5 +43,5 @@ class NotificationQTabWidget(QtWidgets.QTabWidget):
         self.setTabBar(self._custom_tabbar)
 
     def setNotification(self, index: int, show: bool):
-        """Set tab notification"""
+        """Show or hide the notification dot on tab *index*."""
         self._custom_tabbar.setNotification(index, show)

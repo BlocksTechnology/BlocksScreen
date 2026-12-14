@@ -154,8 +154,7 @@ class AddFilamentPage(QtWidgets.QWidget):
         self._set_color(hex_str)
 
     def _set_color(self, hex_str: str) -> None:
-        """Stores *hex_str* (what the Spoolman API needs) and updates the
-        RGB text label + swatch preview shown to the user."""
+        """Store *hex_str* for Spoolman and show it as RGB text and a swatch."""
         hex_text = hex_str.strip().lstrip("#")
         if len(hex_text) != 6:
             return
@@ -201,7 +200,7 @@ class AddFilamentPage(QtWidgets.QWidget):
         except ValueError:
             body["density"] = 1.24
 
-        body["diameter"] = 1.75  # Default diameter, can be modified later if needed
+        body["diameter"] = 1.75  # mm
         self._submit_btn.setEnabled(False)
         if vendor_text != "---":
             self.request_add_manufacturer.emit({"name": vendor_text})
@@ -248,7 +247,6 @@ class AddFilamentPage(QtWidgets.QWidget):
         root.setContentsMargins(8, 8, 8, 8)
         root.setSpacing(6)
 
-        # Header
         hdr = QtWidgets.QHBoxLayout()
         hdr.setContentsMargins(0, 0, 0, 0)
         hdr.setSpacing(0)
@@ -398,7 +396,6 @@ class AddFilamentPage(QtWidgets.QWidget):
             QtWidgets.QSizePolicy.Policy.Minimum,
         )
         root.addItem(spacer)
-        # Submit
         self._submit_btn = BlocksCustomButton(self)
         self._submit_btn.setFixedSize(400, 80)
         self._submit_btn.setFont(_f(16))

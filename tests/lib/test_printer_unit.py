@@ -137,3 +137,64 @@ class TestFanSpeedMaxPower:
             ("fan_generic Exhaust_Fan", 1.0),
             ("controller_fan board", 0.3),
         ]
+
+    def test_rpm_is_rounded_and_skipped_without_tachometer(self, printer) -> None:
+        seen = []
+        printer.fan_update[str, str, int].connect(
+            lambda name, field, value: seen.append((name, field, value))
+        )
+        printer._check_callback("fan", {"rpm": None})
+        printer._check_callback("controller_fan board", {"rpm": 2999.6})
+        assert seen == [("controller_fan board", "rpm", 3000)]
+
+
+class TestFilamentRoutineStatus:
+    @staticmethod
+    def _collect(signal) -> list:
+        seen = []
+        signal[dict].connect(seen.append)
+        return seen
+
+    def test_partial_updates_are_merged(self, printer) -> None:
+        seen = self._collect(printer.load_filament_update)
+        name = "load_filament load_toolhead"
+        printer._check_callback(name, {"state": True, "step": "None"})
+        printer._check_callback(name, {"step": "heating"})
+        printer._check_callback(name, {"avail_steps": ["heating"]})
+        printer._check_callback(name, {"state": False, "step": None})
+        assert [(s["state"], s["step"]) for s in seen] == [
+            (True, ""),
+            (True, "heating"),
+            (False, ""),
+        ]
+
+    def test_load_end_order_emits_stop_once(self, printer) -> None:
+        seen = self._collect(printer.load_filament_update)
+        name = "load_filament load_toolhead"
+        printer._check_callback(name, {"state": True, "step": "purging"})
+        printer._check_callback(name, {"state": False})
+        printer._check_callback(name, {"step": "None"})
+        assert [(s["state"], s["step"]) for s in seen] == [
+            (True, "purging"),
+            (False, "purging"),
+        ]
+
+    def test_unload_uses_its_own_status(self, printer) -> None:
+        seen = self._collect(printer.unload_filament_update)
+        printer._check_callback("load_filament a", {"state": True, "step": "x"})
+        printer._check_callback("unload_filament a", {"state": True})
+        assert seen == [{"state": True, "step": ""}]
+
+    def test_cleared_with_printer_objects(self, printer) -> None:
+        seen = self._collect(printer.load_filament_update)
+        printer._check_callback("load_filament a", {"state": True, "step": "x"})
+        printer.clear_printer_objs()
+        printer._check_callback("load_filament a", {"state": True})
+        assert seen[-1] == {"state": True, "step": ""}
+
+    def test_emits_a_copy_not_the_cache(self, printer) -> None:
+        seen = self._collect(printer.load_filament_update)
+        printer._check_callback("load_filament a", {"state": True, "step": "x"})
+        seen[0]["step"] = "mutated"
+        printer._check_callback("load_filament a", {"state": True})
+        assert seen[1]["step"] == "x"

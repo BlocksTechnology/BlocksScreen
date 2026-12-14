@@ -211,7 +211,7 @@ class SpoolmanPage(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(ListItem, name="on-item-clicked")
     def on_item_clicked(self, item: ListItem) -> None:
-        """Handle when a spool item is clicked in the list."""
+        """Open the add-spool flow or show the clicked spool's details."""
         if not item:
             return
         if item.text == " Add Spool":
@@ -247,7 +247,7 @@ class SpoolmanPage(QtWidgets.QWidget):
         self._update_color_swatches(filament)
 
     def _update_color_swatches(self, filament: dict) -> None:
-        """ "Update the color swatches in the info box based on the filament's color information."""
+        """Update the info box color swatches from the filament's colors."""
         while self.color_swatch_layout.count():
             child = self.color_swatch_layout.takeAt(0)
             if child.widget():
@@ -285,7 +285,7 @@ class SpoolmanPage(QtWidgets.QWidget):
             self.color_swatch_layout.addWidget(swatch)
 
     def showEvent(self, event: QtGui.QShowEvent | None) -> None:  # noqa: N802
-        """reloads spool on show"""
+        """Reload the spools each time the page is shown."""
         self._on_reload_clicked()
         return super().showEvent(event)
 

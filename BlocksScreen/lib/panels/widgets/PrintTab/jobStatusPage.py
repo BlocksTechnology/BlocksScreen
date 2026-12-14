@@ -108,7 +108,7 @@ class JobStatusWidget(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(name="toggle-thumbnail-expansion")
     def toggle_thumbnail_expansion(self) -> None:
-        """Toggle thumbnail expansion"""
+        """Toggle the expanded thumbnail view."""
         if not self.thumbnail_view.scene():
             return
         expand = not self.thumbnail_view.isVisible()
@@ -130,7 +130,7 @@ class JobStatusWidget(QtWidgets.QWidget):
             self.show_metadata.emit(self._current_file_name, self.file_metadata or {})
 
     def showEvent(self, a0) -> None:
-        """Reimplemented method, handle `show` Event"""
+        """Request the current file's metadata each time the page is shown."""
         super().showEvent(a0)
         if self._current_file_name:
             self.request_file_info.emit(self._current_file_name)
@@ -210,7 +210,7 @@ class JobStatusWidget(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(name="handle-cancel")
     def handleCancel(self) -> None:
-        """Handle cancel print job dialog"""
+        """Ask the user to confirm cancelling the print job."""
         self.cancel_print_dialog.set_message(
             "Are you sure you \n want to cancel \n the current print job?"
         )
@@ -253,7 +253,7 @@ class JobStatusWidget(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(str, name="on_print_start")
     def on_print_start(self, file: str) -> None:
-        """Start a print job, show job status page"""
+        """Start tracking a print job of *file* and announce it."""
         self._current_file_name = file
         self.js_file_name_label.setText(self._current_file_name)
         self._reset_job_display()
@@ -280,7 +280,7 @@ class JobStatusWidget(QtWidgets.QWidget):
         self._refresh_layer_display()
 
     def pause_resume_print(self) -> None:
-        """Handle pause/resume print job button clicked"""
+        """Pause or resume the print, disabling the button until the state changes."""
         self.pause_printing_btn.setEnabled(False)
         if self._internal_print_status == "printing":
             # Snapshot the layer on click so the park Z-lift never bumps it.
@@ -357,7 +357,6 @@ class JobStatusWidget(QtWidgets.QWidget):
             self._first_layer_reached = False
             self._start_line_pos = None
             self.file_metadata = None
-        # Send Event on Print state
         event_class_name = "Print" + event_state.capitalize()
         if hasattr(events, event_class_name):
             self._post_event(
@@ -366,7 +365,7 @@ class JobStatusWidget(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(str, dict, name="flowguard_update")
     def on_flowguard_update(self, field: str, value: dict) -> None:
-        """Handle flowguard update"""
+        """Show the flowguard level and clog/tangle limits."""
         if "level" in value:
             self.flowrate.setValue(value["level"])
         if "max_clog" in value:
@@ -387,15 +386,13 @@ class JobStatusWidget(QtWidgets.QWidget):
                 self._current_file_name = value
                 if self.js_file_name_label.text().lower() != value.lower():
                     self.js_file_name_label.setText(self._current_file_name)
-                # New file (e.g. Mainsail-started print): clear stale
-                # layer/progress before its metadata arrives.
+                # New file (e.g. Mainsail-started): clear stale layers before metadata.
                 if _new_file:
                     self._reset_job_display()
                 # Fetch metadata even when hidden so layers recover on reconnect.
                 if value:
                     self.request_file_info.emit(value)
-        # Layer info must be processed regardless of visibility so
-        # Klipper's runtime values always override metadata defaults.
+        # Process layers even when hidden so Klipper's runtime values override metadata.
         elif isinstance(value, dict):
             if "total_layer" in value:
                 if value["total_layer"] is not None:
@@ -536,7 +533,7 @@ class JobStatusWidget(QtWidgets.QWidget):
         return self._raw_progress
 
     def _setup_ui(self) -> None:
-        """Setup widget ui"""
+        """Build the widget UI."""
         sizePolicy = QtWidgets.QSizePolicy(
             QtWidgets.QSizePolicy.Policy.Expanding,
             QtWidgets.QSizePolicy.Policy.Expanding,

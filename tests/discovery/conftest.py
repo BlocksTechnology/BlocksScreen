@@ -9,10 +9,8 @@ import threading
 
 import pytest
 
-# App modules import top-level packages (`from tools...`, `from devices...`)
-# with BlocksScreen/ on sys.path, as BlocksScreen.py sets it up. Appended,
-# not prepended: first on the path, BlocksScreen/BlocksScreen.py (the entry
-# script) would shadow the `BlocksScreen` package for every other test.
+# BlocksScreen.py puts BlocksScreen/ on sys.path; append, not prepend, so the
+# entry script BlocksScreen/BlocksScreen.py cannot shadow the `BlocksScreen` package.
 _BS_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "BlocksScreen")
 )

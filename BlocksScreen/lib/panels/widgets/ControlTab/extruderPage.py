@@ -67,11 +67,7 @@ class ExtruderPage(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(bool, name="handle-extrusion")
     def handle_extrusion(self, extrude: bool) -> None:
-        """Slot that requests an extrusion/unextrusion move
-
-        Args:
-            extrude (bool): If True extrudes otherwise unextrudes.
-        """
+        """Extrude if *extrude* is True, otherwise retract."""
         can_extrude = bool(self.printer.heaters_object["extruder"]["can_extrude"])
         if not can_extrude:
             self.extrude_page_message = "Temperature too cold to extrude"
@@ -99,22 +95,14 @@ class ExtruderPage(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(int, name="select-extrude-feedrate")
     def handle_toggle_extrude_feedrate(self, value: int) -> None:
-        """Slot to change the extruder feedrate, mainly used for toggle buttons
-
-        Args:
-            value (int): New value for the extruder feedrate
-        """
+        """Set the extruder feedrate from a toggle button."""
         if value == self.extrude_feedrate:
             return
         self.extrude_feedrate = value
 
     @QtCore.pyqtSlot(int, name="select-extrude-length")
     def handle_toggle_extrude_length(self, value: int) -> None:
-        """Slot that changes the extrude length, mainly used for toggle buttons
-
-        Args:
-            value (int): New value for the extrude length
-        """
+        """Set the extrude length from a toggle button."""
         if self.extrude_length == value:
             return
         self.extrude_length = value

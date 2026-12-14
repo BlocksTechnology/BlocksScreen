@@ -221,7 +221,7 @@ on_exit() {
 trap on_exit EXIT
 trap 'say ""; exit 130' INT
 
-# ── 1. Checks ────────────────────────────────────────────────────────────────
+# 1. Checks
 step 1 "Checks"
 command -v gh >/dev/null || die "the GitHub CLI is required: https://cli.github.com"
 # --hostname: a stale token for another host must not block a valid github.com login.
@@ -329,7 +329,7 @@ if ((behind > 0)); then warn "It is also $behind commit(s) behind; rebase if Git
 
 repo_labels=$(gh label list -R "$repo" --limit 500 --json name --jq '.[].name')
 
-# ── 2. Title ─────────────────────────────────────────────────────────────────
+# 2. Title
 step 2 "Title"
 # Prefilled: a one-commit PR reuses its subject, otherwise the type is guessed from the branch name.
 initial=""
@@ -379,7 +379,7 @@ if [[ $commit_mode != none ]]; then
     if [[ -n $(git status --porcelain --untracked-files=no) ]]; then dirty=1; fi
 fi
 
-# ── 3. Labels and reviewers ──────────────────────────────────────────────────
+# 3. Labels and reviewers
 step 3 "Labels and reviewers"
 default=0
 for i in "${!AREAS[@]}"; do
@@ -422,7 +422,7 @@ if ((${#people[@]})); then reviewers=$(pick "Reviewers" "${people[@]}"); fi
 draft=no
 if confirm "Open as a draft (not ready for review yet)?" n; then draft=yes; fi
 
-# ── 4. Local gates ───────────────────────────────────────────────────────────
+# 4. Local gates
 step 4 "Local gates"
 gates="not run"
 if confirm "Run make check now (the CI gates, a few minutes)?" y; then
@@ -442,7 +442,7 @@ if confirm "Run make check now (the CI gates, a few minutes)?" y; then
     fi
 fi
 
-# ── 5. Description ───────────────────────────────────────────────────────────
+# 5. Description
 step 5 "Description"
 if [[ -s $body ]] && confirm "Reuse the description from your previous attempt?" y; then
     ok "Reusing $body"
@@ -466,7 +466,7 @@ while true; do
 done
 ok "Description ready"
 
-# ── 6. Review ────────────────────────────────────────────────────────────────
+# 6. Review
 step 6 "Review"
 labels_text=$(IFS=,; printf '%s' "${apply[*]}")
 labels_text=${labels_text//,/, }

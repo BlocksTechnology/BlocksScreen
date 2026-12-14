@@ -8,7 +8,7 @@
 feh --no-fehbg --bg-fill "$HOME/.cache/blockscreen/splash.png" 2>/dev/null \
     || xsetroot -solid '#141414' 2>/dev/null || true
 
-# 1×1 blank XBM - hides the X11 root-window cursor (Pi 5 SWcursor honours this)
+# 1x1 blank XBM hides the X11 root-window cursor (Pi 5 SWcursor honors this).
 printf '%s\n' \
     '#define bs_blank_width 1' \
     '#define bs_blank_height 1' \

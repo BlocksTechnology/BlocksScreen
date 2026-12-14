@@ -49,7 +49,7 @@ class BabystepPage(QtWidgets.QWidget):
 
     @property
     def baby_stepchange(self):
-        """Returns if the babystep was changed during print."""
+        """Whether the babystep was changed during the print."""
         return self._baby_stepchange
 
     @baby_stepchange.setter
@@ -130,7 +130,7 @@ class BabystepPage(QtWidgets.QWidget):
         return btn
 
     def _setup_ui(self) -> None:
-        """Setup babystep page UI."""
+        """Build the babystep page UI."""
         btn_group = QtWidgets.QButtonGroup(self)
         btn_group.setExclusive(True)
 
@@ -183,10 +183,8 @@ class BabystepPage(QtWidgets.QWidget):
         header.addWidget(self.babystep_back_btn, 0)
         main_vlayout.addLayout(header)
 
-        # --- Main content (3 columns) ---
         content = QtWidgets.QHBoxLayout()
 
-        # Column 1: offset step buttons (highest → lowest)
         group_box = QtWidgets.QGroupBox(self)
         btn_font = QtGui.QFont()
         btn_font.setPointSize(14)
@@ -213,7 +211,6 @@ class BabystepPage(QtWidgets.QWidget):
 
         content.addWidget(group_box)
 
-        # Column 2: graphic + Z offset labels
         frame = QtWidgets.QFrame(parent=self)
         frame.setSizePolicy(size_policy)
         frame.setMinimumSize(QtCore.QSize(350, 160))
@@ -264,7 +261,6 @@ class BabystepPage(QtWidgets.QWidget):
 
         content.addWidget(frame, 0, center)
 
-        # Spacer before move buttons
         content.addItem(
             QtWidgets.QSpacerItem(
                 40,
@@ -274,7 +270,6 @@ class BabystepPage(QtWidgets.QWidget):
             )
         )
 
-        # Column 3: move up/down buttons
         move_layout = QtWidgets.QVBoxLayout()
         move_layout.setContentsMargins(5, 5, 5, 5)
 
@@ -300,7 +295,6 @@ class BabystepPage(QtWidgets.QWidget):
 
         content.addLayout(move_layout)
 
-        # Trailing spacer
         content.addItem(
             QtWidgets.QSpacerItem(
                 40,

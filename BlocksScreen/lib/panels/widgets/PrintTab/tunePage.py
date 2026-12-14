@@ -65,11 +65,7 @@ class TuneWidget(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(dict, name="printer_config")
     def on_printer_config(self, config: dict) -> None:
-        """Slot that receives the full printer configuration,
-
-        Additionally, this method configures the signal connections
-        between controllable heaters and numpad calls
-        """
+        """Read heater limits from the printer config and wire the numpads to them."""
         try:
             self.extruder_display.clicked.disconnect()
             self.bed_display.clicked.disconnect()
@@ -81,7 +77,6 @@ class TuneWidget(QtWidgets.QWidget):
         e_max_temp = extruder.get("max_temp", 300)
         b_max_temp = bed.get("max_temp", 100)
         b_min_temp = bed.get("min_temp", 0)
-        # Configure numpads
         self.extruder_display.clicked.connect(
             lambda: self.request_numpad[str, int, "PyQt_PyObject", int, int].emit(
                 "Extruder",
@@ -103,7 +98,7 @@ class TuneWidget(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(str, int, name="on_numpad_change")
     def on_numpad_change(self, name: str, new_value: int) -> None:
-        """Handle numpad value inserted."""
+        """Set the target temperature entered on the numpad."""
         if "bed" in name.lower():
             name = "heater_bed"
         elif "extruder" in name.lower():
@@ -117,7 +112,7 @@ class TuneWidget(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(str, int, name="on_slider_change")
     def on_slider_change(self, name: str, new_value: int) -> None:
-        """Handle fan slider value change."""
+        """Set the fan speed from the slider."""
         self.run_gcode.emit(fan_speed_gcode(name, new_value))
 
     @QtCore.pyqtSlot(str, str, float, name="on_fan_update")
@@ -125,13 +120,7 @@ class TuneWidget(QtWidgets.QWidget):
     def on_fan_object_update(
         self, name: str, field: str, new_value: int | float
     ) -> None:
-        """Slot Method that receives information from fan objects
-
-        Args:
-            name (str): fan object name
-            field (str): field name
-            new_value (int | float): New value for field name
-        """
+        """Add a display button for a new fan and show fan speed updates."""
         fields = name.split()
         if not fields:
             return
@@ -185,14 +174,7 @@ class TuneWidget(QtWidgets.QWidget):
             self.live_value.emit(name, _display_button["speed"])
 
     def create_display_button(self, name: str) -> DisplayButton:
-        """Create and return a DisplayButton
-
-        Args:
-            name (str): Name for the display button
-
-        Returns:
-            DisplayButton: The created DisplayButton object
-        """
+        """Create and return a DisplayButton named *name*."""
         display_button = DisplayButton()
         display_button.setObjectName(str(name + "_display"))
         display_button.setMinimumSize(QtCore.QSize(150, 50))
@@ -204,7 +186,7 @@ class TuneWidget(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(str, float, name="on_gcode_move_update")
     def on_gcode_move_update(self, field: str, value: float) -> None:
-        """Handle gcode move update"""
+        """Show the speed override from a gcode_move update."""
         if "speed_factor" in field:
             self.speed_factor_override = value
             self._show_speed()
@@ -214,13 +196,7 @@ class TuneWidget(QtWidgets.QWidget):
     def on_extruder_temperature_change(
         self, extruder_name: str, field: str, new_value: float
     ) -> None:
-        """Processes the information that comes from the printer object "extruder"
-
-        Args:
-            extruder_name (str): Name of the extruder object
-            field (str): Name of the updated field
-            new_value (float): New value for the field
-        """
+        """Show the extruder temperature and track its target."""
         if field == "temperature":
             self.extruder_display.setText(f"{new_value:.1f}")
         if field == "target":
@@ -230,13 +206,7 @@ class TuneWidget(QtWidgets.QWidget):
     def on_heater_bed_temperature_change(
         self, name: str, field: str, new_value: float
     ) -> None:
-        """Processes the information that comes from the printer object "heater_bed"
-
-        Args:
-            name (str): Name of the heater bed object.
-            field (str): Name od the updated field.
-            new_value (float): New value for the fields.
-        """
+        """Show the heater bed temperature and track its target."""
         if field == "temperature":
             self.bed_display.setText(f"{new_value:.1f}")
         if field == "target":

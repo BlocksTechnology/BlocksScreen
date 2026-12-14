@@ -1,8 +1,8 @@
-"""Guard: apt privilege now flows only through the root-owned bs-apt-helper.
+"""Guard: apt privilege flows only through the root-owned bs-apt-helper.
 
-sudo matches the FULL argv, so the daemon's apt argvs and the sudoers rules
-install-updater.sh emits must agree. The wrapper is the single grant; its own
-argument validation is what makes the trailing '*' safe.
+sudo matches the full argv, so the daemon's apt argvs and the sudoers rules
+install-updater.sh emits must agree; the wrapper's own argument validation makes
+the trailing '*' safe.
 """
 
 from __future__ import annotations
@@ -120,10 +120,7 @@ def test_machine_control_argv_matches_a_rule(sudo_argvs, slot):
 
 
 class TestWrapperValidation:
-    """The wrapper must reject anything but its fixed verbs and clean names.
-
-    All cases exit before reaching apt, so they run unprivileged.
-    """
+    """The wrapper rejects all but its fixed verbs and clean names, before apt runs."""
 
     def _run(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(

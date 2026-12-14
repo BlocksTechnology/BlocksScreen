@@ -159,9 +159,8 @@ bs_heal_moonraker_conf() {
     return 1
 }
 
-# Point Moonraker at a locally-provisioned Spoolman so the UI's spoolman_proxy
-# works. Idempotent; only acts when Spoolman is installed and [spoolman] is
-# absent. Returns 0 only on change, so the caller restarts moonraker.
+# Point Moonraker at a local Spoolman when installed and [spoolman] is absent.
+# Idempotent; returns 0 only on change, so the caller restarts moonraker.
 bs_ensure_spoolman_moonraker() {
     local conf="$1" tag="${2:-bs-common}"
     [ -f "$conf" ] || return 1
@@ -370,10 +369,14 @@ bs_updater_install_trigger_regex() {
 # True while an update batch or the deploy unit may run install-updater.sh.
 bs_updater_install_busy() {
     local f
-    for f in /run/blockscreen/updater.lock "$_BSENV_HOME/.cache/blockscreen/updater.lock"; do
+    for f in /run/blockscreen/updater.lock "${_BSENV_HOME:-}/.cache/blockscreen/updater.lock"; do
         [ -e "$f" ] && ! flock -n "$f" true 2>/dev/null && return 0
     done
-    systemctl is-active --quiet BlocksScreen-deploy.service 2>/dev/null
+    # A running oneshot unit reports "activating", not "active"
+    case "$(systemctl is-active BlocksScreen-deploy.service 2>/dev/null)" in
+        active | activating | reloading) return 0 ;;
+    esac
+    return 1
 }
 
 # Twin of updater.__main__.code_hash: updater/*.py + components.yaml, C-sorted. $1 = BS_PATH.
@@ -428,7 +431,17 @@ bs_settle_moonraker_restart() {
     [ -e "$2" ] || return 0
     local pid="${4:-}"
     [ -n "$pid" ] || pid=$(systemctl show -p MainPID --value moonraker.service 2>/dev/null)
-    if ! bs_wait_moonraker_idle "$1" "${3:-1800}"; then
+    local waited=0
+    # A restart mid-update loads moonraker.conf before the hooks link its components
+    while bs_updater_install_busy; do
+        if [ "$waited" -ge "${3:-1800}" ]; then
+            echo "[bs-common] BlocksScreen update still running - moonraker restart stays owed to the next start"
+            return 0
+        fi
+        sleep 5
+        waited=$((waited + 5))
+    done
+    if ! bs_wait_moonraker_idle "$1" "$((${3:-1800} - waited))"; then
         echo "[bs-common] moonraker still updating - restart stays owed to the next start"
         return 0
     fi
@@ -510,7 +523,7 @@ bs_install_unit() {
     return 0
 }
 
-# Sync repo unit files → /etc/systemd/system, reload on change, ensure X.Org is
+# Sync repo unit files to /etc/systemd/system, reload on change, ensure X.Org is
 # enabled+running. Idempotent. $1 = repo scripts dir, $2 = log tag.
 bs_sync_service_files() {
     local src_dir="$1" tag="${2:-bs-common}" unit
@@ -522,7 +535,7 @@ bs_sync_service_files() {
     done
     if [ "$BS_UNITS_CHANGED" = 1 ]; then
         sudo systemctl daemon-reload || true
-        # reenable to refresh the WantedBy symlink (e.g. multi-user → sysinit target)
+        # reenable refreshes the WantedBy symlink (e.g. multi-user to sysinit target).
         [ -f "$dir"/BlocksScreen-splash-holder.service ] &&
             sudo systemctl reenable BlocksScreen-splash-holder.service 2>/dev/null || true
     fi

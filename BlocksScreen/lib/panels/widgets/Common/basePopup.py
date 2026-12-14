@@ -2,14 +2,9 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 
 class BasePopup(QtWidgets.QDialog):
-    """Simple  popup with custom message and Confirm/Back buttons
+    """Popup with a custom message and Confirm/Back buttons.
 
-    To assert if the user accepted or rejected the dialog connect to the **accepted()** or **rejected()** signals.
-
-    The `finished()` signal can also be used to get the result of the dialog. This is emitted after
-    the accepted and rejected signals.
-
-
+    Connect to accepted() or rejected() for the answer; finished() is emitted after both.
     """
 
     x_offset: float = 0.7
@@ -19,7 +14,7 @@ class BasePopup(QtWidgets.QDialog):
 
     def __init__(
         self,
-        parent: QtWidgets.QWidget,  # Make parent optional for easier testing
+        parent: QtWidgets.QWidget,
         floating: bool = False,
         dialog: bool = True,
     ) -> None:
@@ -31,7 +26,6 @@ class BasePopup(QtWidgets.QDialog):
         )
         self.floating = floating
         self.dialog = dialog
-        # Color Variables
         self.btns_text_color = "#ffffff"
         self.cancel_bk_color = "#F44336"
         self.confirm_bk_color = "#4CAF50"
@@ -52,7 +46,7 @@ class BasePopup(QtWidgets.QDialog):
             """)
 
     def _update_button_style(self) -> None:
-        """Applies the current color variables and adds the central border to the stylesheets."""
+        """Apply the color variables and the central border to the stylesheets."""
         if not self.dialog:
             return
 
@@ -130,7 +124,7 @@ class BasePopup(QtWidgets.QDialog):
         self._update_button_style()
 
     def add_widget(self, widget: QtWidgets.QWidget) -> None:
-        """Replace the label with a custom widget in the layout"""
+        """Replace the label with a custom widget in the layout."""
 
         self.ui = widget
         layout = self.vlayout
@@ -141,7 +135,7 @@ class BasePopup(QtWidgets.QDialog):
         self.ui.show()
 
     def _get_mainWindow_widget(self) -> QtWidgets.QMainWindow | None:
-        """Get the main application window"""
+        """Return the main application window."""
         app_instance = QtWidgets.QApplication.instance()
         if not app_instance:
             return None
@@ -154,7 +148,7 @@ class BasePopup(QtWidgets.QDialog):
         return main_window if isinstance(main_window, QtWidgets.QMainWindow) else None
 
     def _geometry_calc(self) -> None:
-        """Calculate dialog widget position relative to the window"""
+        """Position the dialog relative to the main window."""
         main_window = self._get_mainWindow_widget()
         if main_window is None:
             return
@@ -173,7 +167,7 @@ class BasePopup(QtWidgets.QDialog):
         self.setGeometry(x, y, width, height)
 
     def sizeHint(self) -> QtCore.QSize:
-        """Re-implemented method, widget size hint"""
+        """Return the widget size hint."""
         popup_width = int(self.geometry().width())
         popup_height = int(self.geometry().height())
         popup_x = self.x()
@@ -184,7 +178,7 @@ class BasePopup(QtWidgets.QDialog):
         return super().sizeHint()
 
     def open(self):
-        """Re-implemented method, open widget"""
+        """Open the dialog."""
         self._geometry_calc()
         return super().open()
 
@@ -193,7 +187,7 @@ class BasePopup(QtWidgets.QDialog):
         return super().show()
 
     def paintEvent(self, a0: QtGui.QPaintEvent | None) -> None:
-        """Re-implemented method, paint widget"""
+        """Paint the widget."""
         if not self.floating:
             return
 

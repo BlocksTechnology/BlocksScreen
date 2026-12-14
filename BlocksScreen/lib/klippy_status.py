@@ -1,6 +1,7 @@
-"""Klipper state store for ConnectionPage (KlipperScreen printer.py, Mainsail checkKlippyState).
+"""Klipper state store for ConnectionPage.
 
-MainWindow, Printer and the panels still act on ``MoonWebSocket.klippy_state_signal``.
+Modelled on KlipperScreen printer.py and Mainsail checkKlippyState. MainWindow,
+Printer and the panels still act on ``MoonWebSocket.klippy_state_signal``.
 """
 
 import functools
@@ -95,7 +96,7 @@ class KlippyStatus(QtCore.QObject):
 
     @QtCore.pyqtSlot(bool, name="on-server-info-tick")
     def on_server_info_tick(self, klippy_connected: bool) -> None:
-        """Poll printer.info on server.info ticks until it answers for the current state."""
+        """Poll printer.info each server.info tick until it answers for this state."""
         # Also recovers a reconnect whose state transition never reached the store
         if (
             klippy_connected

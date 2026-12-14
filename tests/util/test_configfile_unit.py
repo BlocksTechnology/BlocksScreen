@@ -19,13 +19,13 @@ if str(_BLOCKSSCREEN) not in sys.path:
 sys.modules.pop("configfile", None)
 
 import configfile as cfmod  # noqa: E402
-from configfile import (
+from configfile import (  # noqa: E402
     BlocksScreenConfig,
     ConfigError,
     Sentinel,
     get_configparser,
     reset_configparser,
-)  # noqa: E402
+)
 
 
 def _make_cfg(
@@ -500,7 +500,7 @@ class TestAddOption:
 
     def test_option_inserted_before_section_separator(self, cfg):
         cfg.add_option("server", "port", "7125")
-        port_idx = next(i for i, l in enumerate(cfg.raw_config) if "port" in l)
+        port_idx = next(i for i, line in enumerate(cfg.raw_config) if "port" in line)
         assert cfg.raw_config[port_idx + 1] == ""
 
     def test_none_value_writes_valueless_option_line(self, cfg):

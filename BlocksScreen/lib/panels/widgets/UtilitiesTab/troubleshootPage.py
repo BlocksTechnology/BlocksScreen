@@ -24,7 +24,7 @@ class TroubleshootPage(QtWidgets.QDialog):
         self.repaint()
 
     def _geometry_calc(self) -> None:
-        """Calculate widget position relative to the screen"""
+        """Position the widget relative to the screen."""
         app_instance = QtWidgets.QApplication.instance()
         main_window = app_instance.activeWindow() if app_instance else None
         if main_window is None and app_instance:
@@ -39,7 +39,7 @@ class TroubleshootPage(QtWidgets.QDialog):
             self.setGeometry(x, y, width, height)
 
     def show(self) -> None:
-        """Re-implemented method, widget show"""
+        """Recalculate the geometry, then show the widget."""
         self._geometry_calc()
         self.repaint()
         return super().show()

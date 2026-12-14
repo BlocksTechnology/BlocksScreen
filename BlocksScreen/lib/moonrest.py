@@ -61,7 +61,7 @@ class MoonRest:
         return f"http://{self._host}:{self._port}"
 
     def get_oneshot_token(self):
-        """Oneshot token for API-key auth."""
+        """Return a oneshot token for API-key auth."""
         # Some requests reply with a bare "ok" string, not an object.
         response = self.get_request(method="access/oneshot_token")
         if response is None:
@@ -77,7 +77,7 @@ class MoonRest:
         return self.get_request(method="server/info")
 
     def get_spool(self, spool_id: int) -> dict | None:
-        """Spoolman spool via the Moonraker proxy, None on error."""
+        """Return a Spoolman spool via the Moonraker proxy, or None on error."""
         response = self.post_request(
             "server/spoolman/proxy",
             json={
@@ -95,7 +95,7 @@ class MoonRest:
         return self.post_request(method="printer/firmware_restart")
 
     def post_request(self, method, data=None, json=None, json_response=True):
-        """POST request"""
+        """Send a POST request."""
         return self._request(
             request_type="post",
             method=method,
@@ -105,7 +105,7 @@ class MoonRest:
         )
 
     def get_request(self, method, json=True, timeout=timeout):
-        """GET request"""
+        """Send a GET request."""
         return self._request(
             request_type="get",
             method=method,
@@ -114,11 +114,11 @@ class MoonRest:
         )
 
     def get_gcode_header(self, rel_path: str, max_bytes: int = 131072) -> bytes | None:
-        """First *max_bytes* of a gcode, for embedded thumbnails."""
+        """Return the first *max_bytes* of a gcode, for embedded thumbnails."""
         return self._stream_gcode(rel_path, f"bytes=0-{max_bytes - 1}", max_bytes)
 
     def get_gcode_tail(self, rel_path: str, max_bytes: int = 65536) -> bytes | None:
-        """Last *max_bytes* of a gcode, for the slicer footer."""
+        """Return the last *max_bytes* of a gcode, for the slicer footer."""
         data = self._stream_gcode(rel_path, f"bytes=-{max_bytes}", max_bytes + 1)
         # More than asked for means the server ignored Range.
         if data is not None and len(data) > max_bytes:

@@ -72,7 +72,7 @@ class AxisMaintPage(QtWidgets.QWidget):
             self.answerPage.hide()
 
     def axis_maintenance(self) -> None:
-        """Routine, checks axis movement for printer debugging"""
+        """Home the checked axis, then prompt to oil it."""
         axis = self.axis_maintenance_gb.checkedButton().text().lower()
         self.current_object = axis
 

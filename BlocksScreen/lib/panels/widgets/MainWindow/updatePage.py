@@ -72,6 +72,9 @@ class UpdatePage(QtWidgets.QWidget):
     request_reboot: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
         name="request-reboot"
     )
+    reboot_needed: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
+        name="reboot-needed"
+    )
 
     _STEP_LABELS: typing.ClassVar[MappingProxyType[int, str]] = MappingProxyType(
         {
@@ -92,6 +95,7 @@ class UpdatePage(QtWidgets.QWidget):
         {1: "updating packages", 2: "upgrading packages"}
     )
 
+    REBOOT_NOTE: typing.Final[str] = "Reboot the printer to finish the update"
     # Same states the daemon's klipper_printing() and bs_wait_moonraker_idle wait on.
     _PRINT_ACTIVE: typing.ClassVar[frozenset[str]] = frozenset({"printing", "paused"})
     _IDLE_STATES: typing.ClassVar[frozenset[str]] = frozenset(
@@ -117,6 +121,7 @@ class UpdatePage(QtWidgets.QWidget):
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_StyledBackground, True)
         self._busy: bool = False
         self._printing_state: str = ""
+        self._reboot_announced: bool = False
         self._heaters: dict[str, float] = {}
         self._update_avail: bool = False
         self._post_update_status_pending: bool = False
@@ -164,6 +169,20 @@ class UpdatePage(QtWidgets.QWidget):
         """Cache the printer state so update safety checks can block mid-print updates."""
         if key == "state":
             self._printing_state = value
+            self._announce_reboot()
+
+    def _announce_reboot(self) -> None:
+        """Emit reboot_needed once per start, when the printer is known to be idle."""
+        if (
+            self._reboot_announced
+            or self._busy
+            or not self._printing_state
+            or self._printing_state in self._PRINT_ACTIVE
+            or not any(s.reboot_required for s in self._statuses.values())
+        ):
+            return
+        self._reboot_announced = True
+        self.reboot_needed.emit()
 
     def set_heater_target(self, name: str, prop: str, value: float) -> None:
         """Track heater targets; update is blocked while any target is above 40 °C."""
@@ -284,6 +303,7 @@ class UpdatePage(QtWidgets.QWidget):
         }
         self._update_avail = bool(updatable)
         self.update_all_btn.setVisible(self._update_avail)
+        reboot_needed = any(s.reboot_required for s in self._statuses.values())
         self.reboot_btn.hide()
 
         if not updatable:
@@ -297,11 +317,15 @@ class UpdatePage(QtWidgets.QWidget):
                     f"component{'s' if len(errored) != 1 else ''} for updates\n"
                     "Tap refresh to try again"
                 )
-            elif any(s.reboot_required for s in self._statuses.values()):
-                text = "Reboot the printer to finish the update"
-                self.reboot_btn.show()
+            elif reboot_needed:
+                text = self.REBOOT_NOTE
             else:
                 text = "All systems up to date"
+            if reboot_needed:
+                if errored:
+                    # Keep the reboot note visible next to the error
+                    text += f"\n{self.REBOOT_NOTE}"
+                self.reboot_btn.show()
             label = self._make_white_label(
                 text,
                 22,
@@ -319,6 +343,18 @@ class UpdatePage(QtWidgets.QWidget):
         self._details_widget = self._make_details_widget({**updatable, **errored})
         self._details_widget.setVisible(False)
         self._cards_layout.addWidget(self._details_widget)
+        if reboot_needed:
+            # Keep the reboot note visible next to the pending update
+            note = self._make_white_label(
+                self.REBOOT_NOTE,
+                18,
+                QtCore.Qt.AlignmentFlag.AlignCenter,
+            )
+            note.setStyleSheet("color: rgba(255, 255, 255, 160);")
+            self._cards_layout.addWidget(
+                note, alignment=QtCore.Qt.AlignmentFlag.AlignCenter
+            )
+            self.reboot_btn.show()
         self._cards_layout.addStretch(1)
 
     def _make_summary_row(
@@ -439,6 +475,7 @@ class UpdatePage(QtWidgets.QWidget):
             _log.debug("status_ready: skipping loadscreen dismiss (busy=True)")
         self.build_cards()
         self.update_available.emit(_update_avail)
+        self._announce_reboot()
 
     def handle_busy_changed(self, busy: bool) -> None:
         """Show loading overlay while an update is in progress; poll for fresh status when done."""

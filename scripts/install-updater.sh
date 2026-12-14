@@ -28,6 +28,12 @@ BSENV="${BLOCKSSCREEN_VENV:-${_BSENV_HOME}/.BlocksScreen-env}"
 sync -f "$BS_PATH" || true
 # shellcheck source=/dev/null
 . "$SCRIPT_PATH/bs-common.sh"
+# BS_INSTALL_IF_STALE=1: an install that held the lock first may already be done
+if [ -n "${BS_INSTALL_IF_STALE:-}" ] \
+    && [ "$(cat "$BSENV/.blockscreen-updater-hash" 2>/dev/null)" = "$(bs_updater_install_hash "$SCRIPT_PATH")" ]; then
+    echo_info "Updater install already current - skipping"
+    exit 0
+fi
 _MOONRAKER_CONF="$_BSENV_HOME/printer_data/config/moonraker.conf"
 # Builds and service restarts starve the MCU mid-print (Timer too close): wait prints out, never an update.
 # BS_SKIP_PRINT_WAIT=1 for callers that block the UI (bs-deploy-check fallback): no Pause without a touchscreen.
@@ -340,21 +346,20 @@ echo_info "Pre-generating framebuffer splash cache ..."
 _as_blocks "$BSENV/bin/python3.11" "$SCRIPT_PATH/bs-splash.py" --precompute 2>/dev/null || true
 echo_ok "Splash cache ready"
 
-# First-time setup of a DeviceDiscovery clone the updater provisioned (the same
-# steps as that repo's scripts/install.sh, which needs sudo the hook lacks).
-# Later updates only rebuild, through updater/hooks/DeviceDiscovery.sh.
+# First-time setup of a DeviceDiscovery clone the updater provisioned (its
+# install.sh needs sudo the hook lacks); later updates only rebuild via its hook.
 _DD_REPO="$_BSENV_HOME/DeviceDiscovery"
 _DD_UNIT="device-discoveryd.service"
 _setup_device_discovery() {
     # Called in an `||` context, where set -e is off: every step checks itself.
     if [[ "$(cat "$_DD_REPO/.install-mode" 2>/dev/null)" == "prebuilt" ]]; then
         _apt_installed curl ca-certificates libusb-1.0-0 libudev1 ||
-            sudo apt-get install -y --no-install-recommends \
+            sudo apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends \
                 curl ca-certificates libusb-1.0-0 libudev1 || return 1
     else
         _apt_installed build-essential cmake pkg-config \
             libusb-1.0-0-dev libudev-dev nlohmann-json3-dev ||
-            sudo apt-get install -y --no-install-recommends \
+            sudo apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends \
                 build-essential cmake pkg-config \
                 libusb-1.0-0-dev libudev-dev nlohmann-json3-dev || return 1
     fi
@@ -396,11 +401,9 @@ else
     echo_warn "Updater install stamp not written; the next boot re-runs this script"
 fi
 
-# Restart the daemon last, --no-block, so it starts after everything above is in
-# place and after this run ends. The restarted daemon may provision components a
-# self-update added and touch the deploy flag again; restarting earlier could
-# let that happen mid-run, and BlocksScreen-deploy.service's ExecStartPost would
-# then delete the flag and drop the follow-up setup.
+# Restart the daemon last, --no-block, after this run ends: it may provision new
+# components and touch the deploy flag, which the deploy unit's ExecStopPost would
+# then delete.
 # Same root filesystem: persists the units and the guard installed above.
 sync -f "$BS_PATH" || true
 sudo systemctl --no-block restart BlocksScreen-updater.service || true

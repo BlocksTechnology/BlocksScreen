@@ -16,17 +16,17 @@ class BlocksCustomFrame(QtWidgets.QFrame):
         self.setMinimumWidth(300)
 
     def setRadius(self, radius: int):
-        """Set widget frame radius"""
+        """Set the frame corner radius."""
         self._radius = radius
         self.update()
 
     def setLeftLineWidth(self, width: int):
-        """Set widget left line  width"""
+        """Set the left line width."""
         self._left_line_width = width
         self.update()
 
     def setCentered(self, centered: bool):
-        """Set if text is centered or left-aligned"""
+        """Center the text, or align it left."""
         self._is_centered = centered
         self.update()
 

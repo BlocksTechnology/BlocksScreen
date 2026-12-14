@@ -17,7 +17,7 @@ class BlocksSlider(QtWidgets.QSlider):
         self.setPageStep(0)
 
     def mousePressEvent(self, ev: QtGui.QMouseEvent) -> None:
-        """Re-implemented method, Handle mouse press events"""
+        """Start a drag when the press hits the handle."""
         if (ev.button() == QtCore.Qt.MouseButton.LeftButton) and self.hit_test(
             ev.position().toPoint().toPointF()
         ):
@@ -45,14 +45,7 @@ class BlocksSlider(QtWidgets.QSlider):
             return super().mouseMoveEvent(ev)
 
     def hit_test(self, pos: QtCore.QPointF) -> bool:
-        """Hit test to allow dragging larger handle area
-
-        Args:
-            pos (QtCore.QPointF): _description_
-
-        Returns:
-            bool: If the handle contains the specified position
-        """
+        """Return True if *pos* is inside the enlarged handle drag area."""
         _handle_path = QtGui.QPainterPath()
         self._handle_rect.setSize(QtCore.QSize(60, 55))
         self._handle_rect.adjusted(-20, 0, 0, 0)
@@ -81,14 +74,13 @@ class BlocksSlider(QtWidgets.QSlider):
         self.update()
 
     def paintEvent(self, ev: QtGui.QPaintEvent) -> None:
-        """Re-implemented method, paint widget"""
+        """Paint the slider."""
         opt = QtWidgets.QStyleOptionSlider()
         self.initStyleOption(opt)
         _style = self.style()
 
-        # Clip the opt rect inside, so the handle and
-        # groove doesn't exceed the limits
-        opt.rect = opt.rect.adjusted(12, 10, -18, 20)  # This is a bit hardcoded
+        # Inset the option rect so the groove and handle stay inside the widget.
+        opt.rect = opt.rect.adjusted(12, 10, -18, 20)
 
         self._groove_rect = _style.subControlRect(
             QtWidgets.QStyle.ComplexControl.CC_Slider,
@@ -107,19 +99,7 @@ class BlocksSlider(QtWidgets.QSlider):
         )
 
         self._handle_rect.setSize(QtCore.QSize(20, 50))
-        # self.style().subControlRect(
-        #     QtWidgets.QStyle.ComplexControl.CC_Slider, opt, QtWidgets.QStyle.SubControl.SC_SliderGroove or QtWidgets.QStyle.SubControl.SC_SliderHandle
-        # )
 
-        # if opt.state & QtWidgets.QStyle.StateFlag.State_Sunken:
-        #     # give the track a color
-        #     ...
-        # elif opt.state & QtWidgets.QStyle.StateFlag.State_MouseOver:
-        #     # Give another color when the mouse is over the track
-        #     ...
-        # else:
-        #     # give a default color for the track
-        #     ...
         _groove_x = (self.width() - self._groove_rect.width()) // 2
         _groove_y = (self.height() - self._groove_rect.height()) // 2
 
@@ -207,7 +187,6 @@ class BlocksSlider(QtWidgets.QSlider):
             painter.drawLine(x, y1, x, y2)
             painter.drawText(text_x, text_y, label)
 
-        # Paint the elements with colors
         painter.setBrush(_gradient)
         painter.fillPath(gradient_path, painter.brush())
         painter.fillPath(_handle_path, _handle_color)

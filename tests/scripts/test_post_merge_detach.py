@@ -271,9 +271,10 @@ def test_code_not_stale_when_hashes_match(tmp_path: Path) -> None:
     assert not _stale(tmp_path, age=600, recorded="match")
 
 
-def _busy(tmp_path: Path, *, held: bool = False) -> bool:
-    # systemctl shim: the deploy unit is never active.
-    _shim(tmp_path, "systemctl", "exit 3")
+def _busy(tmp_path: Path, *, held: bool = False, deploy: str = "inactive") -> bool:
+    # systemctl shim: prints the deploy unit state, exit 3 unless "active".
+    rc = 0 if deploy == "active" else 3
+    _shim(tmp_path, "systemctl", f'echo "{deploy}"; exit {rc}')
     home = tmp_path / "home"
     lock = home / ".cache" / "blockscreen" / "updater.lock"
     lock.parent.mkdir(parents=True, exist_ok=True)
@@ -290,3 +291,31 @@ def test_install_busy_while_update_lock_held(tmp_path: Path) -> None:
 
 def test_install_not_busy_when_idle(tmp_path: Path) -> None:
     assert not _busy(tmp_path)
+
+
+def test_install_busy_while_deploy_oneshot_runs(tmp_path: Path) -> None:
+    assert _busy(tmp_path, deploy="activating")
+
+
+def test_settle_keeps_the_debt_while_our_update_runs(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    lock = home / ".cache" / "blockscreen" / "updater.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    log = tmp_path / "sudo.log"
+    _shim(tmp_path, "sudo", f'echo "$*" >>"{log}"')
+    _shim(tmp_path, "systemctl", 'echo "100"')
+    _shim(tmp_path, "sleep", "exit 0")
+    _shim(tmp_path, "curl", "printf '{\"busy\":false}'")
+    conf = tmp_path / "moonraker.conf"
+    conf.write_text("[server]\nport: 7125\n")
+    owed = tmp_path / "owed"
+    owed.write_text("100\n")
+    with lock.open("w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        _run(
+            tmp_path,
+            f'bs_settle_moonraker_restart "{conf}" "{owed}" 0 100',
+            _BSENV_HOME=str(home),
+        )
+    assert not log.exists()
+    assert owed.exists()

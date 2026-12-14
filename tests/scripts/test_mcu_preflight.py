@@ -321,9 +321,8 @@ def test_combine_cli_prints_pages_and_refuses_overlap(
     assert not out.exists()
 
 
-# dfu-util stub: logs calls; the device leaves the --list after :leave unless STUCK=1,
-# GONE=1 drops it from the list at once, LIST=fail makes --list itself error out.
-# -U writes the image back (READBACK=bad corrupts it, READBACK=fail errors out).
+# dfu-util stub, logs calls. STUCK=1: still listed after :leave; GONE=1: gone at once;
+# LIST=fail: --list errors; READBACK=bad/fail: -U corrupts the image or errors.
 _DFU_STUB = r"""
 sudo() { "$@"; }
 dfu-util() {

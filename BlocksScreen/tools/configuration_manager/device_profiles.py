@@ -1,15 +1,8 @@
-"""Device templates: which printer.cfg changes a plugged-in device requires.
+"""Device templates: the printer.cfg changes a plugged-in device requires.
 
-Profiles come from device_profiles.yaml (bundled next to this module), merged
-by name with an optional per-machine override in ~/printer_data/config. Each
-profile says how to recognise a device from its /dev/serial/by-id name and
-what to do to printer.cfg when it's present: create or update one section
-from templated options, and comment/uncomment [include ...] lines.
-
-Everything here is a pure text transform (only load_profiles touches the
-filesystem), and every transform is idempotent: applying a profile to text
-it was already applied to returns the text unchanged, so callers can apply
-on every boot and every hotplug event and only write when something changed.
+Profiles come from the bundled device_profiles.yaml, merged by name with an optional
+override in ~/printer_data/config. Transforms are pure and idempotent, so callers
+apply them on every boot and hotplug and write only on change.
 """
 
 from __future__ import annotations
@@ -39,16 +32,7 @@ _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 
 
 def _sanitize(value: str) -> str:
-    """Strip control characters (newlines included) from device-derived text.
-
-    printer.cfg is plain text where a bare newline starts a new directive:
-    a device string (name/serial/path) that reaches a config line unfiltered
-    could inject extra options or even a whole [section]. Values here can
-    originate from the device's own USB descriptor strings, which a
-    corrupted or malicious device fully controls - so this runs on every
-    value before it's substituted into a template, not just on ones today's
-    bundled profiles happen to use.
-    """
+    """Strip control characters so a device string cannot inject printer.cfg lines."""
     return _CONTROL_CHARS.sub("", value)
 
 
@@ -62,23 +46,14 @@ class DeviceProfile:  # pylint: disable=too-many-instance-attributes
     options: tuple[tuple[str, str], ...] = ()
     enable_includes: tuple[str, ...] = ()
     disable_includes: tuple[str, ...] = ()
-    # USB vendor/product ID (from Klipper's Kconfig USB_VENDOR_ID/USB_DEVICE_ID),
-    # when the profile wants ID-based matching instead of the symlink regex.
+    # USB vendor/product ID (Kconfig USB_VENDOR_ID/USB_DEVICE_ID) for ID-based matching.
     vendor_id: int | None = None
     product_id: int | None = None
-    # Ask the user before applying (and before re-applying at boot until they
-    # have accepted once) - for devices whose config swaps a whole printer
-    # variant, like the AMU.
+    # Ask first, and each boot until accepted once; for variant swaps such as the AMU.
     confirm: bool = False
 
     def matches(self, device: Device) -> bool:
-        """Whether this profile applies to the given serial device.
-
-        Prefers the USB vendor/product ID when both this profile and the
-        device carry one - falls back to the symlink-name regex otherwise
-        (device.vendor_id is 0 until both the daemon and the device's
-        firmware report real IDs, so behaviour is unchanged until then).
-        """
+        """Whether *device* matches, by USB ID if both carry one, else by name regex."""
         if self.vendor_id is not None and device.vendor_id:
             if device.vendor_id != self.vendor_id:
                 return False
@@ -86,14 +61,7 @@ class DeviceProfile:  # pylint: disable=too-many-instance-attributes
         return re.search(self.match, device.symlink_name) is not None
 
     def render_options(self, device: Device) -> list[tuple[str, str]]:
-        """Options with ${serial}/${device_path}/${name} filled in for device.
-
-        The substituted values ultimately come from the device's own USB
-        descriptor strings (name is built from manufacturer/product) - a
-        corrupted or malicious device can put anything there, including
-        control characters. _sanitize strips those so a plugged-in device
-        can never inject an extra config line/section via a template value.
-        """
+        """Sanitized options with ${serial}, ${device_path}, ${name} from *device*."""
         values = {
             "serial": _sanitize(device.symlink),
             "device_path": _sanitize(device.device_path),
@@ -103,11 +71,6 @@ class DeviceProfile:  # pylint: disable=too-many-instance-attributes
             (key, string.Template(value).safe_substitute(values))
             for key, value in self.options
         ]
-
-
-# --------------------------------------------------------------------------
-# Loading
-# --------------------------------------------------------------------------
 
 
 def _read_entries(path: pathlib.Path) -> list[dict[str, Any]]:
@@ -204,7 +167,7 @@ def load_profiles(
     bundled: pathlib.Path = BUNDLED_PATH,
     override: pathlib.Path | None = OVERRIDE_PATH,
 ) -> list[DeviceProfile]:
-    """Bundled profiles merged with the per-machine override, enabled ones only"""
+    """Bundled profiles merged with the per-machine override, enabled ones only."""
     try:
         entries = _read_entries(bundled)
     except (OSError, yaml.YAMLError) as e:
@@ -230,12 +193,7 @@ def load_profiles(
 
 
 def _warn_duplicate_ids(profiles: Sequence[DeviceProfile]) -> None:
-    """Flag profiles that would both claim the same USB vendor_id/product_id.
-
-    A copy-paste mistake in the override (or an unlucky new allocation) would
-    otherwise silently apply both profiles to the same physical device - see
-    USB_IDS.md for how product_id is meant to be assigned.
-    """
+    """Warn about profiles sharing a USB vendor_id/product_id (see USB_IDS.md)."""
     seen: dict[tuple[int, int | None], str] = {}
     for p in profiles:
         if p.vendor_id is None:
@@ -254,10 +212,6 @@ def _warn_duplicate_ids(profiles: Sequence[DeviceProfile]) -> None:
             seen[key] = p.name
 
 
-# --------------------------------------------------------------------------
-# Text transforms
-# --------------------------------------------------------------------------
-
 _ANY_SECTION = re.compile(r"^\[[^\]]+\]")
 
 
@@ -267,7 +221,7 @@ def _section_header_re(section: str) -> re.Pattern[str]:
 
 
 def _split_marker(text: str) -> tuple[str, str]:
-    """(editable header, SAVE_CONFIG tail) - profiles never touch the tail"""
+    """Split into the editable header and the SAVE_CONFIG tail profiles never touch."""
     pos = text.find(SV_CONFIG_MARKER)
     if pos < 0:
         return text, ""
@@ -277,7 +231,7 @@ def _split_marker(text: str) -> tuple[str, str]:
 
 
 def _section_span(lines: list[str], start: int) -> int:
-    """Index one past the last line of the section whose header is at start"""
+    """Index one past the last line of the section whose header is at *start*."""
     end = start + 1
     while end < len(lines) and not _ANY_SECTION.match(lines[end]):
         end += 1
@@ -290,12 +244,8 @@ _MCU_SECTION = re.compile(r"^\[\s*mcu(\s[^\]]*)?\]", re.IGNORECASE)
 def _insert_section(
     lines: list[str], section: str, options: Sequence[tuple[str, str]]
 ) -> None:
-    # Just before the last [mcu ...] header, so device MCUs sit with the
-    # others. Always at a section boundary, never inside a block:
-    # ConfigManager.merge_cfg treats every line up to the next header as part
-    # of the section above (banners included), so splitting a block would
-    # make its trailing banner belong to the new section and vanish with it
-    # when the device's section is dropped at the next boot.
+    # Before the last [mcu] header, at a section boundary: a split block's
+    # trailing banner would join the device section, which the next boot drops.
     mcu_idxs = [i for i, line in enumerate(lines) if _MCU_SECTION.match(line)]
     if mcu_idxs:
         block = [f"[{section}]\n"] + [f"{k}: {v}\n" for k, v in options] + ["\n"]
@@ -343,8 +293,7 @@ def set_section_options(
 def set_include(text: str, path: str, enabled: bool) -> str:
     """Comment (enabled=False) or uncomment every [include path] line."""
     header, tail = _split_marker(text)
-    # [ \t] rather than \s: \s also matches newlines, which would let `#*`
-    # swallow a "#####" banner line above the include.
+    # [ \t], not \s: \s matches newlines, letting `#*` swallow a banner line above.
     include_re = re.compile(
         rf"^([ \t]*)(#*)[ \t]*(\[[ \t]*include[ \t]+{re.escape(path)}[ \t]*\].*)$",
         re.MULTILINE,
@@ -375,13 +324,7 @@ def apply_profile(text: str, profile: DeviceProfile, device: Device) -> str:
 def match_devices(
     profiles: Iterable[DeviceProfile], devices: Sequence[Device]
 ) -> list[tuple[DeviceProfile, Device]]:
-    """(profile, device) for each profile with a matching device; first match wins.
-
-    A profile has one printer.cfg section to give, so if more than one
-    connected device matches it, only the first (in `devices` order) is
-    used - logged rather than silently dropping the rest, since it usually
-    means two boards of the same type are plugged in at once.
-    """
+    """(profile, device) per profile with a matching device; first match wins."""
     pairs = []
     for profile in profiles:
         matches = [d for d in devices if profile.matches(d)]
@@ -403,10 +346,7 @@ def match_devices(
 def apply_device_profiles(
     text: str, profiles: Iterable[DeviceProfile], devices: Sequence[Device]
 ) -> tuple[str, list[str]]:
-    """Apply every profile that has a matching device.
-
-    Returns the new text and the names of the profiles that changed it.
-    """
+    """Apply each profile with a matching device; return text and changed names."""
     changed = []
     for profile, device in match_devices(profiles, devices):
         new_text = apply_profile(text, profile, device)

@@ -299,7 +299,6 @@ class AddSpoolPage(QtWidgets.QWidget):
         root.setContentsMargins(8, 8, 8, 8)
         root.setSpacing(6)
 
-        # Header
         hdr = QtWidgets.QHBoxLayout()
         hdr.setContentsMargins(0, 0, 0, 0)
         hdr.setSpacing(0)
@@ -322,7 +321,6 @@ class AddSpoolPage(QtWidgets.QWidget):
         hdr.addWidget(back_btn)
         root.addLayout(hdr)
 
-        # Body
         body = QtWidgets.QHBoxLayout()
         body.setSpacing(8)
 
@@ -384,7 +382,6 @@ class AddSpoolPage(QtWidgets.QWidget):
 
         body.addWidget(left_frame, 1)
 
-        # Right: optional spool fields
         right_frame = BlocksCustomFrame(self)
         right_lay = QtWidgets.QVBoxLayout(right_frame)
         right_lay.setContentsMargins(10, 8, 10, 8)

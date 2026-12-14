@@ -77,7 +77,7 @@ def test_idle_network_button_does_not_repaint_forever(modules, top, qtbot, monke
 
 
 def test_set_pixmap_updates_icon_label(modules, top):
-    """setPixmap forwards to the icon label now that paintEvent no longer does."""
+    """setPixmap forwards to the icon label, which paintEvent does not draw."""
     _, network_module = modules
     button = network_module.NetworkWidgetbuttons(top)
     pixmap = QtGui.QPixmap(QtCore.QSize(8, 8))

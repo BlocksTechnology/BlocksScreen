@@ -25,19 +25,19 @@ class NetworkWidgetbuttons(QtWidgets.QWidget):
         return self._text
 
     def setText(self, new_text) -> None:
-        """Set widget text"""
+        """Set the text."""
         if self._text_label is not None:
             self._text_label.setText(f"{new_text}")
             self._text = new_text
 
     def setPixmap(self, pixmap: QtGui.QPixmap):
-        """Set widget pixmap"""
+        """Set the pixmap."""
         self.icon_pixmap_fp = pixmap
         if self._icon_label:
             self._icon_label.setPixmap(pixmap)
 
     def mousePressEvent(self, event: QtGui.QMouseEvent):
-        """Re-implemented method, handle mouse press events"""
+        """Handle mouse press events."""
         if self.toggle_button.geometry().contains(event.pos()):
             event.ignore()
             return
@@ -46,7 +46,7 @@ class NetworkWidgetbuttons(QtWidgets.QWidget):
         event.accept()
 
     def paintEvent(self, a0: QtGui.QPaintEvent) -> None:
-        """Re-implemented method, paint widget"""
+        """Paint the widget."""
         style_painter = QtWidgets.QStylePainter(self)
         style_painter.setRenderHint(style_painter.RenderHint.Antialiasing, True)
         style_painter.setRenderHint(
@@ -78,7 +78,7 @@ class NetworkWidgetbuttons(QtWidgets.QWidget):
         style_painter.end()
 
     def setDisabled(self, a0: bool) -> None:
-        """Re-implemented method, disable widget"""
+        """Enable or disable the widget and its toggle button."""
         self.toggle_button.setDisabled(a0)
         self.repaint()
         self.toggle_button.repaint()

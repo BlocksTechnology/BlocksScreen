@@ -85,7 +85,7 @@ class BlocksComboBox(QtWidgets.QComboBox):
         self.setMaximumHeight(50)
 
     def showPopup(self) -> None:
-        """Open the list below the button, or above it"""
+        """Open the list flush below the button, or above it when opening up."""
         super().showPopup()
         popup = self.findChild(QtWidgets.QFrame)
         if popup is not None:
@@ -129,7 +129,7 @@ class BlocksComboBox(QtWidgets.QComboBox):
             self.setCurrentIndex(index)
 
     def select_option(self, text: str) -> bool:
-        """Select the option"""
+        """Select the option *text*, or the placeholder; False if not found."""
         if self.placeholderText() and text in ("", self.placeholderText()):
             self.setCurrentIndex(-1)
             return True

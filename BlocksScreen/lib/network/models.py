@@ -45,8 +45,7 @@ class ConnectivityState(IntEnum):
 
 
 class ConnectionPriority(IntEnum):
-    """Autoconnect priority levels for saved connections (higher = \
-    preferred)."""
+    """Autoconnect priority of saved connections; higher is preferred."""
 
     LOW = 20
     MEDIUM = 50
@@ -65,22 +64,11 @@ class PendingOperation(IntEnum):
     CONNECT = 5
     ETHERNET_ON = 6
     ETHERNET_OFF = 7
-    WIFI_STATIC_IP = 8  # VLAN with DHCP (long-running, up to 45 s)
+    WIFI_STATIC_IP = 8  # Wi-Fi static IP or DHCP change; reconnects, so long-running
 
 
 class NetworkStatus(IntEnum):
-    """State of a Wi-Fi network from the device's perspective.
-
-    Values are ordered so that higher values indicate a "more connected"
-    state.  This lets callers use comparison operators for grouping::
-
-        is_saved  <->  network.network_status >= NetworkStatus.SAVED
-        is_active <->  network.network_status == NetworkStatus.ACTIVE
-
-    ``is_open`` is **not** encoded here because it is a property of the
-    network's *security type*, not its connection state.  Use
-    ``NetworkInfo.is_open`` (derived from ``security_type``) instead.
-    """
+    """Wi-Fi network state; a higher value is more connected, so compare to group."""
 
     DISCOVERED = 0  # Seen in scan, not saved: protected security
     OPEN = 1  # Seen in scan, not saved: open (no passphrase)
@@ -128,14 +116,9 @@ def signal_to_bars(signal: int) -> int:
 
 
 class WifiIconKey(IntEnum):
-    """Lightweight icon key for the header Wi-Fi status icon.
+    """Header Wi-Fi icon key packed into one int for pyqtSignal(int).
 
-    Encodes signal bars (0-4), protection status, and special states
-    into a single integer for cheap cross-thread signalling via
-    pyqtSignal(int).
-
-    Encoding: ethernet = -1, hotspot = 10, wifi = bars * 2 + is_protected
-    Range: -1, 0..10
+    Ethernet -1, hotspot 10, Wi-Fi ``bars * 2 + is_protected`` (0-9).
     """
 
     ETHERNET = -1
@@ -174,8 +157,7 @@ class WifiIconKey(IntEnum):
 
     @property
     def is_protected(self) -> bool:
-        """Whether the network is protected.
-        Raises ValueError for ETHERNET/HOTSPOT."""
+        """Protection flag; raises ValueError for ETHERNET or HOTSPOT."""
         if self is WifiIconKey.ETHERNET or self is WifiIconKey.HOTSPOT:
             raise ValueError(f"{self.name} has no protection status")
         return bool(self.value % 2)
@@ -183,12 +165,7 @@ class WifiIconKey(IntEnum):
 
 @dataclass(frozen=True, slots=True)
 class NetworkInfo:
-    """Represents a single Wi-Fi access point discovered during a scan.
-
-    Connection state is encoded in *network_status* (a single ``int``
-    the same width as the four booleans it replaced).  Security openness
-    is derived from *security_type* via the ``is_open`` property.
-    """
+    """Wi-Fi access point seen in a scan; openness derives from *security_type*."""
 
     ssid: str = ""
     signal_strength: int = 0
@@ -283,12 +260,7 @@ class NetworkState:
 
 
 class HotspotSecurity(str, Enum):
-    """Supported hotspot security protocols.
-
-    The *value* is the internal key passed through manager -> worker;
-    the NM ``key-mgmt`` and cipher settings are resolved at profile
-    creation time in ``create_and_activate_hotspot``.
-    """
+    """Hotspot security key; the worker maps it to NM settings on profile creation."""
 
     WPA1 = "wpa1"
     WPA2_PSK = "wpa-psk"  # WPA2-PSK (CCMP): default
@@ -315,12 +287,7 @@ _HIDDEN_INDICATORS = frozenset({"unknown", "hidden", "<hidden>"})
 
 
 def is_hidden_ssid(ssid: str | None) -> bool:
-    """Return True if *ssid* is blank, whitespace, null-bytes, or a
-    well-known hidden-network placeholder.
-
-    Handles: None, "", "   ", "\\x00\\x00", "unknown", "UNKNOWN",
-    "hidden", "<hidden>", "<HIDDEN>".
-    """
+    """Return True if *ssid* is blank, null bytes or a placeholder such as "hidden"."""
     if not ssid:
         return True
     stripped = ssid.strip()

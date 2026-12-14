@@ -157,7 +157,7 @@ class TestHistoryLog:
         assert second["event"] == "rollback" and second["ok"] is False
 
     def test_history_write_failure_is_non_fatal(self, tmp_path: Path):
-        """A write error must never break an update — _history swallows OSError."""
+        """A write error must never break an update: _history swallows OSError."""
         svc = UpdateService()
         # Point at a path whose parent can't be created (a file, not a dir).
         blocker = tmp_path / "blocker"
@@ -679,7 +679,7 @@ class TestGitUpdate:
             svc = UpdateService(callback=cb)
             result = await svc.update_component("klipper")
         assert result is False
-        # rollback restart also fails (same mock) → ok=False
+        # rollback restart also fails (same mock), so ok=False
         cb.on_rollback.assert_called_once_with("klipper", False)
         cb.on_error.assert_called_once_with("klipper", "restart")
         cb.on_component_done.assert_called_once_with("klipper", False)
@@ -2565,9 +2565,8 @@ class TestProvisionMissingComponent:
     async def test_provision_with_uninstalled_unit_defers_setup(
         self, tmp_path, units_installed
     ):
-        # First clone: the hook deferred setup to install-updater, so the unit
-        # does not exist yet. Provisioning succeeds, keeps the clone, and applies
-        # the deferred install (touches the deploy flag).
+        # First clone: setup was deferred to install-updater, so the unit is missing.
+        # Provisioning succeeds, keeps the clone and touches the deploy flag.
         comp = self._comp(tmp_path, service="newcomp.service")
         cb = MagicMock()
         units_installed.return_value = True

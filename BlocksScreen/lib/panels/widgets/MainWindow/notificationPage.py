@@ -9,7 +9,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 
 class NotificationPage(QtWidgets.QWidget):
-    """Notification panel, lists moonraker/UI notifications and lets the user clear them"""
+    """Panel listing Moonraker and UI notifications, which the user can clear."""
 
     has_new_notification: ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
         bool, name="has-new-notification"
@@ -44,7 +44,7 @@ class NotificationPage(QtWidgets.QWidget):
     def show_notification_panel(
         self,
     ) -> None:
-        """Slot for displaying notification Panel"""
+        """Show the panel full size and select the newest notification."""
         if not self.parent():
             return
         _parent_size = self.parent().size()  # type: ignore
@@ -58,7 +58,7 @@ class NotificationPage(QtWidgets.QWidget):
             self._select_row(0)
 
     def delete_selected_item(self) -> None:
-        """Deletes currently selected item from the list view"""
+        """Delete the selected item from the list view."""
         if self.selected_item is not None:
             self._remove_entry(self.selected_item)
 
@@ -81,9 +81,7 @@ class NotificationPage(QtWidgets.QWidget):
             self._select_row(0)
 
     def reset_view_model(self) -> None:
-        """Clears items from ListView
-        (Resets `QAbstractListModel` by clearing entries)
-        """
+        """Clear all entries from the list model."""
         self.model.clear()
         self.entry_delegate.clear()
         self.selected_item = None
@@ -91,7 +89,7 @@ class NotificationPage(QtWidgets.QWidget):
         self.has_new_notification.emit(False)
 
     def _clear_info_box(self) -> None:
-        """Resets the info box to its empty-list default (no item selected)."""
+        """Reset the info box to its empty-list default (no item selected)."""
         self.delete_btn.setEnabled(False)
         self.type_label.setText("N/A")
         self.time_label.setText("N/A")
@@ -114,7 +112,7 @@ class NotificationPage(QtWidgets.QWidget):
             self.entry_delegate.prev_index = 0
 
     def _select_row(self, row: int) -> None:
-        """Selects *row*, clearing the previous selection and refreshing the info box."""
+        """Select *row*, clearing the previous selection and refreshing the info box."""
         index = self.model.index(row)
         if not index.isValid():
             return
@@ -133,7 +131,7 @@ class NotificationPage(QtWidgets.QWidget):
         return self.selected_item is self.model.entries[0]
 
     def _ingest_notification(self, message: str, priority: int) -> None:
-        """Adds *message* to the model, collapsing a repeat of the last entry (moonraker echo spam)."""
+        """Add *message*, merging a repeat of the last entry (Moonraker echo spam)."""
         match priority:
             case 1:
                 color, icon = "#1A8FBF", self._ICON_INFO
@@ -159,9 +157,7 @@ class NotificationPage(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(ListItem, name="on-item-clicked")
     def on_item_clicked(self, item: ListItem) -> None:
-        """Setup information for the currently clicked list item on the info box.
-        Keeps track of the list item
-        """
+        """Show the clicked item in the info box and remember it as selected."""
         self.delete_btn.setEnabled(True)
 
         match item.color:
@@ -185,14 +181,7 @@ class NotificationPage(QtWidgets.QWidget):
         priority: int = 0,
         popup: bool = False,
     ):
-        """
-        :param message: sets notification message
-        :type message: str
-        :param priority: sets notification priority from 0 to 3
-        :type priority: int
-        :param popup: sets if notification should appear as popup
-        :type popup: bool
-        """
+        """Add a notification of priority 0-3, optionally also shown as a popup."""
         self._ingest_notification(message, priority)
 
         if popup:
@@ -220,7 +209,7 @@ class NotificationPage(QtWidgets.QWidget):
         color: str = "#dfdfdf",
         right_icon: QtGui.QPixmap | None = None,
     ) -> None:
-        """Adds a new item to the list model"""
+        """Add a new item to the list model."""
         item = ListItem(
             text=message,
             left_icon=right_icon,
@@ -238,7 +227,7 @@ class NotificationPage(QtWidgets.QWidget):
         self.model.insert_item(0, item)
 
     def _setup_ui(self) -> None:
-        """Setup UI for the notification panel"""
+        """Build the notification panel UI."""
         sizePolicy = QtWidgets.QSizePolicy(
             QtWidgets.QSizePolicy.Policy.MinimumExpanding,
             QtWidgets.QSizePolicy.Policy.MinimumExpanding,
@@ -292,9 +281,7 @@ class NotificationPage(QtWidgets.QWidget):
         self.back_btn.setMinimumSize(QtCore.QSize(60, 60))
         self.back_btn.setMaximumSize(QtCore.QSize(60, 60))
         self.back_btn.setPixmap(QtGui.QPixmap(":/ui/media/btn_icons/back.svg"))
-        self.header_content_layout.addWidget(
-            self.back_btn
-        )  # alignment=QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.header_content_layout.addWidget(self.back_btn)
         self.content_layout.addLayout(self.header_content_layout, 0)
 
         self.main_content_layout = QtWidgets.QHBoxLayout()

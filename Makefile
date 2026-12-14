@@ -25,9 +25,7 @@ PY_SCOPE = $(if $(GIT_PY),$(words $(GIT_PY)) tracked files,the whole tree (not a
 PYRCC5  := /usr/bin/pyrcc5
 QRC_DIR := BlocksScreen/lib/ui/resources
 
-# ─────────────────────────────────────────────────────────────────────────────
 ##@ Help
-# ─────────────────────────────────────────────────────────────────────────────
 
 help: ## Show this help message
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} \
@@ -35,11 +33,9 @@ help: ## Show this help message
 	      /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' \
 	     $(MAKEFILE_LIST)
 
-# ─────────────────────────────────────────────────────────────────────────────
 ##@ Environment
-# ─────────────────────────────────────────────────────────────────────────────
 
-venv: ## Print venv activation command (source manually — subshells cannot export)
+venv: ## Print venv activation command (source manually; subshells cannot export)
 	@echo "Run:  source $(VENV)/bin/activate"
 
 init: ## Install production dependencies
@@ -48,17 +44,13 @@ init: ## Install production dependencies
 init-dev: ## Install dev + test dependencies (PyQt6 pin comes from requirements.txt)
 	$(PIP) install -r scripts/requirements.txt -r scripts/requirements-dev.txt
 
-# ─────────────────────────────────────────────────────────────────────────────
 ##@ Run
-# ─────────────────────────────────────────────────────────────────────────────
 
 run: ## Launch the BlocksScreen application
 	@echo "▶  Starting BlocksScreen..."
 	$(PYTHON) BlocksScreen/BlocksScreen.py
 
-# ─────────────────────────────────────────────────────────────────────────────
 ##@ Code Generation
-# ─────────────────────────────────────────────────────────────────────────────
 
 rcc: ## Compile git-modified .qrc files to PyQt6 Python modules (_rc.py)
 	@files=$$(git diff --name-only HEAD -- '$(QRC_DIR)/*.qrc' 2>/dev/null; \
@@ -79,9 +71,7 @@ rcc-all: ## Force recompile all .qrc files
 	     sed -i 's/from PyQt5 import QtCore/from PyQt6 import QtCore/' "$$out"; \
 	 done
 
-# ─────────────────────────────────────────────────────────────────────────────
 ##@ Linting & Security
-# ─────────────────────────────────────────────────────────────────────────────
 
 # Stays on the folder like CI: a file list also lints lib/ and devices/, which CI's recursive run skips (no __init__.py).
 lint: ## Run pylint
@@ -99,9 +89,7 @@ security: ## Run bandit security scan (tracked files only)
 
 check: format-check lint security test-fast docstrcov ## Full pre-push gate (mirrors CI)
 
-# ─────────────────────────────────────────────────────────────────────────────
 ##@ Tests
-# ─────────────────────────────────────────────────────────────────────────────
 
 test: ## Unit + UI tests (excludes real D-Bus integration)
 	$(PYTHON) -m pytest $(PYTEST_FLAGS) $(PYTEST_IGNORE) $(TESTS)
@@ -127,13 +115,11 @@ test-integration: ## D-Bus integration tests (requires live NetworkManager)
 test-all: ## All tests including D-Bus integration (requires NetworkManager)
 	$(NM_INTEGRATION) $(PYTHON) -m pytest $(PYTEST_FLAGS) -m "" $(TESTS)
 
-# ─────────────────────────────────────────────────────────────────────────────
 ##@ Coverage
-# ─────────────────────────────────────────────────────────────────────────────
 
 COVERAGE_FLAGS := --cov-report=term-missing --cov-report=html:htmlcov --cov-fail-under=40
 
-coverage: ## Coverage report — HTML + terminal (fail-under=40%)
+coverage: ## Coverage report: HTML + terminal (fail-under=40%)
 	$(PYTHON) -m pytest $(PYTEST_IGNORE) --cov=$(SRC) $(COVERAGE_FLAGS) $(TESTS)
 	@echo "Coverage report: htmlcov/index.html"
 
@@ -141,9 +127,7 @@ coverage-all: ## Coverage including integration tests
 	$(NM_INTEGRATION) $(PYTHON) -m pytest -m "" --cov=$(SRC) $(COVERAGE_FLAGS) $(TESTS)
 	@echo "Coverage report: htmlcov/index.html"
 
-# ─────────────────────────────────────────────────────────────────────────────
 ##@ Documentation
-# ─────────────────────────────────────────────────────────────────────────────
 
 # Console script, not -m: docstr_coverage ships no __main__ so `-m` always errors.
 docstrcov: ## Check docstring coverage (fail-under=80%, matches CI)
@@ -152,16 +136,12 @@ docstrcov: ## Check docstring coverage (fail-under=80%, matches CI)
 	    --fail-under 80 \
 	    --skip-magic --skip-init --skip-private --skip-property
 
-# ─────────────────────────────────────────────────────────────────────────────
 ##@ Contributing
-# ─────────────────────────────────────────────────────────────────────────────
 
 pr: ## Open a PR step by step: title, labels, local gates, review before push
 	@scripts/create-pr.sh
 
-# ─────────────────────────────────────────────────────────────────────────────
 ##@ Cleanup
-# ─────────────────────────────────────────────────────────────────────────────
 
 clean: ## Remove build artefacts, caches, and coverage data
 	rm -rf dist/ build/ *.egg-info src/*.egg-info site/ htmlcov/ .coverage .ruff_cache .mypy_cache

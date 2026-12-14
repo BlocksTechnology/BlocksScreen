@@ -27,7 +27,7 @@ DEFAULT_FORMAT = (
 
 
 def log_dir() -> pathlib.Path:
-    """Moonraker's logs root, so Mainsail lists our logs; the cwd's logs/ without one."""
+    """Return BS_LOG_DIR, Moonraker's logs root (Mainsail lists it), or ./logs."""
     override = os.environ.get("BS_LOG_DIR")
     if override:
         return pathlib.Path(override)
@@ -75,7 +75,7 @@ def _fsync_dir(path: pathlib.Path) -> None:
 
 
 def atomic_write(path: pathlib.Path, text: str) -> None:
-    """Replace path via fsynced tmp + rename: a power cut leaves the old or new file, never a torn one."""
+    """Atomically replace path via fsynced tmp + rename; never leaves a torn file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
@@ -96,11 +96,7 @@ def _rotate_if_large(path: pathlib.Path, limit: int) -> None:
 
 
 class StreamToLogger(TextIO):
-    """
-    Redirects a stream (stdout/stderr) to a logger.
-
-    Useful for capturing output from subprocesses, X11, or print statements.
-    """
+    """Stdout/stderr replacement that logs each written line."""
 
     def __init__(
         self,
@@ -121,7 +117,7 @@ class StreamToLogger(TextIO):
                     self._original.write(message)
                     self._original.flush()
                 except OSError:
-                    # Original stream closed or broken pipe — continue logging
+                    # Original stream closed or broken pipe; keep logging
                     self._original = None
 
             self._buffer += message
@@ -201,12 +197,7 @@ class StreamToLogger(TextIO):
 
 
 class QueueHandler(logging.Handler):
-    """
-    Logging handler that sends records to a queue.
-
-    Records are formatted before being placed on the queue,
-    then consumed by a ThreadedFileHandler worker in a background thread.
-    """
+    """Logging handler that queues pre-formatted records for ThreadedFileHandler."""
 
     def __init__(
         self,
@@ -219,10 +210,9 @@ class QueueHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         """Format and queue the log record."""
         try:
-            # Format the message
             msg = self.format(record)
 
-            # Copy record and update message
+            # Copy so other handlers keep the unformatted record
             record = copy.copy(record)
             record.msg = msg
             record.args = None  # Already formatted
@@ -234,13 +224,7 @@ class QueueHandler(logging.Handler):
 
 
 class ThreadedFileHandler(logging.handlers.TimedRotatingFileHandler):
-    """
-    File handler that writes on a background thread.
-
-    Wraps TimedRotatingFileHandler with a queue and worker thread
-    for non-blocking log writes. Automatically recreates log file
-    if deleted during runtime.
-    """
+    """Rotating file handler written by a worker thread; recreates a deleted file."""
 
     def __init__(
         self,
@@ -252,7 +236,6 @@ class ThreadedFileHandler(logging.handlers.TimedRotatingFileHandler):
     ) -> None:
         self._log_path = pathlib.Path(filename)
 
-        # Create log directory if needed
         if self._log_path.parent != pathlib.Path("."):
             self._log_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -277,20 +260,17 @@ class ThreadedFileHandler(logging.handlers.TimedRotatingFileHandler):
     def _ensure_file_exists(self) -> None:
         """Ensure log file and directory exist, recreate if deleted."""
         try:
-            # Check if directory exists
             if not self._log_path.parent.exists():
                 self._log_path.parent.mkdir(parents=True, exist_ok=True)
 
-            # Check if file was deleted (stream is open but file gone)
+            # Stream is still open but the file was deleted
             if self.stream is not None and not self._log_path.exists():
-                # Close old stream
                 try:
                     self.stream.close()
                 except OSError:
                     pass  # Stream already closed; safe to discard
                 self.stream = None
 
-            # Reopen stream if needed
             if self.stream is None:
                 self.stream = self._open()
 
@@ -311,7 +291,7 @@ class ThreadedFileHandler(logging.handlers.TimedRotatingFileHandler):
                 sys.__stderr__.write(f"[logger] Failed to write log record: {exc}\n")
 
     def _worker(self) -> None:
-        """Background worker that processes queued log records."""
+        """Process queued log records until stopped."""
         while not self._stop_event.is_set():
             try:
                 record = self._queue.get(timeout=0.5)
@@ -326,7 +306,7 @@ class ThreadedFileHandler(logging.handlers.TimedRotatingFileHandler):
 
     @property
     def queue(self) -> queue.Queue:
-        """Get the log queue for QueueHandler."""
+        """The log queue that QueueHandler writes to."""
         return self._queue
 
     def close(self) -> None:
@@ -335,15 +315,12 @@ class ThreadedFileHandler(logging.handlers.TimedRotatingFileHandler):
             super().close()
             return
 
-        # Signal worker to stop
         self._stop_event.set()
         self._queue.put_nowait(None)
 
-        # Wait for worker to finish
         self._thread.join(timeout=2.0)
         self._thread = None
 
-        # Close the file handler
         super().close()
 
 
@@ -356,8 +333,7 @@ class _ExcludeStreamLoggers(logging.Filter):
 
 
 class CrashHandler:
-    """
-    Handles unhandled exceptions and C-level crashes.
+    """Hooks for unhandled exceptions and C-level crashes.
 
     Once the window is up an exception is logged and the UI keeps running; it exits
     before that, on MemoryError, a non-daemon thread fault, or a storm. Every fault
@@ -401,20 +377,7 @@ class CrashHandler:
         include_locals: bool = True,
         exit_on_crash: bool = True,
     ) -> CrashHandler:
-        """
-        Install the crash handler.
-
-        Should be called as early as possible in the application startup.
-
-        Args:
-            crash_log_path: Path to write Python exception logs
-            fault_log_path: Path to write C-level fault logs (segfaults)
-            include_locals: Include local variables in traceback
-            exit_on_crash: Force exit after logging (for systemd restart)
-
-        Returns:
-            The CrashHandler instance
-        """
+        """Install the crash handler early in startup; later calls reuse it."""
         if cls._installed and cls._instance:
             return cls._instance
 
@@ -427,13 +390,13 @@ class CrashHandler:
 
     @classmethod
     def mark_window_up(cls) -> None:
-        """From here on a main-thread exception is logged and the UI keeps running."""
+        """Log main-thread exceptions from now on and keep the UI running."""
         if cls._instance is not None:
             cls._instance._window_up = True
 
     @classmethod
     def bless_withheld(cls) -> bool:
-        """True once this run hit enough distinct faults that it must not be marked known-good."""
+        """Return True when this run saw too many distinct faults to be known-good."""
         handler = cls._instance
         return handler is not None and len(handler._signatures) >= DEGRADED_SIGNATURES
 
@@ -441,7 +404,6 @@ class CrashHandler:
         """Install exception hooks."""
         self._fold_previous_fault()
         _rotate_if_large(self._fault_log_path, FAULT_MAX_BYTES)
-        # Setup faulthandler for C-level crashes (segfaults, etc.)
         try:
             self._fault_log_path.parent.mkdir(parents=True, exist_ok=True)
             # Append: the systemd restart right after a SEGV would otherwise wipe its trace
@@ -455,7 +417,7 @@ class CrashHandler:
                 os.fsync(self._fault_file.fileno())
             faulthandler.enable(file=self._fault_file, all_threads=True)
 
-            # Also dump traceback on SIGUSR1 (useful for debugging hangs)
+            # SIGUSR1 dumps every thread's traceback, for debugging hangs
             try:
                 import signal
 
@@ -468,14 +430,11 @@ class CrashHandler:
                 pass  # Not available on all platforms
 
         except Exception as e:
-            # Fall back to stderr
             faulthandler.enable()
             sys.stderr.write(f"Warning: Could not setup fault log file: {e}\n")
 
-        # Install Python exception hook
         sys.excepthook = self._exception_hook
 
-        # Install threading exception hook (Python 3.8+)
         if hasattr(threading, "excepthook"):
             threading.excepthook = self._threading_exception_hook
         sys.unraisablehook = self._unraisable_hook
@@ -518,7 +477,6 @@ class CrashHandler:
         """Format exception with detailed information."""
         lines: list[str] = []
 
-        # Header
         lines.append("=" * 80)
         lines.append("UNHANDLED EXCEPTION")
         lines.append("=" * 80)
@@ -528,12 +486,10 @@ class CrashHandler:
         lines.append(f"Exception Value: {exc_value}")
         lines.append("")
 
-        # Full traceback with context
         lines.append("-" * 80)
         lines.append("TRACEBACK (most recent call last):")
         lines.append("-" * 80)
 
-        # Extract frames for detailed info
         tb_frames = traceback.extract_tb(exc_tb)
 
         for i, frame in enumerate(tb_frames):
@@ -542,10 +498,8 @@ class CrashHandler:
             lines.append(f"    Line {frame.lineno} in {frame.name}()")
             lines.append(f"    Code: {frame.line}")
 
-            # Try to get local variables if enabled
             if self._include_locals and exc_tb:
                 try:
-                    # Navigate to the correct frame
                     current_tb = exc_tb
                     for _ in range(i):
                         if current_tb.tb_next:
@@ -555,7 +509,6 @@ class CrashHandler:
                     if frame_locals:
                         lines.append("    Locals:")
                         for name, value in frame_locals.items():
-                            # Skip private/dunder and limit value length
                             if name.startswith("__"):
                                 continue
                             try:
@@ -570,14 +523,12 @@ class CrashHandler:
                 except (AttributeError, TypeError):
                     lines.append("    Locals: <unavailable>")
 
-        # Standard traceback
         lines.append("")
         lines.append("-" * 80)
         lines.append("STANDARD TRACEBACK:")
         lines.append("-" * 80)
         lines.append("".join(traceback.format_exception(exc_type, exc_value, exc_tb)))
 
-        # Thread info
         lines.append("-" * 80)
         lines.append("ACTIVE THREADS:")
         lines.append("-" * 80)
@@ -593,7 +544,7 @@ class CrashHandler:
         return "\n".join(lines)
 
     def _write_crash_log(self, content: str) -> None:
-        """Write the detailed report durably: the process may exit or lose power right after."""
+        """Write the report durably; the process may exit or lose power right after."""
         try:
             atomic_write(self._crash_log_path, content)
             history_path = self._crash_log_path.with_suffix(".history.log")
@@ -604,7 +555,6 @@ class CrashHandler:
                 f.flush()
                 os.fsync(f.fileno())
         except Exception as e:
-            # Last resort: write to stderr
             _stderr(f"Failed to write crash log: {e}\n{content}\n")
 
     @staticmethod
@@ -619,7 +569,7 @@ class CrashHandler:
         return f"{exc_type.__name__}@{pathlib.Path(inner.filename).name}:{inner.lineno}"
 
     def _admit(self, sig: str, kind: str, fatal_kind: bool) -> tuple[bool, str]:
-        """Count one fault toward degraded state and, for the main thread, the storm limits."""
+        """Count a fault toward degraded state and, on the main thread, storm limits."""
         self._signatures.add(sig)
         if fatal_kind:
             return True, "fatal context"
@@ -645,7 +595,7 @@ class CrashHandler:
         ts: float | None = None,
         add: int = 1,
     ) -> None:
-        """Upsert sig into the ring: newest last, at most RING_MAX entries and RING_BYTES."""
+        """Upsert sig, newest last, keeping at most RING_MAX entries and RING_BYTES."""
         try:
             loaded = json.loads(self._ring_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -746,7 +696,7 @@ class CrashHandler:
         exc_tb: types.TracebackType | None,
         fatal_kind: bool,
     ) -> None:
-        """Run _handle, falling back to the old exit-on-crash if the hook itself breaks."""
+        """Run _handle, falling back to plain exit-on-crash if the hook breaks."""
         fatal = fatal_kind
         try:
             fatal = self._handle(kind, exc_type, exc_value, exc_tb, fatal_kind)
@@ -763,7 +713,7 @@ class CrashHandler:
         exc_value: BaseException,
         exc_tb: types.TracebackType | None,
     ) -> None:
-        """Handle uncaught main-thread exceptions, including those PyQt raises out of slots."""
+        """Handle uncaught main-thread exceptions, PyQt slot errors included."""
         if issubclass(exc_type, KeyboardInterrupt):
             self._original_excepthook(exc_type, exc_value, exc_tb)
             return
@@ -780,7 +730,7 @@ class CrashHandler:
         )
 
     def _unraisable_hook(self, unraisable: Any) -> None:
-        """Record exceptions Python cannot raise (__del__, GC callbacks); never exits."""
+        """Record unraisable exceptions (__del__, GC callbacks); never exits."""
         self._dispatch(
             "unraisable",
             unraisable.exc_type,
@@ -815,12 +765,7 @@ def _stderr(text: str) -> None:
 
 
 class LogManager:
-    """
-    Manages application logging.
-
-    Creates async file loggers with queue-based handlers.
-    Ensures proper cleanup on application exit.
-    """
+    """Application logging manager with async queue-based file loggers."""
 
     _handlers: ClassVar[dict[str, ThreadedFileHandler]] = {}
     _initialized: ClassVar[bool] = False
@@ -849,25 +794,12 @@ class LogManager:
         crash_log_path: str = CRASH_LOG_PATH,
         include_locals_in_crash: bool = True,
     ) -> None:
-        """
-        Setup root logger for entire application.
+        """Set up the root logger; call once at startup.
 
-        Call once at startup. After this, all modules can use:
-            logger = logging.getLogger(__name__)
-
-        Args:
-            filename: Log file path
-            level: Logging level for all loggers
-            fmt: Log format string
-            capture_stdout: Redirect stdout to logger
-            capture_stderr: Redirect stderr to logger
-            console_output: Also print logs to console
-            console_level: Console log level (defaults to same as level)
-            enable_crash_handler: Enable crash handler for unhandled exceptions
-            crash_log_path: Path to write crash logs
-            include_locals_in_crash: Include local variables in crash logs
+        Skips handler setup if the root logger already has handlers; console_level
+        defaults to level.
         """
-        # Install crash handler FIRST (before anything else can fail)
+        # Install the crash handler first, before anything else can fail
         if enable_crash_handler:
             cls._crash_handler = CrashHandler.install(
                 crash_log_path=crash_log_path,
@@ -882,10 +814,8 @@ class LogManager:
         if cls._original_stderr is None:
             cls._original_stderr = sys.stderr
 
-        # Get root logger
         root = logging.getLogger()
 
-        # Don't add duplicate handlers
         if root.handlers:
             logging.getLogger(__name__).warning(
                 "Root logger already has handlers; skipping LogManager.setup()"
@@ -894,29 +824,24 @@ class LogManager:
 
         root.setLevel(level)
 
-        # Create async file handler
         file_handler = ThreadedFileHandler(filename, fmt=fmt)
         cls._handlers["root"] = file_handler
 
-        # Create queue handler that feeds the file handler
         queue_handler = QueueHandler(file_handler.queue, level)
         root.addHandler(queue_handler)
 
-        # Add console handler
         if console_output:
             cls._add_console_handler(root, console_level or level, fmt)
 
-        # Suppress verbose third-party library debug logs
         for noisy in ("urllib3", "websocket", "PIL"):
             logging.getLogger(noisy).setLevel(logging.WARNING)
 
-        # Capture stdout/stderr (after console handler is set up)
+        # Redirect only after the console handler is set up
         if capture_stdout:
             cls.redirect_stdout()
         if capture_stderr:
             cls.redirect_stderr()
 
-        # Log startup
         logging.getLogger(__name__).info(
             "Logging initialized - crash logs: %s", crash_log_path
         )
@@ -931,7 +856,6 @@ class LogManager:
         console_handler.setLevel(level)
         console_handler.setFormatter(logging.Formatter(fmt))
 
-        # Filter out stderr logger to avoid double printing
         console_handler.addFilter(_ExcludeStreamLoggers())
 
         logger.addHandler(console_handler)
@@ -944,36 +868,25 @@ class LogManager:
         level: int = logging.INFO,
         fmt: str = DEFAULT_FORMAT,
     ) -> logging.Logger:
-        """
-        Get or create a named logger with its own file output.
+        """Return the named logger, creating it with its own file output on first use.
 
-        Args:
-            name: Logger name
-            filename: Log file path (defaults to LOG_DIR/{name}.log)
-            level: Logging level
-            fmt: Log format string
-
-        Returns:
-            Configured Logger instance
+        Does not propagate to root; filename defaults to LOG_DIR/{name}.log.
         """
         cls._ensure_initialized()
 
         logger = logging.getLogger(name)
 
-        # Don't add duplicate handlers
         if logger.handlers:
             return logger
 
         logger.setLevel(level)
 
-        # Create async file handler
         if filename is None:
             filename = str(LOG_DIR / f"{name}.log")
 
         file_handler = ThreadedFileHandler(filename, fmt=fmt)
         cls._handlers[name] = file_handler
 
-        # Create queue handler that feeds the file handler
         queue_handler = QueueHandler(file_handler.queue, level)
         logger.addHandler(queue_handler)
 
@@ -984,21 +897,13 @@ class LogManager:
 
     @classmethod
     def redirect_stdout(cls, logger_name: str = "stdout") -> None:
-        """
-        Redirect stdout to logger.
-
-        Captures print() statements and subprocess output.
-        """
+        """Redirect stdout to a logger, capturing print() and subprocess output."""
         logger = logging.getLogger(logger_name)
         sys.stdout = StreamToLogger(logger, logging.INFO, cls._original_stdout)
 
     @classmethod
     def redirect_stderr(cls, logger_name: str = "stderr") -> None:
-        """
-        Redirect stderr to logger.
-
-        Captures X11 errors, warnings, and subprocess errors.
-        """
+        """Redirect stderr to a logger, capturing X11 errors and warnings."""
         logger = logging.getLogger(logger_name)
         sys.stderr = StreamToLogger(logger, logging.WARNING, cls._original_stderr)
 
@@ -1013,15 +918,12 @@ class LogManager:
     @classmethod
     def shutdown(cls) -> None:
         """Close all handlers. Called automatically on exit."""
-        # Restore original streams
         cls.restore_streams()
 
-        # Close handlers
         for handler in cls._handlers.values():
             handler.close()
         cls._handlers.clear()
 
-        # Uninstall crash handler
         if cls._crash_handler:
             cls._crash_handler.uninstall()
             cls._crash_handler = None
@@ -1039,25 +941,7 @@ def setup_logging(
     crash_log_path: str = CRASH_LOG_PATH,
     include_locals_in_crash: bool = True,
 ) -> None:
-    """
-    Setup logging for entire application.
-
-    Call once at startup. After this, all modules can use:
-        import logging
-        logger = logging.getLogger(__name__)
-
-    Args:
-        filename: Log file path
-        level: Logging level
-        fmt: Log format string
-        capture_stdout: Redirect stdout (print statements) to logger
-        capture_stderr: Redirect stderr (X11 errors, warnings) to logger
-        console_output: Also print logs to console/terminal
-        console_level: Console log level (defaults to same as level)
-        enable_crash_handler: Enable crash handler for unhandled exceptions
-        crash_log_path: Path to write crash logs
-        include_locals_in_crash: Include local variables in crash logs
-    """
+    """Set up application logging; call once at startup (see LogManager.setup)."""
     LogManager.setup(
         filename=filename,
         level=level,
@@ -1078,18 +962,7 @@ def get_logger(
     level: int = logging.INFO,
     fmt: str = DEFAULT_FORMAT,
 ) -> logging.Logger:
-    """
-    Get or create a logger with its own file output.
-
-    Args:
-        name: Logger name
-        filename: Log file path (defaults to LOG_DIR/{name}.log)
-        level: Logging level
-        fmt: Log format string
-
-    Returns:
-        Configured Logger instance
-    """
+    """Return a logger with its own file output; see LogManager.get_logger."""
     return LogManager.get_logger(name, filename, level, fmt)
 
 
@@ -1099,21 +972,7 @@ def install_crash_handler(
     include_locals: bool = True,
     exit_on_crash: bool = True,
 ) -> CrashHandler:
-    """
-    Install crash handler without full logging setup.
-
-    Use this if you want crash handling before logging is configured.
-    Call at the very beginning of your main.py.
-
-    Args:
-        crash_log_path: Path to write Python exception logs
-        fault_log_path: Path to write C-level fault logs
-        include_locals: Include local variables in traceback
-        exit_on_crash: Force process exit after logging crash (for systemd restart)
-
-    Returns:
-        CrashHandler instance
-    """
+    """Install the crash handler before logging is configured; call first in main."""
     return CrashHandler.install(
         crash_log_path, fault_log_path, include_locals, exit_on_crash
     )

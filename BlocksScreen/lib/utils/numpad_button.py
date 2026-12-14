@@ -9,15 +9,15 @@ class NumpadButton(QtWidgets.QPushButton):
         self._position: str = ""
 
     def get_position(self):
-        """Get numpad button position"""
+        """Return the button position."""
         return self._position
 
     def set_position(self, value):
-        """Set position"""
+        """Set the button position."""
         self._position = str(value).lower()
 
     def paintEvent(self, e: QtGui.QPaintEvent | None):
-        """Re-implemented method, paint widget"""
+        """Paint the widget."""
         opt = QtWidgets.QStyleOptionButton()
         self.initStyleOption(opt)
 
@@ -116,7 +116,6 @@ class NumpadButton(QtWidgets.QPushButton):
         painter.setPen(QtCore.Qt.PenStyle.NoPen)
         painter.setBrush(bg_color)
 
-        # Draw Icon
         _parent_rect = self.button_ellipse.toRect()
         _icon_rect = QtCore.QRectF(
             _parent_rect.left() * 2.8,
@@ -144,7 +143,7 @@ class NumpadButton(QtWidgets.QPushButton):
             painter.setPen(QtCore.Qt.PenStyle.NoPen)
 
     def setProperty(self, name: str, value: typing.Any):
-        """Re-implemented method, set widget properties"""
+        """Set widget properties."""
         if name == "position":
             self.set_position(value)
 

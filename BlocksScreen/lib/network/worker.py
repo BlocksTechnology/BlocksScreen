@@ -63,13 +63,7 @@ _PHYSICAL_CONNECTION_TYPES: frozenset[str] = frozenset(
 
 
 class NetworkManagerWorker(QObject):
-    """Async NetworkManager worker (signal-reactive).
-
-    Owns an asyncio event loop running on a dedicated daemon thread.
-    All D-Bus operations execute as coroutines on that loop.
-
-    Primary state updates are driven by D-Bus signals, not polling.
-    """
+    """Signal-driven NetworkManager worker; D-Bus calls run on its asyncio thread."""
 
     state_changed = pyqtSignal(NetworkState, name="stateChanged")
     networks_scanned = pyqtSignal(list, name="networksScanned")
@@ -86,13 +80,7 @@ class NetworkManagerWorker(QObject):
     initialized = pyqtSignal(name="workerInitialized")
 
     def __init__(self) -> None:
-        """Initialise the worker, creating the asyncio loop and daemon thread.
-
-        Sets up all instance state (interface paths, hotspot config, signal
-        proxies, debounce handles) and immediately starts the asyncio daemon
-        thread that opens the system D-Bus and drives all NetworkManager
-        coroutines.
-        """
+        """Set up the worker state and start the asyncio thread that opens the bus."""
         super().__init__()
         self._running: bool = False
         self._stopping: bool = False
@@ -264,18 +252,13 @@ class NetworkManagerWorker(QObject):
         )
 
     def _get_wifi_iface_name(self) -> str:
-        """Return the detected Wi-Fi interface name.
-
-        ``_primary_wifi_iface`` is set atomically with ``_primary_wifi_path``
-        in ``_detect_interfaces()``.  The dict-lookup and ``"wlan0"`` branches
-        are defensive fallbacks in case the two somehow diverge.
-        """
+        """Return the detected Wi-Fi interface name, falling back to "wlan0"."""
         if self._primary_wifi_iface:
             return self._primary_wifi_iface
         for iface, path in self._iface_to_device_path.items():
             if path == self._primary_wifi_path:
                 return iface
-        return "wlan0"  # safe fallback
+        return "wlan0"
 
     def _active_conn(self, path: str) -> dbus_nm.ActiveConnection:
         """Return a fresh ActiveConnection D-Bus proxy for the given path."""
@@ -300,11 +283,9 @@ class NetworkManagerWorker(QObject):
         return dbus_nm.IPv4Config(bus=self._system_bus, ip4_path=path)
 
     def _ensure_signal_proxies(self) -> None:
-        """Create or recreate persistent proxies for D-Bus signal listening.
+        """Create the persistent proxies that keep the D-Bus signal iterators alive.
 
-        These proxies are NOT used for property reads (to avoid the
-        sdbus_async caching bug).  They exist solely so the ``async for``
-        signal iterators stay alive.  Must be called on the asyncio thread.
+        Never read properties through them (sdbus_async caching bug); asyncio thread only.
         """
         if self._signal_nm is None:
             self._signal_nm = dbus_nm.NetworkManager(bus=self._system_bus)
@@ -348,15 +329,9 @@ class NetworkManagerWorker(QObject):
         return self._hotspot_config.password
 
     async def _async_initialize(self) -> None:
-        """Bootstrap the worker on the asyncio thread.
+        """Bootstrap on the asyncio thread; emit ``initialized`` even on failure.
 
-        Detects network interfaces, activates any saved VLANs if ethernet is
-        present, triggers an initial Wi-Fi scan, and starts all D-Bus signal
-        listeners.  Emits ``initialized`` when done (even on failure, so the
-        manager can unblock its caller).
-
-        Wired autoconnect is deliberately not re-armed here: NM's latch is what
-        persists the user's "ethernet off" choice across reboots.
+        Wired autoconnect is left alone: NM's latch persists the user's "ethernet off".
         """
         try:
             if not self._system_bus:
@@ -396,13 +371,7 @@ class NetworkManagerWorker(QObject):
             self.initialized.emit()
 
     async def _detect_interfaces(self) -> None:
-        """Enumerate NM devices and record the primary Wi-Fi and Ethernet paths.
-
-        Iterates all NetworkManager devices, maps interface names to D-Bus
-        object paths, and stores the first WIFI and ETHERNET device found as
-        the primary interfaces used for all subsequent operations.  Emits
-        ``error_occurred`` once if no interfaces at all are found.
-        """
+        """Record the first Wi-Fi and ethernet devices as primary; report none once."""
         try:
             devices = await self._nm().get_devices()
             # NM reuses object paths across restarts; a stale entry gives a wrong IP.
@@ -467,10 +436,9 @@ class NetworkManagerWorker(QObject):
             logger.warning("Wired profile autoconnect (%s) failed: %s", enabled, exc)
 
     async def _ensure_wired_autoconnect(self) -> None:
-        """Re-arm wired autoconnect on both the device and the saved profiles.
+        """Re-arm wired autoconnect on the device and saved profiles; never raises.
 
-        Called only when the user asks for ethernet, so autoconnect staying off
-        keeps meaning "user turned it off".  Best-effort: never propagates.
+        Only a user request calls this, so autoconnect off still means the user chose it.
         """
         if not self._primary_wired_path:
             return
@@ -484,11 +452,7 @@ class NetworkManagerWorker(QObject):
             logger.warning("Wired autoconnect re-arm failed (non-fatal): %s", exc)
 
     async def _start_signal_listeners(self) -> None:
-        """Create persistent proxies and spawn all D-Bus signal listeners.
-
-        Each listener runs in its own Task and automatically restarts
-        after transient errors (with a back-off delay).
-        """
+        """Create the signal proxies and start every listener, each with back-off."""
         self._ensure_signal_proxies()
 
         listeners = [
@@ -549,11 +513,9 @@ class NetworkManagerWorker(QObject):
             delay = min(delay * 2, _LISTENER_RESTART_MAX_DELAY)
 
     async def _primary_paths_alive(self) -> bool:
-        """False when a cached device path is unset, gone, or now points at another device.
+        """Return False if a cached device path is unset, gone or reassigned.
 
-        Probes a type-specific property: NM reuses object paths across restarts,
-        so the generic Device interface survives even when the path has been
-        reassigned to a different device.
+        Probes a type-specific property: NM reuses object paths across restarts.
         """
         if not self._primary_wifi_path and not self._primary_wired_path:
             return False
@@ -580,11 +542,7 @@ class NetworkManagerWorker(QObject):
             logger.debug("paths_alive: %s %s stale (dup): %s", kind, path, exc)
 
     async def _recover_signal_sources(self) -> None:
-        """Re-detect interfaces when a path is missing or went stale across an NM restart.
-
-        Every listener task races here after an NM restart; the generation
-        counter collapses that into a single re-detect.
-        """
+        """Re-detect interfaces after a stale path; a generation counter dedupes it."""
         if not await self._primary_paths_alive():
             gen = self._rediscover_gen
             async with self._rediscover_lock:
@@ -633,11 +591,7 @@ class NetworkManagerWorker(QObject):
             self._schedule_debounced_scan()
 
     async def _listen_ap_added(self) -> None:
-        """React to new access points appearing in scan results.
-
-        Triggers a debounced scan rebuild (not a full rescan: NM has
-        already updated its internal AP list).
-        """
+        """Debounce a scan rebuild for a new AP; NM already has it, so no rescan."""
         if not self._signal_wifi:
             return
         logger.debug("AP Added listener started on %s", self._primary_wifi_path)
@@ -657,11 +611,7 @@ class NetworkManagerWorker(QObject):
             self._schedule_debounced_scan()
 
     async def _listen_wired_state_changed(self) -> None:
-        """React to wired device state transitions (cable plug/unplug).
-
-        The ``state_changed`` signal on the Device interface emits
-        ``(new_state, old_state, reason)`` with signature ``'uuu'``.
-        """
+        """React to wired device state changes (cable plug or unplug)."""
         if not self._signal_wired:
             return
         logger.debug("Wired state listener started on %s", self._primary_wired_path)
@@ -677,12 +627,7 @@ class NetworkManagerWorker(QObject):
             self._schedule_debounced_state_rebuild()
 
     async def _listen_wifi_state_changed(self) -> None:
-        """React to Wi-Fi device state transitions.
-
-        Detects enabled/disabled, connecting, disconnected transitions
-        instantly: complements the NM global ``state_changed`` signal
-        which may not fire for all device-level transitions.
-        """
+        """React to Wi-Fi device state changes that NM's global signal may miss."""
         if not self._signal_wifi:
             return
         logger.debug("Wi-Fi state listener started on %s", self._primary_wifi_path)
@@ -735,12 +680,7 @@ class NetworkManagerWorker(QObject):
             )
 
     def _schedule_debounced_state_rebuild(self) -> None:
-        """Schedule a state rebuild after a short debounce window.
-
-        Multiple rapid D-Bus signals (e.g. during a roam or reconnect)
-        coalesce into a single ``_build_current_state`` call, saving
-        ~12-15 D-Bus round-trips per coalesced burst.
-        """
+        """Coalesce a burst of D-Bus signals into one state rebuild after a debounce."""
         if self._state_debounce_handle:
             self._state_debounce_handle.cancel()
         self._state_debounce_handle = self._asyncio_loop.call_later(
@@ -759,12 +699,7 @@ class NetworkManagerWorker(QObject):
             )
 
     def _schedule_debounced_scan(self) -> None:
-        """Schedule a scan-results rebuild after a debounce window.
-
-        AP Added/Removed signals can fire in rapid bursts when
-        entering/leaving a dense area.  Coalescing prevents NxN AP
-        property reads.
-        """
+        """Coalesce AP added/removed bursts into one scan rebuild after a debounce."""
         if self._scan_debounce_handle:
             self._scan_debounce_handle.cancel()
         self._scan_debounce_handle = self._asyncio_loop.call_later(
@@ -783,11 +718,7 @@ class NetworkManagerWorker(QObject):
             )
 
     async def _async_fallback_poll(self) -> None:
-        """Lightweight fallback for missed signals.
-
-        Called at a long interval (default 60 s) by the manager.
-        Rebuilds state, connectivity, and saved networks.
-        """
+        """Rebuild state, connectivity and saved networks in case a signal was lost."""
         if not self._running:
             return
         await self._async_get_current_state()
@@ -795,15 +726,7 @@ class NetworkManagerWorker(QObject):
         await self._async_load_saved_networks()
 
     async def _ensure_dbus_connection(self) -> bool:
-        """Verify the D-Bus connection is healthy, reconnecting if needed.
-
-        Performs a lightweight ``version`` property read as a health check.
-        Consecutive failures increment ``_consecutive_dbus_errors``; once the
-        threshold is reached, opens a new system bus, re-detects interfaces,
-        rebuilds signal proxies, and restarts all listener tasks.  Returns
-        ``True`` if the bus is usable (either always-healthy or successfully
-        reconnected), ``False`` otherwise.
-        """
+        """Return True if the bus is usable; reconnect after repeated failed checks."""
         if not self._running:
             return False
         try:
@@ -867,12 +790,7 @@ class NetworkManagerWorker(QObject):
             return False
 
     async def _has_ethernet_carrier(self) -> bool:
-        """Return True if the primary wired device has a physical link (state >= 30).
-
-        State 30 is DISCONNECTED in NM's device state enum, which still implies
-        a cable is present.  This is a weaker check than ``_is_ethernet_connected``
-        and is used to populate ``NetworkState.ethernet_carrier`` for UI feedback.
-        """
+        """Return True if the wired device has a cable (state >= 30), even idle."""
         if not self._primary_wired_path:
             return False
         try:
@@ -964,11 +882,7 @@ class NetworkManagerWorker(QObject):
 
     @staticmethod
     def _get_ip_os_fallback(iface: str) -> str:
-        """Return the IPv4 address for *iface* via a raw ioctl SIOCGIFADDR call.
-
-        Fallback for when the NM IPv4Config path returns nothing, which is
-        common immediately after DHCP on slower hardware.
-        """
+        """Return *iface*'s IPv4 via SIOCGIFADDR; NM may lack it right after DHCP."""
         if not iface:
             return ""
         _SIOCGIFADDR = 0x8915
@@ -1240,11 +1154,7 @@ class NetworkManagerWorker(QObject):
         return False
 
     async def _async_scan_networks(self) -> None:
-        """Request an NM rescan, parse visible APs, and emit networks_scanned.
-
-        Retries once after re-detecting interfaces so a stale Wi-Fi path cannot
-        leave the network page permanently empty.
-        """
+        """Rescan, parse APs, emit networks_scanned; retry once after re-detecting."""
         try:
             await self._scan_networks_once()
         except Exception as exc:
@@ -1356,11 +1266,7 @@ class NetworkManagerWorker(QObject):
             return 0
 
     async def _build_signal_map(self) -> dict[str, int]:
-        """Return a mapping of lowercase SSID to best-seen signal strength (0-100).
-
-        Retries once after re-detecting interfaces so a stale Wi-Fi path cannot
-        leave every saved network stuck showing no signal.
-        """
+        """Map lowercase SSID to best signal (0-100); retry once after re-detecting."""
         if not self._primary_wifi_path:
             return {}
         try:
@@ -1631,12 +1537,9 @@ class NetworkManagerWorker(QObject):
     async def _add_network_impl(
         self, ssid: str, password: str, priority: int
     ) -> ConnectionResult:
-        """Scan for the SSID, build a connection profile, add it to NM, and activate it.
+        """Scan for *ssid*, then add and activate a profile for it.
 
-        Any pre-existing profile for the same SSID is backed up before being
-        replaced, and restored if the new credentials fail to activate.
-        Returns a failed ConnectionResult if the SSID is not visible, the
-        security type is unsupported, or the 20-second activation wait times out.
+        An existing profile for the SSID is backed up and restored if activation fails.
         """
         logger.info("add_network: ssid='%s' priority=%d", ssid, priority)
         if not self._primary_wifi_path or not self._system_bus:
@@ -1784,11 +1687,7 @@ class NetworkManagerWorker(QObject):
     async def _wait_for_connection(
         self, ssid: str, timeout: float = _WIFI_CONNECT_TIMEOUT
     ) -> bool:
-        """Poll until *ssid* is active and has an IP, or until *timeout* expires.
-
-        Starts with a 1.5 s initial delay to let NM begin the association.
-        Gives up early once the Wi-Fi device reports FAILED, as nmcli does.
-        """
+        """Poll until *ssid* has an IP, *timeout* expires or the device FAILs."""
         loop = asyncio.get_running_loop()
         started = loop.time()
         deadline = started + timeout
@@ -2120,10 +2019,7 @@ class NetworkManagerWorker(QObject):
             await self._set_wired_profiles_autoconnect(False)
 
     async def _async_connect_ethernet(self) -> None:
-        """Activate the wired device and restore saved VLANs.
-
-        Mechanism only: the one-link-at-a-time policy lives in the UI toggles.
-        """
+        """Activate the wired device and saved VLANs; the UI owns the link policy."""
         if not self._primary_wired_path:
             self.error_occurred.emit("connect_ethernet", "No wired device found")
             return
@@ -2153,10 +2049,7 @@ class NetworkManagerWorker(QObject):
         dns1: str,
         dns2: str,
     ) -> None:
-        """Create and activate a VLAN connection with a static IP on the primary wired interface.
-
-        Emits connection_result and state_changed when done.
-        """
+        """Create and activate a static-IP VLAN on the wired interface."""
         if not self._primary_wired_path:
             self.error_occurred.emit("create_vlan", "No wired device")
             return
@@ -2402,12 +2295,7 @@ class NetworkManagerWorker(QObject):
             logger.debug("Error activating saved VLANs: %s", exc)
 
     async def _reconnect_wifi_profile(self, ssid: str) -> None:
-        """Disconnect, then re-activate the saved Wi-Fi profile for *ssid*.
-
-        Waits up to 10 s for an IP address before returning.  Used after
-        updating a connection's static IP or DHCP settings so the new
-        configuration is applied immediately.
-        """
+        """Reconnect *ssid*'s saved profile to apply new IP settings; wait 10 s."""
         logger.debug(
             "Reconnecting Wi-Fi profile '%s' to apply new settings",
             ssid,
@@ -2576,10 +2464,7 @@ class NetworkManagerWorker(QObject):
             self.error_occurred.emit("wifi_dhcp", str(exc))
 
     def _load_hotspot_config(self) -> None:
-        """Populate _hotspot_config from the config file.
-
-        Writes defaults if missing.
-        """
+        """Load _hotspot_config from the config file, writing defaults if missing."""
         try:
             cfg = get_configparser()
             if not cfg.has_section("hotspot"):
@@ -2619,11 +2504,7 @@ class NetworkManagerWorker(QObject):
         password: str,
         security: str = "wpa-psk",
     ) -> None:
-        """Create a new WPA2-PSK AP-mode profile and activate it as a hotspot.
-
-        Removes all stale AP-mode and same-name profiles before adding the new
-        one.  Disconnects ethernet if active so the Wi-Fi radio is available.
-        """
+        """Replace stale AP-mode profiles with a new WPA2-PSK hotspot; activate it."""
         try:
             config_ssid = ssid or "PrinterHotspot"
             config_pwd = password or "123456789"
@@ -2832,11 +2713,7 @@ class NetworkManagerWorker(QObject):
         conn_settings: dbus_nm.NetworkConnectionSettings,
         props: dict,
     ) -> None:
-        """Fetch Wi-Fi secrets from NM and merge them into *props* in place.
-
-        Required before calling update() so that the PSK is re-included;
-        NM redacts secrets from get_settings() responses.
-        """
+        """Merge NM's Wi-Fi secrets into *props*; get_settings() redacts them."""
         try:
             secrets = await conn_settings.get_secrets("802-11-wireless-security")
             sec_key = "802-11-wireless-security"
@@ -2915,11 +2792,7 @@ class NetworkManagerWorker(QObject):
         priority: int,
         ap_props: dict[str, object],
     ) -> dict[str, object] | None:
-        """Build NM connection property dict for *ssid* from its AP capability flags.
-
-        Returns None if the security type is unsupported (e.g. WPA-EAP).
-        Handles OPEN, WPA-PSK, WPA2-PSK, and WPA3-SAE (including SAE-transition).
-        """
+        """Build NM properties for *ssid* from its AP flags; None if unsupported."""
         flags = int(ap_props.get("flags", 0))
         wpa_flags = int(ap_props.get("wpa_flags", 0))
         rsn_flags = int(ap_props.get("rsn_flags", 0))
@@ -3008,13 +2881,7 @@ class NetworkManagerWorker(QObject):
         )
 
     async def _delete_all_ap_mode_connections(self) -> int:
-        """Delete all saved Wi-Fi connections in AP mode.
-
-        Called before creating a new hotspot to remove stale profiles from
-        previous hotspot sessions, regardless of their SSID.  Without this,
-        old AP-mode profiles accumulate in NetworkManager and NM may
-        auto-activate them on the next boot.
-        """
+        """Delete every saved AP-mode profile, or NM may auto-activate one at boot."""
 
         def is_ap_profile(s: dict) -> bool:
             """True when the settings dict describes a Wi-Fi profile in AP mode."""

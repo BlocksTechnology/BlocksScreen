@@ -641,33 +641,22 @@ class TestShutdown:
         assert not worker._thread.is_alive()
 
 
-class TestReplayBusy:
-    def test_replays_true_only(self, worker, qtbot):
-        received: list[bool] = []
-        worker.busy_changed.connect(received.append)
-        worker.replay_busy()
-        assert received == []
-        worker._last_busy = True
-        worker.replay_busy()
-        assert received == [True]
+class TestStart:
+    def test_constructor_waits_for_start(self, qtbot):
+        from BlocksScreen.lib.updater_worker import UpdaterWorker
 
-    def test_replays_provisioning_before_busy(self, worker, qtbot):
-        order: list[str] = []
-        worker.provisioning_changed.connect(lambda v: order.append(f"prov={v}"))
-        worker.busy_changed.connect(lambda v: order.append(f"busy={v}"))
-        worker._last_busy = worker._last_provisioning = True
-        worker.replay_busy()
-        assert order == ["prov=True", "busy=True"]
+        with patch("BlocksScreen.lib.updater_worker.threading.Thread") as thread_cls:
+            w = UpdaterWorker()
+            thread_cls.return_value.ident = None
+            thread_cls.return_value.start.assert_not_called()
+            w.start()
+            thread_cls.return_value.ident = 1
+            w.start()
+        thread_cls.return_value.start.assert_called_once()
+        w._loop.close()
 
-    def test_replays_recovery_before_busy(self, worker, qtbot):
-        order: list[str] = []
-        worker.recover_started.connect(lambda n: order.append(f"recover={n}"))
-        worker.busy_changed.connect(lambda v: order.append(f"busy={v}"))
-        worker._last_busy = True
-        worker._last_recovering = "BlocksScreen"
-        worker.replay_busy()
-        assert order == ["recover=BlocksScreen", "busy=True"]
 
+class TestRecovering:
     @pytest.mark.asyncio
     async def test_old_daemon_without_get_recovering_reports_none(self, worker):
         import sdbus
@@ -689,14 +678,6 @@ class TestReplayBusy:
 
 
 class TestCommitted:
-    def test_replays_committed_before_busy(self, worker):
-        order: list[str] = []
-        worker.committed_changed.connect(lambda v: order.append(f"commit={v}"))
-        worker.busy_changed.connect(lambda v: order.append(f"busy={v}"))
-        worker._last_busy = worker._last_committed = True
-        worker.replay_busy()
-        assert order == ["commit=True", "busy=True"]
-
     @pytest.mark.asyncio
     async def test_old_daemon_without_method_is_not_committed(self, worker):
         import sdbus

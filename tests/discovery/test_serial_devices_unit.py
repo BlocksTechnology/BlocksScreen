@@ -126,7 +126,7 @@ class TestScanViaDaemon:
         ],
     )
     def test_filters(self, daemon, sock_path, method, expected):
-        # Unknown (BEACON) must not count as unflashed - legacy semantics.
+        # Unknown (BEACON) must not count as unflashed.
         daemon(
             [
                 _hello(),
@@ -284,6 +284,8 @@ class TestSysfsUsbIds:
         )
         assert amu.matches(dev)
         stock = sd.Device(
-            symlink_name="usb-Klipper_AMU_stock-if00", vendor_id=0x1D50, product_id=0x614E
+            symlink_name="usb-Klipper_AMU_stock-if00",
+            vendor_id=0x1D50,
+            product_id=0x614E,
         )
         assert not amu.matches(stock)  # stock Klipper ID: ID mismatch is final

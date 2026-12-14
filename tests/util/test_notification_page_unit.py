@@ -9,10 +9,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PyQt6 import QtWidgets
 
-# tests/panels/conftest.py and tests/network/conftest.py stub sys.modules
-# entries under "lib.*" with fakes (no teardown) when collected in the same
-# xdist worker; evict notificationPage's whole dependency closure first so
-# we load the real BlocksScreen/lib modules instead of another file's stubs.
+# Other conftests leave lib.* stubs in the same xdist worker; evict notificationPage's
+# dependency closure so the real BlocksScreen/lib modules load.
 for _stale_key in (
     "lib",
     "lib.panels",

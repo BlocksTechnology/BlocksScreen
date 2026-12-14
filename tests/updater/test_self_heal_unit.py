@@ -1079,9 +1079,10 @@ class TestCorruptionHardening:
         asyncio.run(run_test())
 
     def test_run_recovery_rung_survives_corrupt_state_with_failed_write(self, tmp_path):
-        """Compound fault (updater_stress.py): a corrupt non-dict entry plus a failed
-        counter-write leaves the re-read state corrupt, so the rung must guard before
-        .get on it instead of crashing with AttributeError."""
+        """A corrupt entry plus a failed counter-write must not crash the rung.
+
+        The re-read state stays corrupt, so the rung must guard before calling .get.
+        """
 
         async def run_test():
             svc = UpdateService()
@@ -1094,8 +1095,7 @@ class TestCorruptionHardening:
         asyncio.run(run_test())
 
     def test_reconcile_locked_survives_corrupt_state_and_failed_repair(self, tmp_path):
-        """Boot heal (updater_stress.py): a corrupt non-dict entry plus an unreadable
-        HEAD and a failed git_repair must not crash _reconcile_locked."""
+        """A corrupt entry, unreadable HEAD and failed git_repair must not crash it."""
 
         async def run_test():
             svc = UpdateService()

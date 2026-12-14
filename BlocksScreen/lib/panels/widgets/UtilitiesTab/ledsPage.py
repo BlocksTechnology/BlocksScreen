@@ -12,7 +12,7 @@ Color = tuple[float, float, float, float]
 
 
 def led_gcode(name: str, color: Color) -> str:
-    """SET_LED for every channel; SYNC=0 skips the move queue so the toolhead stays idle."""
+    """Return SET_LED for all channels; SYNC=0 bypasses the move queue."""
     red, green, blue, white = color
     return (
         f"SET_LED LED={name} RED={red:.6f} GREEN={green:.6f} BLUE={blue:.6f} "
@@ -49,14 +49,14 @@ class LedState:
             self.on_color = self.color
 
     def scaled(self, percent: int) -> Color:
-        """The ON colour rescaled so its strongest channel is ``percent``."""
+        """Return the ON colour rescaled so its strongest channel is ``percent``."""
         factor = percent / 100 / max(self.on_color)
         red, green, blue, white = (c * factor for c in self.on_color)
         return red, green, blue, white
 
 
 class LedsPage(QtWidgets.QStackedWidget):
-    """Leds page of the utilities tab."""
+    """LEDs page of the utilities tab."""
 
     _LED_TYPES: frozenset[str] = frozenset(
         {"led", "neopixel", "dotstar", "pca9533", "pca9632"}
@@ -102,20 +102,13 @@ class LedsPage(QtWidgets.QStackedWidget):
             self.setCurrentIndex(self.indexOf(self.main_page))
 
     def update_led_values(self) -> None:
-        """Update led state and color values"""
+        """Send the current LED's ON colour at the slider brightness."""
         if (led_state := self.leds.get(str(self.current_led))) is None:
             return
         self._send(led_state.scaled(self.leds_w_slider.value()))
 
     def on_object_list(self, config_file) -> bool:
-        """Rebuild the LED buttons from the printer's object list.
-
-        Args:
-            config_file: Printer object names, e.g. ``"neopixel status"``.
-
-        Returns:
-            Always True.
-        """
+        """Rebuild the LED buttons from the printer object list; always return True."""
         layout = self.leds_content_layout
         cg = config_file
 
@@ -152,10 +145,7 @@ class LedsPage(QtWidgets.QStackedWidget):
     def on_object_updated(self, obj_type: str, name: str, values: dict) -> None:
         """Track the colour Klipper reports for each LED.
 
-        Args:
-            obj_type: Printer object type, e.g. ``"led"``.
-            name: The LED's config name.
-            values: Changed status fields; ``color_data`` holds one RGBW tuple per LED.
+        ``color_data`` holds one RGBW tuple per LED.
         """
         if obj_type not in self._LED_TYPES:
             return
@@ -173,11 +163,7 @@ class LedsPage(QtWidgets.QStackedWidget):
         self._sync_state_buttons(led_state.is_on)
 
     def handle_led_button(self, name: str):
-        """Open the brightness/on-off page for one LED.
-
-        Args:
-            name: The LED's config name.
-        """
+        """Open the brightness and on/off page for LED *name*."""
         self.current_led = name
         led_state = self.leds.get(name)
         if not led_state:
@@ -187,15 +173,14 @@ class LedsPage(QtWidgets.QStackedWidget):
         self.setCurrentIndex(self.indexOf(self.leds_slider_page))
 
     def set_led_state(self, state: bool) -> None:
-        """Turn the current led on at its last colour, or off"""
+        """Turn the current LED on at its last colour, or off."""
         led_state = self.leds.get(str(self.current_led))
         if not led_state or led_state.is_on == state:
             return
         self._send(led_state.on_color if state else (0.0, 0.0, 0.0, 0.0))
 
     def _sync_state_buttons(self, state: bool) -> None:
-        # Whichever button matches the state the led is already in has nothing
-        # left to do, so it is the one that greys out.
+        # Grey out the button matching the LED's current state; it has nothing to do.
         self.leds_on_btn.setEnabled(not state)
         self.leds_off_btn.setEnabled(state)
 
@@ -286,8 +271,6 @@ class LedsPage(QtWidgets.QStackedWidget):
 
         self.addWidget(self.main_page)
 
-        # --- LED slider page -------------------------------------------------
-
         self.leds_slider_page = QtWidgets.QWidget()
         self.leds_slider_page.setObjectName("leds_slider_page")
 
@@ -371,8 +354,7 @@ class LedsPage(QtWidgets.QStackedWidget):
         self.verticalLayout_12.addLayout(self.leds_slider_content_layout)
         self.verticalLayout_12.addSpacing(20)
 
-        # The on/off pair that replaced the toggle. Only one of them is ever
-        # enabled -- see _sync_state_buttons.
+        # Only one of the on/off pair is ever enabled; see _sync_state_buttons.
         self.leds_buttons_layout = QtWidgets.QHBoxLayout()
         self.leds_buttons_layout.setObjectName("leds_buttons_layout")
         self.leds_buttons_layout.setContentsMargins(0, 0, 0, 0)

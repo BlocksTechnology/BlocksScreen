@@ -45,7 +45,7 @@ def _re(pattern: str) -> Callable[[str], bool]:
 
 
 RULES: tuple[MessageRule, ...] = (
-    # ── CPU throttle ───────────────────────────────────────────────────────────
+    # CPU throttle
     MessageRule(
         source=MessageSource.CPU_THROTTLE,
         matcher=_sub("under-voltage"),
@@ -74,7 +74,7 @@ RULES: tuple[MessageRule, ...] = (
         hint="Check board cooling",
         severity=Severity.WARNING,
     ),
-    # ── Gcode errors — Beacon probe ────────────────────────────────────────────
+    # Gcode errors: Beacon probe
     MessageRule(
         source=MessageSource.GCODE_ERROR,
         matcher=_sub("sensor not in valid range"),
@@ -125,14 +125,14 @@ RULES: tuple[MessageRule, ...] = (
         display="Beacon Scan Height Invalid",
         severity=Severity.ERROR,
     ),
-    # ── Gcode errors — BLTouch probe ──────────────────────────────────────────
+    # Gcode errors: BLTouch probe
     MessageRule(
         source=MessageSource.GCODE_ERROR,
         matcher=_sub("failed to verify sensor state"),
         display="BLTouch Verify Failed",
         severity=Severity.ERROR,
     ),
-    # ── Gcode errors — Eddy probe ─────────────────────────────────────────────
+    # Gcode errors: Eddy probe
     MessageRule(
         source=MessageSource.GCODE_ERROR,
         matcher=_sub("must calibrate probe_eddy_current"),
@@ -209,7 +209,7 @@ RULES: tuple[MessageRule, ...] = (
         hint="Recalibrate the probe",
         severity=Severity.ERROR,
     ),
-    # ── Gcode errors — probe calibration ─────────────────────────────────────
+    # Gcode errors: probe calibration
     MessageRule(
         source=MessageSource.GCODE_ERROR,
         matcher=_sub("manual probe failed"),
@@ -235,7 +235,7 @@ RULES: tuple[MessageRule, ...] = (
         hint="Clean the probe tip and retry",
         severity=Severity.WARNING,
     ),
-    # ── Gcode errors — Happy Hare MMU ──────────────────────────────────────────
+    # Gcode errors: Happy Hare MMU
     MessageRule(
         source=MessageSource.GCODE_ERROR,
         matcher=_sub("mmu not enabled"),
@@ -337,7 +337,7 @@ RULES: tuple[MessageRule, ...] = (
         hint="Check the spool and the feed into the MMU",
         severity=Severity.ERROR,
     ),
-    # ── Gcode errors — heater / temperature ───────────────────────────────────
+    # Gcode errors: heater and temperature
     MessageRule(
         source=MessageSource.GCODE_ERROR,
         matcher=_sub("adc out of range"),
@@ -375,7 +375,7 @@ RULES: tuple[MessageRule, ...] = (
         display="Heater Decoupled",
         severity=Severity.ERROR,
     ),
-    # ── Gcode errors — MCU / timing ────────────────────────────────────────────
+    # Gcode errors: MCU and timing
     MessageRule(
         source=MessageSource.GCODE_ERROR,
         matcher=_sub("lost communication with mcu"),
@@ -416,7 +416,7 @@ RULES: tuple[MessageRule, ...] = (
         display="Stepper Driver Error",
         severity=Severity.ERROR,
     ),
-    # ── Gcode errors — homing ──────────────────────────────────────────────────
+    # Gcode errors: homing
     MessageRule(
         source=MessageSource.GCODE_ERROR,
         matcher=_sub("timeout during homing"),
@@ -445,7 +445,7 @@ RULES: tuple[MessageRule, ...] = (
         hint="Check for obstructions",
         severity=Severity.ERROR,
     ),
-    # ── Gcode errors — bed leveling ───────────────────────────────────────────
+    # Gcode errors: bed leveling
     MessageRule(
         source=MessageSource.GCODE_ERROR,
         matcher=_re(r"must.*z_tilt_adjust"),
@@ -465,7 +465,7 @@ RULES: tuple[MessageRule, ...] = (
         display="Leveling Failed",
         severity=Severity.ERROR,
     ),
-    # ── Gcode errors — resonance tester ──────────────────────────────────────
+    # Gcode errors: resonance tester
     MessageRule(
         source=MessageSource.GCODE_ERROR,
         matcher=_sub("no accelerometers specified"),
@@ -515,7 +515,7 @@ RULES: tuple[MessageRule, ...] = (
         hint="Check sensor connection",
         severity=Severity.ERROR,
     ),
-    # ── Gcode errors — general ─────────────────────────────────────────────────
+    # Gcode errors: general
     # PRINT_START/SDCARD_PRINT_FILE tails only: RESUME also says "Machine is unloaded".
     MessageRule(
         source=MessageSource.GCODE_ERROR,
@@ -614,7 +614,7 @@ RULES: tuple[MessageRule, ...] = (
         hint="Reduce the LED chain length",
         severity=Severity.ERROR,
     ),
-    # ── Gcode errors — Kalico / Danger Klipper ───────────────────────────────
+    # Gcode errors: Kalico and Danger Klipper
     MessageRule(
         source=MessageSource.GCODE_ERROR,
         matcher=_sub("error on unused option"),
@@ -622,7 +622,7 @@ RULES: tuple[MessageRule, ...] = (
         hint="Remove unknown settings from printer.cfg",
         severity=Severity.WARNING,
     ),
-    # ── Gcode echo ─────────────────────────────────────────────────────────────
+    # Gcode echo
     MessageRule(
         source=MessageSource.GCODE_ECHO,
         matcher=_sub("filament_switch_sensor"),
@@ -650,7 +650,7 @@ RULES: tuple[MessageRule, ...] = (
         hint="Save config then restart",
         severity=Severity.INFO,
     ),
-    # ── Moonraker errors ───────────────────────────────────────────────────────
+    # Moonraker errors
     MessageRule(
         source=MessageSource.MOONRAKER_ERROR,
         matcher=_re(r"mcu\b.*shutdown"),
@@ -682,7 +682,7 @@ RULES: tuple[MessageRule, ...] = (
         display="Stepper Driver Offline",
         severity=Severity.ERROR,
     ),
-    # ── Klippy state ───────────────────────────────────────────────────────────
+    # Klippy state
     MessageRule(
         source=MessageSource.KLIPPY_STATE,
         matcher=_sub("shutdown"),
@@ -705,7 +705,7 @@ RULES: tuple[MessageRule, ...] = (
 )
 
 IGNORED_RULE = MessageRule(
-    source=MessageSource.GCODE_ECHO,  # placeholder, wont mater
+    source=MessageSource.GCODE_ECHO,  # Unused: the matcher never matches
     matcher=lambda _: False,
     display="",
     severity=Severity.IGNORE,
@@ -716,7 +716,6 @@ _IGNORED: tuple[re.Pattern, ...] = (
     re.compile(r"Alert: Automatically heating extruder to gatemap temp", re.I),
     # Happy Hare Spoolman calls made before Moonraker loads mmu_server.
     re.compile(r"Remote method 'spoolman_\w+' not registered", re.I),
-    # add more patterns as needed,
 )
 
 _INDEX: dict[MessageSource, tuple[MessageRule, ...]] = {

@@ -1,19 +1,8 @@
-"""Device-aware configuration manager.
+"""ConfigManager plus device templates: printer.cfg follows the devices plugged in.
 
-`DeviceConfigManager` is `ConfigManager` (configurator.py, left unchanged)
-plus device templates (device_profiles.py):
-
-- At startup it syncs ~/printer_data/config from the config repo as before,
-  then applies the templates of the devices plugged in right now. So
-  printer.cfg always equals the repo's version plus what the connected
-  devices require - an AMU unplugged since the last boot is reverted too.
-- While running, `apply_devices()` applies templates for devices reported by
-  the discovery daemon (see device_watcher.py).
-
-Profiles marked `confirm: true` (the AMU) are only applied once the user has
-accepted them (`accept()`, persisted in `DeviceConsent`). Until then boot
-leaves printer.cfg alone for them and `pending_confirmation()` reports them,
-so the UI can ask.
+At boot it syncs from the config repo, then applies templates for connected devices,
+so an AMU unplugged since the last boot is reverted. apply_devices() handles hotplug.
+confirm: true profiles (the AMU) apply only once accepted, persisted in DeviceConsent.
 """
 
 from __future__ import annotations
@@ -37,9 +26,7 @@ from .device_profiles import (
 _logger = logging.getLogger(__name__)
 
 PRINTER_CFG = "printer.cfg"
-# The boot scan runs before the UI exists. A healthy daemon answers in
-# milliseconds; this bounds how long a hung one can delay startup before the
-# legacy /dev/serial/by-id scan is used instead.
+# Bounds a hung daemon at boot, before the UI exists; then the by-id scan is used.
 BOOT_SCAN_TIMEOUT = 1.0
 
 CONSENT_PATH = pathlib.Path.home() / ".config" / "blockscreen" / "device_consent.json"
@@ -62,11 +49,11 @@ class DeviceConsent:
             _logger.error("Ignoring unreadable device consent file %s: %s", path, e)
 
     def is_accepted(self, name: str) -> bool:
-        """Whether the user accepted the profile called name"""
+        """Return True if the user accepted the profile *name*."""
         return name in self._accepted
 
     def accept(self, names: Iterable[str]) -> None:
-        """Remember names as accepted (saved immediately)"""
+        """Remember *names* as accepted, saving at once."""
         new = set(names) - self._accepted
         if not new:
             return
@@ -99,8 +86,8 @@ class DeviceConfigManager(ConfigManager):
         self._consent = consent if consent is not None else DeviceConsent()
         self._devices: list[Device] = []
         self._merging: str | None = None
-        # Set by sync(): printer.cfg changed, variables.cfg was repaired or a local cfg
-        # was replaced during this boot's sync, so a Klipper that loaded them must restart.
+        # Set by sync(): printer.cfg, variables.cfg or a local cfg changed this boot,
+        # so a Klipper that loaded them must restart.
         self.boot_changed = False
         _logger.info(
             "Device profiles: %s", ", ".join(p.name for p in self._profiles) or "none"
@@ -109,7 +96,7 @@ class DeviceConfigManager(ConfigManager):
 
     @property
     def printer_cfg(self) -> pathlib.Path:
-        """The machine's printer.cfg"""
+        """The machine's printer.cfg."""
         return self.config_dir / PRINTER_CFG
 
     def _allowed_profiles(self) -> list[DeviceProfile]:
@@ -121,11 +108,9 @@ class DeviceConfigManager(ConfigManager):
 
     @staticmethod
     def scan_devices() -> list[Device]:
-        """Serial devices plugged in now: the daemon's view plus /dev/serial/by-id.
+        """Serial devices plugged in now, from the daemon and /dev/serial/by-id.
 
-        Both are consulted because the daemon can answer before it has
-        enumerated a board udev already linked (early boot), and a device
-        missing here gets its config stripped from printer.cfg.
+        The daemon may answer before enumerating a board; a missing device loses its config.
         """
         devices: list[Device] = []
         try:
@@ -149,7 +134,7 @@ class DeviceConfigManager(ConfigManager):
             return None
 
     def sync(self) -> None:
-        """Sync the machine configuration with the repo, then apply device templates"""
+        """Sync the machine configuration with the repo, then apply device templates."""
         before = self._read_printer_cfg()
         self._devices = self.scan_devices()
         _logger.info(
@@ -169,7 +154,7 @@ class DeviceConfigManager(ConfigManager):
             self.boot_changed = True
 
     def merge_cfg(self, src_file, target_file, marker="") -> bool:
-        """ConfigManager.merge_cfg, remembering which file is being merged"""
+        """ConfigManager.merge_cfg, remembering which file is being merged."""
         self._merging = pathlib.Path(target_file).name
         try:
             return super().merge_cfg(src_file, target_file, marker)
@@ -177,11 +162,7 @@ class DeviceConfigManager(ConfigManager):
             self._merging = None
 
     def _fix_beacon_serial(self, config_text: str) -> str:
-        # Hook ConfigManager.merge_cfg calls on every merged file before
-        # writing it. Applying the templates here (printer.cfg only) means
-        # a boot with an AMU plugged in writes printer.cfg once, instead of
-        # writing the repo layout and then the AMU layout. Beacon is one of
-        # the templates, so the old beacon lookup isn't needed.
+        # Templates apply during the printer.cfg merge: an AMU boot writes it once.
         if self._merging != PRINTER_CFG:
             return config_text
         text, _ = apply_device_profiles(
@@ -190,11 +171,11 @@ class DeviceConfigManager(ConfigManager):
         return text
 
     def matching_profiles(self, device: Device) -> list[str]:
-        """Names of the profiles that recognise device (for logging)"""
+        """Names of the profiles that recognize *device*, for logging."""
         return [p.name for p in self._profiles if p.matches(device)]
 
     def pending_confirmation(self, devices: Sequence[Device]) -> list[str]:
-        """Matched profiles waiting for the user's OK that would change printer.cfg"""
+        """Matched profiles awaiting the user's OK before changing printer.cfg."""
         waiting = [
             p
             for p in self._profiles
@@ -226,11 +207,7 @@ class DeviceConfigManager(ConfigManager):
         self._consent.accept(names)
 
     def apply_devices(self, devices: Sequence[Device]) -> list[str]:
-        """Apply the allowed templates matching devices to printer.cfg.
-
-        Returns the names of the profiles that changed the file (empty when
-        nothing had to change or printer.cfg couldn't be read/written).
-        """
+        """Apply allowed templates; return the profiles that changed printer.cfg."""
         profiles = self._allowed_profiles()
         if not devices or not profiles:
             return []

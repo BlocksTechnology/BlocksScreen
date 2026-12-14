@@ -1,21 +1,9 @@
 """Hotplug side of the device templates.
 
-`DeviceConfigWatcher` listens to the discovery daemon through
-`DeviceDiscoveryClient` and, when a serial device matching a template shows
-up, has `DeviceConfigManager` update printer.cfg. It then emits
-`config_changed` with the profile names so the UI can restart Klipper - the
-new config only takes effect after one.
-
-Templates that need the user's OK (`confirm: true`, the AMU) are not
-applied straight away: `confirmation_required` asks the UI first, and the
-change is only written when the UI calls `accept()`. `decline()` leaves
-printer.cfg alone until that device is plugged in again.
-
-When the daemon isn't reachable (not installed, not started yet, crashed),
-/dev/serial/by-id is polled instead so hotplug still works.
-
-Unplugging is only logged: the next boot's sync reverts what the device
-added, which avoids rewriting printer.cfg over a USB glitch mid-print.
+DeviceConfigWatcher applies matching templates as the discovery daemon reports devices
+and emits config_changed so the UI can restart Klipper. confirm: true templates wait
+for accept(); decline() holds until replug. Without the daemon, /dev/serial/by-id is
+polled. Unplugging is only logged: the next boot's sync reverts it.
 """
 
 from __future__ import annotations
@@ -44,9 +32,8 @@ class DeviceConfigWatcher(QtCore.QObject):
         list, name="device-config-confirmation-required"
     )
 
-    # Events inside this window are applied together: a burst of udev
-    # activity, or a daemon misbehaving and flooding events, costs one
-    # printer.cfg read/write instead of one per message on the GUI thread.
+    # Events in this window apply together: a udev burst or a flooding daemon costs
+    # one printer.cfg read/write instead of one per message on the GUI thread.
     COALESCE_MS = 300
     # /dev/serial/by-id poll interval while the daemon is unreachable.
     POLL_MS = 2000
@@ -62,8 +49,7 @@ class DeviceConfigWatcher(QtCore.QObject):
         self._pending: dict[str, Device] = {}
         # Serial devices plugged in right now, by by-id name.
         self._present: dict[str, Device] = {}
-        # Profiles the UI is asking about, and the ones the user declined
-        # (asked again only once their device is unplugged and replugged).
+        # Profiles the UI asks about; declined ones wait for their device's replug.
         self._asking: set[str] = set()
         self._declined: set[str] = set()
         self._flush_timer = QtCore.QTimer(self)
@@ -74,9 +60,7 @@ class DeviceConfigWatcher(QtCore.QObject):
         self._poll_timer.setInterval(self.POLL_MS)
         self._poll_timer.timeout.connect(self._poll)
         self._client = client if client is not None else DeviceDiscoveryClient()
-        # The client emits from its reader thread; these queue onto the
-        # thread this watcher lives in (the GUI thread), so file writes and
-        # the UI prompt happen there.
+        # Queued: the client emits from its reader thread; writes and prompts run here.
         self._client.device_added.connect(self._on_device_added)
         self._client.device_removed.connect(self._on_device_removed)
         self._client.snapshot_ready.connect(self._on_snapshot)
@@ -93,9 +77,7 @@ class DeviceConfigWatcher(QtCore.QObject):
         self._poll_timer.stop()
         self._client.stop()
 
-    # Slots never raise: an exception escaping a Qt slot reaches CrashHandler,
-    # which exits BlocksScreen. A broken daemon or template must cost at most
-    # a log line, never the screen.
+    # Slots never raise: an exception reaching CrashHandler exits BlocksScreen.
 
     @QtCore.pyqtSlot(dict)
     def _on_device_added(self, device: dict) -> None:
@@ -103,8 +85,7 @@ class DeviceConfigWatcher(QtCore.QObject):
 
     @QtCore.pyqtSlot(list)
     def _on_snapshot(self, devices: list) -> None:
-        # Normally a no-op (boot sync already applied the same devices), but
-        # covers devices plugged in during startup or while the daemon restarted.
+        # Covers devices plugged in during startup or a daemon restart.
         self._present.clear()
         self._queue(devices)
         self._forget_declined()
@@ -165,11 +146,7 @@ class DeviceConfigWatcher(QtCore.QObject):
             self._flush_timer.start()
 
     def _log_device(self, dev: Device) -> None:
-        """Log a newly seen serial device and whether a profile recognises it.
-
-        The one place that says why a board did or didn't trigger anything:
-        its USB ID (from the daemon or sysfs) and the profiles that match.
-        """
+        """Log a newly seen serial device, its USB ID and the profiles it matches."""
         try:
             matches = self._manager.matching_profiles(dev)
         except Exception:  # pylint: disable=broad-except

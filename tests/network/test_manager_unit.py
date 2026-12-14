@@ -1,14 +1,7 @@
 """Unit tests for BlocksScreen.lib.network.manager.NetworkManager.
 
-The worker and its asyncio thread are mocked — these tests verify the
-manager's caching, signal forwarding, lifecycle, scan/poll deferred-init,
-and public API without any D-Bus interaction.
-
-Architecture (current):
-  The manager owns a ``NetworkManagerWorker`` which runs all D-Bus
-  coroutines on a dedicated asyncio thread.  Public methods call
-  ``_schedule(coro)`` which dispatches via ``run_coroutine_threadsafe``.
-  The worker emits pyqtSignals that the manager forwards to the UI.
+The worker and its asyncio thread are mocked, so these tests cover caching,
+signal forwarding, lifecycle and the public API without D-Bus.
 """
 
 import asyncio

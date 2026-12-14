@@ -1,10 +1,8 @@
-"""Regression tests for BasicFilamentPanel widget lifetime.
+"""BasicFilamentPanel widget lifetime tests.
 
-Guards the double-free where a single QSpacerItem was shared between the
-filament_control_page and load_page layouts: destroying the panel (e.g. the
-AMU swap in FilamentTab) made both layouts delete the same item -> SIGBUS.
-This crash class only shows on widget *destruction*, which ordinary tests never
-exercise, so these tests force it.
+Guards a QSpacerItem shared by two layouts: destroying the panel (e.g. the AMU
+swap in FilamentTab) deleted it twice and crashed with SIGBUS. Ordinary tests
+never destroy widgets, so these force it.
 """
 
 import importlib.util
@@ -157,7 +155,7 @@ def test_color_swatch_accepts_names(panel):
     assert panel._lbl_clr.text() == ""
 
 
-# A fresh save_variables file has no filament_type; that used to raise AttributeError.
+# A fresh save_variables file has no filament_type; it must not raise.
 @pytest.mark.parametrize(
     ("variables", "expected"),
     [

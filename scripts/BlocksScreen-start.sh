@@ -49,15 +49,12 @@ if [ "$_BS_XORG_UNIT" -eq 0 ]; then
     fi
 fi
 
-# Heavy / network-dependent bootstrap is deferred to a background job (below)
-# so the UI starts immediately with whatever is already on disk.
-# On Pi 5 vc4 modesetting, hardware cursor planes ignore -nocursor.
-# SWcursor routes cursor through X11 software path so -nocursor and
-# xsetroot can actually suppress it.
+# Pi 5 vc4 hardware cursor planes ignore -nocursor; the software cursor lets
+# -nocursor and xsetroot hide it.
 _XORG_KIOSK="/etc/X11/xorg.conf.d/99-bs-kiosk.conf"
 if [ ! -f "$_XORG_KIOSK" ]; then
     sudo mkdir -p "/etc/X11/xorg.conf.d" 2>/dev/null || true
-    # Atomic write: a truncated Xorg snippet breaks config parse and the [ ! -f ] guard never rewrites it.
+    # Atomic write: the [ ! -f ] guard would never rewrite a truncated snippet.
     printf '%s\n' \
         'Section "Device"' \
         '    Identifier "modesetting"' \
@@ -67,11 +64,8 @@ if [ ! -f "$_XORG_KIOSK" ]; then
         | sudo tee "${_XORG_KIOSK}.new" >/dev/null 2>/dev/null || true
     sudo mv -Tf "${_XORG_KIOSK}.new" "$_XORG_KIOSK" 2>/dev/null || true
 fi
-# Force X.Org to use the native fb0 resolution.
-# On Pi 5, EDID can fail so xrandr --auto finds no preferred mode and
-# X.Org stays at a lower resolution; KMS then upscales, making the
-# splash logo appear zoomed.  Writing a Screen section with the fb0
-# resolution makes X.Org select the correct mode at startup.
+# Pin X.Org to the fb0 mode: on Pi 5 a failed EDID read leaves a lower mode
+# that KMS upscales, zooming the splash.
 _FB_SIZE=$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null || true)
 _FB_W=${_FB_SIZE%,*}
 _FB_H=${_FB_SIZE#*,}
@@ -90,9 +84,8 @@ git -C "$BS_PATH" config core.hooksPath scripts 2>/dev/null || true
 bs_ensure_install_state "$BS_PATH" "$BSENV" BlocksScreen-start
 bs_ensure_usb_max_current /boot/firmware/config.txt BlocksScreen-start || true
 
-# Serialize the boot git surgery below with the updater daemon/CLI (their flock):
-# the daemon's boot reconcile can heal this same repo concurrently. Proceed after
-# 20s rather than hold up the UI; the fd is closed before exec'ing the UI.
+# Share the updater flock for the git repair below, since the daemon can heal
+# this repo too; give up after 20 s rather than delay the UI.
 _BS_LOCK_DIR="/run/blockscreen"
 if ! mkdir -p "$_BS_LOCK_DIR" 2>/dev/null; then
     # Same fallback as updater/locking.py, which also creates it.
@@ -110,11 +103,8 @@ rm -f "$BS_PATH/.git/index.lock"
 # Delete zero-byte loose refs (interrupted write): one broken ref aborts every fetch --prune
 find "$BS_PATH/.git/refs" -type f -empty -delete 2>/dev/null || true
 
-# Recover from corrupt loose objects (empty files written by an interrupted git fetch/reset).
-# This is the boot-time counterpart of updater.executor.git_repair (which heals the
-# other components from the daemon); keep the two prune+fetch flows in sync.
-# git cat-file -e HEAD fails when the commit object is missing/empty; symbolic-ref still works
-# because .git/HEAD is a plain-text ref file, not a commit object.
+# Heal empty loose objects left by an interrupted fetch/reset; keep in sync with
+# updater.executor.git_repair. symbolic-ref reads .git/HEAD even when cat-file fails.
 _bs_branch=$(git -C "$BS_PATH" symbolic-ref --short HEAD 2>/dev/null || echo "")
 if ! git -C "$BS_PATH" cat-file -e HEAD 2>/dev/null; then
     echo "BlocksScreen: corrupt git objects detected - pruning empty objects and re-fetching"
@@ -125,12 +115,9 @@ if ! git -C "$BS_PATH" cat-file -e HEAD 2>/dev/null; then
     fi
 fi
 
-# -- Crash-loop auto-rollback (last_good_commit only - see migration note) --
-# A bad update can pass compileall yet crash at runtime. The app records
-# last_good_commit + zeroes boot_attempts ~5s after a stable start. Here we
-# count each boot; after N failures with HEAD != last_good, revert to it.
-# No prev_hash fallback: it could revert across the dev->update-manager
-# migration boundary and leave a half-swapped service topology.
+# -- Crash-loop auto-rollback --
+# After N boots without a stable start, reset to last_good_commit. No prev_hash
+# fallback: it could revert past the update-manager migration.
 _BOOT_DIR="$_BSENV_HOME/.cache/blockscreen"
 _MAX_BOOT_ATTEMPTS=3
 # Full disk: skip resets and bytecode writes, accepting a UI loop if the commit is also bad.
@@ -156,7 +143,7 @@ if [ "$_disk_low" -eq 1 ]; then
     :
 elif [ "$_attempts" -ge "$_MAX_BOOT_ATTEMPTS" ] \
    && bs_selfheal_engaged "$_BOOT_DIR/updater_state.json" "$BSENV/bin/python3.11"; then
-    # One rollback authority at a time: reverting here would undo the daemon's rung (it resets HEAD on purpose).
+    # One rollback authority at a time: the updater self-heal resets HEAD on purpose.
     echo "BlocksScreen: crash loop ($_attempts boots) - updater self-heal owns recovery, not rolling back"
     printf '0\n' > "$_BOOT_DIR/boot_attempts" 2>/dev/null || true
 elif [ "$_attempts" -ge "$_MAX_BOOT_ATTEMPTS" ] && [ -n "$_last_good" ] \
@@ -177,8 +164,7 @@ elif [ "$_attempts" -ge "$_MAX_BOOT_ATTEMPTS" ] && [ -n "$_last_good" ] \
 fi
 # -------------------------------------------------------------------------
 
-# If any source file fails to compile the working tree is corrupt (partial file write).
-# Hard-reset to HEAD to restore all tracked files to the last known-good commit.
+# A compile failure means a partially written tree; reset it to HEAD.
 if [ "$_disk_low" -eq 0 ] && ! "$BSENV/bin/python3.11" -m compileall -q \
       "$BS_PATH/BlocksScreen" "$BS_PATH/updater" 2>/dev/null; then
     echo "BlocksScreen: source check failed - running git reset --hard HEAD to recover"
@@ -188,12 +174,8 @@ fi
 # Release the updater lock now: the exec'd UI must never inherit (and hold) it.
 exec 9>&- 2>/dev/null || true
 
-# -- Deferred bootstrap (background) ------------------------------------------
-# Heavy / network-dependent setup (apt packages, pip requirements, updater
-# install, splash-holder unit, splash precompute) runs detached in a transient
-# unit so it survives BlocksScreen restarts and never delays the UI. It is
-# idempotent and flock-guarded; whatever cannot finish now (offline) is retried
-# next boot or completed by the next update.
+# Heavy setup (apt, pip, updater, splash) runs in a transient unit: it survives UI
+# restarts, never delays the UI, and is idempotent; offline work retries next boot.
 if ! systemctl is-active --quiet bs-bootstrap.service 2>/dev/null; then
     sudo systemd-run --unit=bs-bootstrap --collect \
         /bin/bash "$SCRIPT_PATH/bs-bootstrap.sh" >/dev/null 2>&1 \
@@ -220,7 +202,7 @@ if [[ "${BS_BACKEND:-X}" =~ ^[wW]$ ]]; then
     exec /usr/bin/cage -ds $_XCLIENT
 else
     echo "Running BlocksScreen on X (DISPLAY=:0)"
-    # Wait for X.Org socket - up to 15 s on first boot, instant on Qt restart
+    # Wait up to 15 s for the X.Org socket on first boot; instant on a Qt restart.
     for _i in $(seq 1 30); do
         [ -S /tmp/.X11-unix/X0 ] && break
         sleep 0.5

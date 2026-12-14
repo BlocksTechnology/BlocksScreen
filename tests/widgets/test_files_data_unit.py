@@ -404,3 +404,20 @@ class TestUsbMetadataRouting:
             files.handle_filelist_changed({"action": "create_file", "item": item})
         meta_loader.request.assert_called_once_with("USB-X/a.gcode")
         assert files._usb_meta_base["USB-X/a.gcode"]["size"] == 5
+
+
+class TestGcodesDir:
+    @pytest.mark.parametrize(
+        ("configured", "expected"),
+        [
+            (None, "~/printer_data/gcodes"),
+            ("", "~/printer_data/gcodes"),
+            ("~/g", "~/g"),
+        ],
+    )
+    def test_configured_dir_expanded_with_default(
+        self, qtbot, qapp, configured, expected
+    ) -> None:
+        f = Files(None, MagicMock(), gcodes_dir=configured)
+        qapp.removeEventFilter(f)
+        assert f.gcode_path == Path(expected).expanduser()

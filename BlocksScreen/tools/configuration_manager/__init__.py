@@ -1,4 +1,4 @@
-"""Configuration manager package contains tools that automatically configure a Blocks machine."""
+"""Tools that configure a Blocks machine automatically."""
 
 from .configurator import ConfigManager
 from .device_configurator import DeviceConfigManager

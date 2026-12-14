@@ -739,7 +739,7 @@ class TestObjectRouting:
 
 
 class TestLoadCellUpdate:
-    # RF50-Klipper has no [load_cell]; the old handler also read the wrong key.
+    # RF50-Klipper has no [load_cell].
     def test_load_cell_updates_are_ignored(self, manager, qtbot) -> None:
         manager.update_mmu_state(_FULL_STATUS)
         with qtbot.assertNotEmitted(manager.mmu_state_changed):
@@ -1003,7 +1003,7 @@ class TestMMUServerMissing:
         warnings = self._run(manager, qtbot, release)
         assert warnings == [_MMU_SERVER_MISSING_MSG]
 
-    # T4c: the grace started at UI launch must not run out mid-update.
+    # The grace started at UI launch must not run out mid-update.
     def test_hold_rearms_full_grace(self, manager, qtbot) -> None:
         manager.on_server_components(["spoolman"])
         manager.update_mmu_state(_status())

@@ -41,19 +41,19 @@ class ListItem:
 
 
 class EntryListModel(QtCore.QAbstractListModel):
-    """List model Subclassed QAbstractListModel"""
+    """List model of ``ListItem`` entries."""
 
     EnableRole = QtCore.Qt.ItemDataRole.UserRole + 1
     NotificateRole = QtCore.Qt.ItemDataRole.UserRole + 2
     ExpandRole = QtCore.Qt.ItemDataRole.UserRole + 3
 
     def __init__(self, entries=None) -> None:
-        """Initialise the model with an optional pre-populated list of ``ListItem``s."""
+        """Initialize the model, optionally with a list of ``ListItem`` entries."""
         super().__init__()
         self.entries: list[ListItem] = entries or []
 
     def rowCount(self, parent=QtCore.QModelIndex()) -> int:
-        """Gets model row count"""
+        """Return the row count."""
         return len(self.entries)
 
     def refresh_last_if_duplicate(self, text: str, color: str) -> bool:
@@ -69,13 +69,13 @@ class EntryListModel(QtCore.QAbstractListModel):
         return True
 
     def clear(self) -> None:
-        """Clear model rows"""
+        """Clear all rows."""
         self.beginResetModel()
         self.entries.clear()
         self.endResetModel()
 
     def add_item(self, item: ListItem) -> None:
-        """Adds one row item to the model"""
+        """Append *item* as a new row."""
         row = len(self.entries)
         self.beginInsertRows(QtCore.QModelIndex(), row, row)
         self.entries.append(item)
@@ -209,7 +209,7 @@ class EntryListModel(QtCore.QAbstractListModel):
         return True
 
     def flags(self, index) -> QtCore.Qt.ItemFlag:
-        """Models item flags, re-implemented method"""
+        """Return the item flags; a not_clickable item gets none."""
         item = self.entries[index.row()]
         flags = QtCore.Qt.ItemFlag.ItemIsEnabled | QtCore.Qt.ItemFlag.ItemIsSelectable
         if item.not_clickable:
@@ -219,7 +219,7 @@ class EntryListModel(QtCore.QAbstractListModel):
         return flags
 
     def setData(self, index: QtCore.QModelIndex, value: typing.Any, role: int) -> bool:
-        """Set data for items, re-implemented method"""
+        """Set item data."""
         if not index.isValid():
             return False
         if role == EntryListModel.EnableRole:
@@ -247,7 +247,7 @@ class EntryListModel(QtCore.QAbstractListModel):
         return False
 
     def data(self, index: QtCore.QModelIndex, role: int) -> typing.Any:
-        """Gets item data, re-implemented method"""
+        """Return the item data for *role*."""
         if not index.isValid():
             return None
         item: ListItem = self.entries[index.row()]
@@ -263,14 +263,14 @@ class EntryListModel(QtCore.QAbstractListModel):
 
 
 class EntryDelegate(QtWidgets.QStyledItemDelegate):
-    """Renders each item in the view model, provides user interaction to the items"""
+    """Paint list items and turn taps into selections."""
 
     item_selected: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
         ListItem, name="item-selected"
     )
 
     def __init__(self) -> None:
-        """Initialise the delegate with a scaled-pixmap cache and default item height."""
+        """Initialize the delegate with a scaled-pixmap cache and row height."""
         super().__init__()
         self.prev_index: int = 0
         self._press_pos: QtCore.QPointF | None = None
@@ -343,7 +343,7 @@ class EntryDelegate(QtWidgets.QStyledItemDelegate):
         return arrow
 
     def clear(self) -> None:
-        """Clears delegate indexing"""
+        """Reset the previous selection index."""
         self.prev_index = 0
 
     def sizeHint(
@@ -422,7 +422,7 @@ class EntryDelegate(QtWidgets.QStyledItemDelegate):
         option: QtWidgets.QStyleOptionViewItem,
         index: QtCore.QModelIndex,
     ):
-        """Renders each item"""
+        """Paint one item."""
         painter.save()
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -541,7 +541,7 @@ class EntryDelegate(QtWidgets.QStyledItemDelegate):
         option: QtWidgets.QStyleOptionViewItem,
         index: QtCore.QModelIndex,
     ):
-        """Capture view model events"""
+        """Handle press and release events on items."""
         item = index.data(QtCore.Qt.ItemDataRole.UserRole)
         press = event.type() == QtCore.QEvent.Type.MouseButtonPress
         release = event.type() == QtCore.QEvent.Type.MouseButtonRelease
