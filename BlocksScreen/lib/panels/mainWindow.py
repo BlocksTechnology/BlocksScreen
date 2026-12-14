@@ -1001,10 +1001,14 @@ class MainWindow(QtWidgets.QMainWindow):
     def _track_print_state(self, field: str, value: str) -> None:
         """Track ``print_stats.state`` as the source of truth for job activity."""
         if field == "state":
+            job_started = value == "printing" and not self._is_job_active()
             self._print_state = value
             self._print_state_known = True
             if value == "printing":
                 self._reprint_hold.stop()
+            if job_started and not self._update_in_progress:
+                # Page jumps leave the update page up (#470); a new job must not hide under it.
+                self.update_page.hide()
             if not self._is_job_active():
                 self._try_device_config_restart()
                 self._prompt_device_confirmation()

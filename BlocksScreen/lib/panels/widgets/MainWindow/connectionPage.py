@@ -367,6 +367,7 @@ class ConnectionPage(QtWidgets.QFrame):
             self.restart_klipper_clicked.emit()
             self._restart_10s_timer.start()
             self._restart_30s_timer.start()
+            self._restart_cap_timer.start()
             return
         if self._restart_in_progress():
             return

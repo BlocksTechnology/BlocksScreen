@@ -110,3 +110,24 @@ def test_close_during_delay_cancels_restart(qapp, usb_controller):
     assert not mgr._restart_timer.isActive()
     mgr._restart_monitor()
     assert mgr.udisks.starts == 1
+
+
+def test_quick_failures_back_off_to_cap(qapp, qtbot, usb_controller):
+    parent = QtCore.QObject()
+    mgr = usb_controller.USBManager(parent, gcodes_dir=None)
+    seen = []
+    for _ in range(7):
+        mgr.udisks.finished.emit()
+        seen.append(mgr._restart_timer.interval())
+        _run_restart(mgr, qtbot)
+    assert seen == [2000, 4000, 8000, 16000, 32000, 60000, 60000]
+
+
+def test_long_run_resets_backoff(qapp, qtbot, usb_controller):
+    parent = QtCore.QObject()
+    mgr = usb_controller.USBManager(parent, gcodes_dir=None)
+    mgr.udisks.finished.emit()
+    _run_restart(mgr, qtbot)
+    mgr._run_clock = MagicMock(**{"elapsed.return_value": 60_000})
+    mgr.udisks.finished.emit()
+    assert mgr._restart_timer.interval() == usb_controller.USBManager._RESTART_DELAY_MS

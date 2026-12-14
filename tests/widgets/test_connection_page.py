@@ -492,9 +492,11 @@ class TestKlippyStateRegressions:
         page = feed.page
         page._on_restart_clicked()
         page._restart_10s_timer.stop()  # the 10 s hint already fired
+        page._restart_cap_timer.stop()  # stands in for 30 s of the cap spent
         with qtbot.waitSignal(page.restart_klipper_clicked):
             page._on_restart_30s_elapsed()
         assert page.manual_restart_pending
+        assert page._restart_cap_timer.isActive()  # Klipper phase gets the full cap
         assert page._restart_10s_timer.isActive()
         assert page._restart_30s_timer.isActive()
         with qtbot.assertNotEmitted(page.restart_klipper_clicked):

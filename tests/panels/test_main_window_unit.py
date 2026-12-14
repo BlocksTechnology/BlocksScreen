@@ -212,6 +212,7 @@ def _make_device_window(**state) -> SimpleNamespace:
         device_config_declined=MagicMock(),
         _show_device_confirmation=MagicMock(),
         cancelpage=MagicMock(),
+        update_page=MagicMock(),
         conn_window=SimpleNamespace(manual_restart_pending=False),
         klippy_status=SimpleNamespace(state="ready"),
         width=lambda: 800,
@@ -397,6 +398,15 @@ class TestDeviceRestartAfterJob:
         win._reprint_hold.isActive.return_value = False
         win._try_device_config_restart()  # hold timeout
         win.ws.api.restart_service.assert_called_once_with("klipper")
+
+    @pytest.mark.parametrize(
+        "before, updating, hides",
+        [("standby", False, True), ("paused", False, False), ("standby", True, False)],
+    )
+    def test_new_job_closes_update_page(self, before, updating, hides) -> None:
+        win = _make_device_window(_print_state=before, _update_in_progress=updating)
+        win._track_print_state("state", "printing")
+        assert win.update_page.hide.called is hides
 
     def test_job_not_seen_running_restarts_at_once(self) -> None:
         # UI started on a finished job: jobStatusPage opens no screen.
