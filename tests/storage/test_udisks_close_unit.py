@@ -131,12 +131,13 @@ class _Sdbus:
     class SdBusBaseError(Exception):
         pass
 
-    def __init__(self, fail: bool = False) -> None:
-        self.fail, self.opened = fail, []
+    def __init__(self) -> None:
+        self.fail: Exception | None = None
+        self.opened: list[_Bus] = []
 
     def sd_bus_open_system(self) -> _Bus:
-        if self.fail:
-            raise self.SdBusBaseError("no system bus")
+        if self.fail is not None:
+            raise self.fail
         self.opened.append(_Bus())
         return self.opened[-1]
 
@@ -177,13 +178,20 @@ def test_each_run_opens_a_fresh_bus_and_closes_it(fake_sdbus) -> None:
     assert mon.system_bus is None
 
 
-def test_bus_open_failure_stays_inside_run(fake_sdbus, caplog) -> None:
-    fake_sdbus.fail = True
+@pytest.mark.parametrize(
+    ("error", "logged"),
+    [
+        (_Sdbus.SdBusBaseError("no system bus"), "could not open the system bus"),
+        (TypeError("bad proxy argument"), "UDisks2 monitor failed"),
+    ],
+)
+def test_bus_open_failure_stays_inside_run(fake_sdbus, caplog, error, logged) -> None:
+    fake_sdbus.fail = error
     mon = _Run(None)
     mon._run()
     assert mon.buses_seen == []
     assert mon._active is False
-    assert "could not open the system bus" in caplog.text
+    assert logged in caplog.text
 
 
 def test_close_before_the_loop_runs_still_stops_the_run() -> None:

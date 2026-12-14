@@ -170,6 +170,9 @@ class UDisksDBusAsync(QtCore.QThread):
                 logging.debug("UDisks2 monitor stopped during shutdown: %s", err)
             else:
                 logging.warning("UDisks2 monitor unexpected RuntimeError: %s", err)
+        except Exception:
+            # Escaping QThread.run() aborts the app; USBManager restarts the run.
+            logging.exception("UDisks2 monitor failed")
         finally:
             self._drain_loop()
             self._release_devices()
