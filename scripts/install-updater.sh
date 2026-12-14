@@ -354,12 +354,12 @@ _setup_device_discovery() {
     # Called in an `||` context, where set -e is off: every step checks itself.
     if [[ "$(cat "$_DD_REPO/.install-mode" 2>/dev/null)" == "prebuilt" ]]; then
         _apt_installed curl ca-certificates libusb-1.0-0 libudev1 ||
-            sudo apt-get install -y --no-install-recommends \
+            sudo apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends \
                 curl ca-certificates libusb-1.0-0 libudev1 || return 1
     else
         _apt_installed build-essential cmake pkg-config \
             libusb-1.0-0-dev libudev-dev nlohmann-json3-dev ||
-            sudo apt-get install -y --no-install-recommends \
+            sudo apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends \
                 build-essential cmake pkg-config \
                 libusb-1.0-0-dev libudev-dev nlohmann-json3-dev || return 1
     fi
