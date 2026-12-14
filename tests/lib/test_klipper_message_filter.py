@@ -10,6 +10,7 @@ from BlocksScreen.lib.klipper_message_filter import (
     _INDEX,
     _re,
     _sub,
+    macro_error_text,
     match_message,
 )
 
@@ -74,7 +75,7 @@ def test_re_no_match() -> None:
 @pytest.mark.parametrize(
     "source, text, expected_display, expected_severity",
     [
-        # CPU THROTTLE
+        # CPU throttle
         (
             MessageSource.CPU_THROTTLE,
             "Under-Voltage Detected",
@@ -99,7 +100,7 @@ def test_re_no_match() -> None:
             "High CPU Temp",
             Severity.WARNING,
         ),
-        # GCODEs Errors - Heater / Temperature
+        # G-code errors: heater and temperature
         (
             MessageSource.GCODE_ERROR,
             "ADC out of range",
@@ -118,7 +119,7 @@ def test_re_no_match() -> None:
             "Extruder Too Cold",
             Severity.WARNING,
         ),
-        # GCODEs Errors - MCU / Timing
+        # G-code errors: MCU and timing
         (
             MessageSource.GCODE_ERROR,
             "Lost communication with MCU 'mcu'",
@@ -131,7 +132,7 @@ def test_re_no_match() -> None:
             "MCU Overload",
             Severity.ERROR,
         ),
-        # GCODEs Errors - Homing
+        # G-code errors: homing
         (
             MessageSource.GCODE_ERROR,
             "Timeout during homing move",
@@ -150,7 +151,7 @@ def test_re_no_match() -> None:
             "Axis Not Homed",
             Severity.ERROR,
         ),
-        # GCODEs Errors - General
+        # G-code errors: general
         (
             MessageSource.GCODE_ERROR,
             "filament runout detected",
@@ -181,7 +182,7 @@ def test_re_no_match() -> None:
             "Homing Failed",
             Severity.ERROR,
         ),
-        # GCODEs Errors - Beacon
+        # G-code errors: Beacon
         (
             MessageSource.GCODE_ERROR,
             "sensor not in valid range",
@@ -224,7 +225,7 @@ def test_re_no_match() -> None:
             "Probe Start Failed",
             Severity.ERROR,
         ),
-        # GCODEs Errors - Happy Hare
+        # G-code errors: Happy Hare
         (
             MessageSource.GCODE_ERROR,
             "mmu not enabled",
@@ -256,7 +257,43 @@ def test_re_no_match() -> None:
             Severity.ERROR,
         ),
         (MessageSource.GCODE_ERROR, "gate empty", "Spool Empty", Severity.WARNING),
-        # Gcode Echo
+        (
+            MessageSource.GCODE_ERROR,
+            "FlowGuard detected a clog.\nReason for trip: Compression stuck after "
+            "409.04 mm motion (triggering parameter: flowguard_max_relief)",
+            "Filament Clog Detected",
+            Severity.ERROR,
+        ),
+        (
+            MessageSource.GCODE_ERROR,
+            "FlowGuard detected a tangle.\nReason for trip: Tension stuck after "
+            "38.20 mm motion and 20.00 mm relief "
+            "(triggering parameter: flowguard_max_relief)",
+            "Filament Tangle Detected",
+            Severity.ERROR,
+        ),
+        (
+            MessageSource.GCODE_ERROR,
+            "MMU issue detected. Print will be paused\nReason: A tangle has been "
+            "detected on filament_tension and requires manual intervention",
+            "Filament Tangle Detected",
+            Severity.ERROR,
+        ),
+        (
+            MessageSource.GCODE_ERROR,
+            "MMU issue detected. Print will be paused\nReason: A clog has been "
+            "detected on filament_compression and requires manual intervention",
+            "Filament Clog Detected",
+            Severity.ERROR,
+        ),
+        (
+            MessageSource.GCODE_ERROR,
+            "MMU issue: A clog/tangle has been detected and requires manual "
+            "intervention",
+            "Filament Clog or Tangle",
+            Severity.ERROR,
+        ),
+        # G-code echo
         (
             MessageSource.GCODE_ECHO,
             "Recommended shaper_type_x = mzv, shaper_freq_x = 75.3 Hz",
@@ -269,14 +306,14 @@ def test_re_no_match() -> None:
             "Config Needs Saving",
             Severity.INFO,
         ),
-        # Moonraker Errors
+        # Moonraker errors
         (
             MessageSource.MOONRAKER_ERROR,
             "beacon: sensor not in valid range",
             "Probe Error",
             Severity.ERROR,
         ),
-        # GCODEs Errors - Eddy probe
+        # G-code errors: Eddy probe
         (
             MessageSource.GCODE_ERROR,
             "Must calibrate probe_eddy_current first",
@@ -343,14 +380,14 @@ def test_re_no_match() -> None:
             "Eddy Bad Baseline",
             Severity.ERROR,
         ),
-        # GCODEs Errors - Bed leveling
+        # G-code errors: bed leveling
         (
             MessageSource.GCODE_ERROR,
             "Must run Z_TILT_ADJUST before bed_mesh",
             "Z Tilt Required",
             Severity.WARNING,
         ),
-        # GCODEs Errors - Resonance tester
+        # G-code errors: resonance tester
         (
             MessageSource.GCODE_ERROR,
             "no accelerometers specified to measure",
@@ -393,7 +430,7 @@ def test_re_no_match() -> None:
             "No Measurements",
             Severity.ERROR,
         ),
-        # GCODEs Errors - General (macro / LED)
+        # G-code errors: macros and LEDs
         (
             MessageSource.GCODE_ERROR,
             "Error loading template 'gcode_macro START_PRINT'",
@@ -412,14 +449,20 @@ def test_re_no_match() -> None:
             "Too Many LEDs",
             Severity.ERROR,
         ),
-        # GCODEs Errors - Kalico / Danger Klipper
+        (
+            MessageSource.GCODE_ERROR,
+            "Shutdown due to M112 command",
+            "Emergency Stop",
+            Severity.ERROR,
+        ),
+        # G-code errors: Kalico (Danger Klipper)
         (
             MessageSource.GCODE_ERROR,
             "error on unused option 'extruder' 'pressure_advance_smooth_time'",
             "Unused Config Option",
             Severity.WARNING,
         ),
-        # No Match
+        # No match
         (MessageSource.GCODE_ERROR, "unknown gcode error xyz", None, None),
         (MessageSource.GCODE_ECHO, "some echo message", None, None),
         (MessageSource.MOONRAKER_ERROR, "some moonraker error", None, None),
@@ -438,6 +481,22 @@ def test_match_message(
         assert rule is not None
         assert rule.display == expected_display
         assert rule.severity == expected_severity
+
+
+@pytest.mark.parametrize(
+    ("text", "names_button"),
+    [
+        ("Printers emergency button pressed", True),
+        ("Shutdown due to M112 command", False),
+        ("Shutdown due to webhooks request", False),
+    ],
+)
+def test_estop_rules_point_at_firmware_restart(text: str, names_button: bool) -> None:
+    rule = match_message(MessageSource.GCODE_ERROR, text)
+    assert rule is not None and rule.display == "Emergency Stop"
+    hint = rule.hint or ""
+    assert "Firmware Restart" in hint
+    assert ("E-stop" in hint) is names_button
 
 
 def test_match_message_case_insensitive() -> None:
@@ -485,3 +544,88 @@ def test_full_display_with_hint() -> None:
         severity=Severity.INFO,
     )
     assert rule.full_display == "Title\nAction"
+
+
+_UNLOADED = (
+    "Error evaluating 'gcode_macro PRINT_START:gcode': "
+    "gcode.CommandError: Machine is unloaded, please load the machine"
+)
+
+
+def test_macro_error_text_keeps_raised_reason() -> None:
+    assert macro_error_text(_UNLOADED) == "Machine is unloaded, please load the machine"
+
+
+def test_macro_error_text_without_reason_names_macro() -> None:
+    text = "Error evaluating 'gcode_macro FOO:gcode': gcode.CommandError:"
+    assert macro_error_text(text) == "macro failed: FOO"
+
+
+def test_macro_error_text_leaves_other_errors() -> None:
+    assert macro_error_text("Must home axis first") == "Must home axis first"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        macro_error_text(_UNLOADED),
+        "Machine is unloaded, please load filament before starting a print.",
+    ],
+)
+def test_unloaded_print_start_maps_to_rule(text: str) -> None:
+    rule = match_message(MessageSource.GCODE_ERROR, text)
+    assert rule is not None
+    assert rule.display == "Print Not Started"
+    assert rule.severity == Severity.ERROR
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Error evaluating 'gcode_macro RESUME:gcode': gcode.CommandError: "
+        "Machine is unloaded, please load filament before resuming.",
+        "Machine is unloaded, please load filament before resuming.",
+    ],
+)
+def test_unloaded_resume_maps_to_resume_rule(text: str) -> None:
+    rule = match_message(MessageSource.GCODE_ERROR, macro_error_text(text))
+    assert rule is not None
+    assert rule.display == "Print Not Resumed"
+    assert rule.severity == Severity.ERROR
+
+
+_HH_PICKUP = (
+    "MMU issue detected. Print will be paused\n"
+    "Reason: Load sequence failed because:\n"
+    "Couldn't pick up filament at gate (gate endstop didn't trigger)\n"
+    "Gate marked as empty. Use 'MMU_GATE_MAP GATE=0 AVAILABLE=1' to reset.\n"
+    "Occured when changing tool: > T0"
+)
+
+
+@pytest.mark.parametrize(
+    "text, display",
+    [
+        (_HH_PICKUP, "Filament Not Picked Up"),
+        ("Load sequence failed because:\nSome other reason", "Filament Load Failed"),
+        ("Unload sequence failed because:\nSome reason", "Filament Unload Failed"),
+        (
+            "Error on 'MMU_CHANGE_TOOL TOOL=1 NEXT_POS=\"165.375,250.375\" ; T1': "
+            "TOOL must have maximum of 0",
+            "Tool Not Available",
+        ),
+    ],
+)
+def test_happy_hare_errors_map_to_rules(text: str, display: str) -> None:
+    rule = match_message(MessageSource.GCODE_ERROR, macro_error_text(text))
+    assert rule is not None
+    assert rule.display == display
+    assert rule.severity == Severity.ERROR
+
+
+def test_spoolman_remote_method_missing_is_ignored() -> None:
+    text = (
+        "Error while pushing gate map to spoolman: "
+        "Remote method 'spoolman_push_gate_map' not registered"
+    )
+    assert match_message(MessageSource.GCODE_ERROR, text).severity == Severity.IGNORE

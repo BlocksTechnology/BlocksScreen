@@ -6,15 +6,17 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 class BlocksLabel(QtWidgets.QLabel):
     """Custom QLabel with marquee scrolling, glow animation, and icon overlay support."""
 
-    def __init__(self, parent: QtWidgets.QWidget = None, *args, **kwargs):
-        """Initialise the label and configure default scroll/animation state."""
+    clicked = QtCore.pyqtSignal()
+
+    def __init__(self, parent: QtWidgets.QWidget | None, *args, **kwargs):
+        """Initialize the label and its default scroll and animation state."""
         super().__init__(parent, *args, **kwargs)
 
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_AcceptTouchEvents, True)
-        self.icon_pixmap: typing.Optional[QtGui.QPixmap] = None
+        self.icon_pixmap: QtGui.QPixmap | None = None
         self._text: str = ""
-        self._background_color: typing.Optional[QtGui.QColor] = None
-        self._border_color: typing.Optional[QtGui.QColor] = None
+        self._background_color: QtGui.QColor | None = None
+        self._border_color: QtGui.QColor | None = None
         self._rounded: bool = False
         self._marquee: bool = True
         self.timer = QtCore.QTimer()
@@ -46,21 +48,22 @@ class BlocksLabel(QtWidgets.QLabel):
         self.first_run = True
 
     def resizeEvent(self, a0: QtGui.QResizeEvent) -> None:
-        """Re-implemented method, handle widget resize event"""
+        """Handle resize events."""
         self.update_text_metrics()
         return super().resizeEvent(a0)
 
     def mousePressEvent(self, ev: QtGui.QMouseEvent) -> None:
-        """Re-implemented method, handle mouse press event"""
+        """Handle mouse press events."""
         if (
             ev.button() == QtCore.Qt.MouseButton.LeftButton
             and not self.timer.isActive()
             and self._marquee
         ):
+            self.clicked.emit()
             self.start_scroll()
 
     def setPixmap(self, a0: QtGui.QPixmap) -> None:
-        """Set widget pixmap"""
+        """Set the pixmap."""
         self.icon_pixmap = a0
         self.update()
 
@@ -70,14 +73,14 @@ class BlocksLabel(QtWidgets.QLabel):
         self.update()
 
     def setText(self, text: str) -> None:
-        """Set widget text"""
+        """Set the text."""
         self._text = text
         self.scroll_pos = 0.0
         self.update_text_metrics()
 
     @property
-    def background_color(self) -> typing.Optional[QtGui.QColor]:
-        """Widget background color"""
+    def background_color(self) -> QtGui.QColor | None:
+        """Background color."""
         return self._background_color
 
     @background_color.setter
@@ -85,8 +88,8 @@ class BlocksLabel(QtWidgets.QLabel):
         self._background_color = color
 
     @property
-    def border_color(self) -> typing.Optional[QtGui.QColor]:
-        """Widget border color"""
+    def border_color(self) -> QtGui.QColor | None:
+        """Border color."""
         return self._border_color
 
     @border_color.setter
@@ -95,7 +98,7 @@ class BlocksLabel(QtWidgets.QLabel):
 
     @property
     def rounded(self) -> bool:
-        """Widget rounded property"""
+        """Whether the corners are rounded."""
         return self._rounded
 
     @rounded.setter
@@ -104,7 +107,7 @@ class BlocksLabel(QtWidgets.QLabel):
 
     @property
     def marquee(self) -> bool:
-        """Widget enable marquee effect"""
+        """Whether marquee scrolling is enabled."""
         return self._marquee
 
     @marquee.setter
@@ -114,7 +117,7 @@ class BlocksLabel(QtWidgets.QLabel):
 
     @QtCore.pyqtProperty(int)
     def animation_speed(self) -> int:
-        """Widget animation speed property"""
+        """Animation speed."""
         return self._animation_speed
 
     @animation_speed.setter
@@ -123,7 +126,7 @@ class BlocksLabel(QtWidgets.QLabel):
 
     @QtCore.pyqtProperty(QtGui.QColor)
     def glow_color(self) -> QtGui.QColor:
-        """Widget glow color property"""
+        """Glow color."""
         return self._glow_color
 
     @glow_color.setter
@@ -133,7 +136,7 @@ class BlocksLabel(QtWidgets.QLabel):
 
     @QtCore.pyqtSlot(name="start_glow_animation")
     def start_glow_animation(self) -> None:
-        """Start glow animation"""
+        """Start the glow animation."""
         self.glow_animation.setDuration(self.animation_speed)
         start_color = QtGui.QColor("#00000000")
         end_color = QtGui.QColor("#E95757")
@@ -145,7 +148,7 @@ class BlocksLabel(QtWidgets.QLabel):
 
     @QtCore.pyqtSlot(name="change_glow_direction")
     def change_glow_direction(self) -> None:
-        """Handle Change glow direction"""
+        """Reverse the glow animation direction."""
         current_direction = self.glow_animation.direction()
         if current_direction == self.glow_animation.Direction.Forward:
             self.glow_animation.setDirection(self.glow_animation.Direction.Backward)
@@ -153,7 +156,7 @@ class BlocksLabel(QtWidgets.QLabel):
             self.glow_animation.setDirection(self.glow_animation.Direction.Forward)
 
     def update_text_metrics(self) -> None:
-        """Handle widget text metrics"""
+        """Recompute the text metrics and start or stop the marquee."""
         font_metrics = self.fontMetrics()
         self.text_width = font_metrics.horizontalAdvance(self._text)
         self.label_width = self.contentsRect().width()
@@ -175,7 +178,7 @@ class BlocksLabel(QtWidgets.QLabel):
             self.timer.start(self.scroll_animation_speed)
 
     def stop_scroll(self) -> None:
-        """Stop marquee text scroll effect"""
+        """Stop the marquee scroll."""
         self.timer.stop()
         self.repaint()
 
@@ -193,7 +196,7 @@ class BlocksLabel(QtWidgets.QLabel):
         self.update()
 
     def paintEvent(self, a0: QtGui.QPaintEvent) -> None:
-        """Re-implemented method, paint widget"""
+        """Paint the label."""
         qp = QtGui.QPainter(self)
         qp.setRenderHint(qp.RenderHint.Antialiasing, True)
         qp.setRenderHint(qp.RenderHint.SmoothPixmapTransform, True)
@@ -209,7 +212,7 @@ class BlocksLabel(QtWidgets.QLabel):
             else:
                 qp.fillRect(rect, self._background_color)
 
-        if self.icon_pixmap:
+        if self.icon_pixmap is not None and not self.icon_pixmap.isNull():
             icon_rect = QtCore.QRectF(
                 0.0 + self.icon_margin,
                 0.0 + self.icon_margin,
@@ -269,7 +272,6 @@ class BlocksLabel(QtWidgets.QLabel):
                 qp.drawText(
                     QtCore.QPointF(rect.x() + self.scroll_pos, baseline_y), self._text
                 )
-                # Draw scrolling repeater text
                 qp.drawText(
                     QtCore.QPointF(
                         rect.x() + self.scroll_pos + self.total_scroll_width, baseline_y
@@ -285,7 +287,7 @@ class BlocksLabel(QtWidgets.QLabel):
         qp.end()
 
     def setProperty(self, name: str, value: typing.Any) -> bool:
-        """Re-implemented method, set widget properties"""
+        """Set widget properties."""
         if name == "icon_pixmap":
             self.setPixmap(value)
         return super().setProperty(name, value)

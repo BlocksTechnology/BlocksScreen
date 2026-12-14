@@ -2,8 +2,10 @@
 
 import sys
 import types
+from unittest.mock import MagicMock
+
 import pytest
-from PyQt6 import QtWidgets
+from PyQt6 import QtGui, QtWidgets
 
 
 # STUBS must be in sys.modules BEFORE jobStatusPage is imported so the widget
@@ -37,7 +39,7 @@ _blocks_button = types.ModuleType("lib.utils.blocks_button")
 _blocks_label = types.ModuleType("lib.utils.blocks_label")
 _display_button = types.ModuleType("lib.utils.display_button")
 _progress_bar = types.ModuleType("lib.utils.blocks_progressbar")
-_base_popup = types.ModuleType("lib.panels.widgets.basePopup")
+_base_popup = types.ModuleType("lib.panels.widgets.Common.basePopup")
 
 _blocks_button.BlocksCustomButton = _make_stub(QtWidgets.QPushButton)
 _blocks_label.BlocksLabel = _make_stub(QtWidgets.QLabel)
@@ -50,12 +52,12 @@ for _name, _mod in [
     ("lib.utils.blocks_label", _blocks_label),
     ("lib.utils.display_button", _display_button),
     ("lib.utils.blocks_progressbar", _progress_bar),
-    ("lib.panels.widgets.basePopup", _base_popup),
+    ("lib.panels.widgets.Common.basePopup", _base_popup),
 ]:
     sys.modules[_name] = _mod  # force-set so network conftest stubs don't win
 
 import events  # noqa: F401, E402  # ensure events is importable before jobStatusPage loads
-from lib.panels.widgets.jobStatusPage import JobStatusWidget  # noqa: E402
+from lib.panels.widgets.PrintTab.jobStatusPage import JobStatusWidget  # noqa: E402
 
 
 @pytest.fixture()
@@ -97,10 +99,6 @@ class TestHandlePrintState:
         with qtbot.waitSignal(widget.show_request, timeout=500):
             widget._handle_print_state("printing")
 
-    # def test_paused_emits_show_request(self, widget, qtbot):
-    #    with qtbot.waitSignal(widget.show_request, timeout=500):
-    #        widget._handle_print_state("paused")
-
     def test_complete_emits_print_finish(self, widget, qtbot):
         with qtbot.waitSignal(widget.print_finish, timeout=500):
             widget._handle_print_state("complete")
@@ -130,6 +128,11 @@ class TestHandlePrintState:
             widget._handle_print_state(state)
         assert sig.args == [True]
 
+    def test_cancelled_does_not_open_cancel_page(self, widget, qtbot):
+        widget._internal_print_status = "printing"
+        with qtbot.assertNotEmitted(widget.call_cancel_panel):
+            widget._handle_print_state("cancelled")
+
     @pytest.mark.parametrize("state", ["error", "complete"])
     def test_stale_end_when_idle_does_not_open_cancel_page(self, widget, qtbot, state):
         widget._internal_print_status = ""
@@ -153,13 +156,14 @@ class TestOnPrintStatsUpdate:
         widget.on_print_stats_update("print_duration", 42.5)
         assert widget._print_duration == 42.5
 
-    def test_current_layer_not_none_disables_fallback(self, widget):
+    def test_reported_current_layer_wins(self, widget):
         widget.on_print_stats_update("info", {"current_layer": 5})
-        assert widget.layer_fallback is False
+        assert widget._reported_layer == 5
+        assert widget.layer_display_button.text() == "5"
 
-    def test_current_layer_none_enables_fallback(self, widget):
+    def test_current_layer_none_keeps_estimate_active(self, widget):
         widget.on_print_stats_update("info", {"current_layer": None})
-        assert widget.layer_fallback is True
+        assert widget._reported_layer is None
 
     def test_total_layer_value_stored(self, widget):
         widget.on_print_stats_update("info", {"total_layer": 120})
@@ -173,8 +177,8 @@ class TestOnGcodeMoveUpdate:
         """Put widget in the state where gcode_move_update should fire."""
         widget.show()
         widget._internal_print_status = "printing"
-        widget.layer_fallback = True
         widget._print_duration = 10.0
+        widget._first_layer_reached = True  # past the start purge
         widget.layer_display_button.setText("sentinel")
         widget.file_metadata = {
             "object_height": 10.0,
@@ -253,8 +257,7 @@ class TestOnGcodeMoveUpdate:
         """Restart mid-print: filament already used + late metadata must fill both fields."""
         widget.show()
         widget._internal_print_status = "printing"
-        widget.layer_fallback = True
-        widget._print_duration = 500.0
+        widget.on_print_stats_update("print_duration", 500.0)
         widget.on_print_stats_update("filament_used", 1234.0)  # already printing
         widget.on_gcode_move_update(
             "gcode_position", [0, 0, 0.8, 0]
@@ -262,8 +265,81 @@ class TestOnGcodeMoveUpdate:
         widget.on_fileinfo(
             {"object_height": 10.0, "layer_height": 0.2, "first_layer_height": 0.2}
         )
+        # the start hold waits one file line, then the next extrusion paints the layer
+        widget.virtual_sdcard_update("file_position", 2_000_000.0)
+        widget.on_print_stats_update("filament_used", 1235.0)
         assert widget.layer_display_button.text() == "4"
         assert widget.layer_display_button.secondary_text != ""
+
+    def test_estimate_runs_without_any_info_update(self, widget):
+        """Klipper never resends an unchanged print_stats.info, so the estimate cannot wait to be armed."""
+        widget.on_print_start("job.gcode")
+        self._ready_widget(widget)
+        self._feed(widget, 0.6, 1)  # z=0.6 -> layer 3
+        assert widget.layer_display_button.text() == "3"
+
+
+class TestFilamentPeakGate:
+    """Only filament past its peak redraws the Z layer; pause retract at park Z must not."""
+
+    def _printing_at_layer_4(self, widget):
+        """Print running at Z 0.8 (layer 4) with 10 mm of filament used."""
+        widget.show()
+        widget.file_metadata = {
+            "object_height": 10.0,
+            "layer_height": 0.2,
+            "first_layer_height": 0.2,
+        }
+        widget._handle_print_state("printing")
+        widget._print_duration = 10.0
+        widget._first_layer_reached = True  # PRINT_START already returned
+        widget.on_gcode_move_update("gcode_position", [0, 0, 0.2, 0])  # first layer
+        widget.on_print_stats_update("filament_used", 5.0)
+        widget.on_gcode_move_update("gcode_position", [0, 0, 0.8, 0])
+        widget.on_print_stats_update("filament_used", 10.0)
+        assert widget.layer_display_button.text() == "4"
+
+    def test_pause_retract_at_park_z_keeps_layer(self, widget):
+        """RF50 PAUSE retracts and lifts before PAUSE_BASE, state still printing."""
+        self._printing_at_layer_4(widget)
+        widget.on_gcode_move_update("gcode_position", [0, 0, 15.8, 0])
+        widget.on_print_stats_update("filament_used", 7.0)
+        assert widget.layer_display_button.text() == "4"
+
+    def test_unretract_at_park_z_keeps_layer(self, widget):
+        self._printing_at_layer_4(widget)
+        widget.on_gcode_move_update("gcode_position", [0, 0, 15.8, 0])
+        widget.on_print_stats_update("filament_used", 7.0)
+        widget.on_print_stats_update("filament_used", 10.0)
+        assert widget.layer_display_button.text() == "4"
+
+    def test_extrusion_past_peak_redraws(self, widget):
+        self._printing_at_layer_4(widget)
+        widget.on_print_stats_update("filament_used", 7.0)
+        widget.on_gcode_move_update("gcode_position", [0, 0, 1.0, 0])
+        widget.on_print_stats_update("filament_used", 10.5)
+        assert widget.layer_display_button.text() == "5"
+
+    def test_resume_keeps_peak(self, widget):
+        """paused -> printing must not reset the peak, or the unretract at park Z redraws."""
+        self._printing_at_layer_4(widget)
+        widget.on_print_stats_update("filament_used", 7.0)
+        widget._handle_print_state("paused")
+        widget.on_gcode_move_update("gcode_position", [0, 0, 15.8, 0])
+        widget._handle_print_state("printing")
+        widget.on_print_stats_update("filament_used", 10.0)
+        assert widget.layer_display_button.text() == "4"
+
+    def test_reconnect_resets_peak(self, widget):
+        """A stale peak from a missed print end must not hold the new print at 0."""
+        widget._filament_peak = 500.0
+        widget._internal_print_status = ""
+        self._printing_at_layer_4(widget)
+
+    def test_standby_resets_peak(self, widget):
+        self._printing_at_layer_4(widget)
+        widget._handle_print_state("standby")
+        assert widget._filament_peak == 0.0
 
 
 class TestVirtualSdcardUpdate:
@@ -319,6 +395,115 @@ class TestOnFlowguardUpdate:
         widget.flowrate.setValue.assert_called_once_with(10)
         widget.flowrate.set_max_clog.assert_called_once_with(20)
         widget.flowrate.set_max_tangle.assert_called_once_with(30)
+
+
+class TestStartPurgeHold:
+    """The Z layer waits for PRINT_START to return: its MMU load and purge run off the bed."""
+
+    _START_LINE = 1000.0
+
+    def _start(self, widget):
+        """Fresh print inside PRINT_START: duration grows from zero, file stays on its line."""
+        widget.on_print_start("job.gcode")
+        widget._internal_print_status = "printing"
+        widget.file_metadata = {
+            "object_height": 25.0,
+            "layer_height": 0.2,
+            "first_layer_height": 0.2,
+        }
+        widget.virtual_sdcard_update("file_position", self._START_LINE)
+        widget.on_print_stats_update("print_duration", 0.5)
+
+    def _start_macro_done(self, widget):
+        widget.virtual_sdcard_update("file_position", self._START_LINE + 40)
+
+    def _feed(self, widget, z, filament_used):
+        """Report a Z move then filament progress, as the printer would."""
+        widget.on_gcode_move_update("gcode_position", [0, 0, z, 0])
+        widget.on_print_stats_update("filament_used", float(filament_used))
+
+    def test_purge_above_first_layer_keeps_zero(self, widget):
+        self._start(widget)
+        self._feed(widget, 0.8, 35.5)  # KAMP LINE_PURGE height -> would be layer 4
+        assert widget.layer_display_button.text() == "0"
+
+    def test_first_layer_releases_the_estimate(self, widget):
+        self._start(widget)
+        self._feed(widget, 0.8, 35.5)
+        self._start_macro_done(widget)
+        self._feed(widget, 0.2, 36.5)
+        assert widget.layer_display_button.text() == "1"
+        self._feed(widget, 0.8, 80.0)  # layer 4 for real now
+        assert widget.layer_display_button.text() == "4"
+
+    def test_tool_change_at_start_holds_through_the_whole_macro(self, widget):
+        """Loading T1 extrudes first: homing, contact probe, mesh and purge must all stay 0."""
+        self._start(widget)
+        shown = []
+        # load at park Z, Beacon contact touch, mesh, then purge and Z-hop minutes later
+        for duration, z, used in [
+            (5.0, 5.0, 3.0),
+            (90.0, 0.0, 3.5),
+            (200.0, 2.0, 4.0),
+            (400.0, 0.8, 40.0),
+            (405.0, 1.6, 41.0),
+        ]:
+            widget.on_print_stats_update("print_duration", duration)
+            self._feed(widget, z, used)
+            shown.append(widget.layer_display_button.text())
+        assert shown == ["0"] * 5
+        self._start_macro_done(widget)
+        self._feed(widget, 0.2, 42.0)
+        assert widget.layer_display_button.text() == "1"
+
+    def test_reconnect_midprint_shows_the_layer_on_the_next_line(self, widget):
+        widget._internal_print_status = "printing"
+        widget.file_metadata = {
+            "object_height": 25.0,
+            "layer_height": 0.2,
+            "first_layer_height": 0.2,
+        }
+        widget.virtual_sdcard_update("file_position", 5_000_000.0)
+        widget.on_print_stats_update("print_duration", 1800.0)
+        self._feed(widget, 10.0, 5000.0)
+        widget.virtual_sdcard_update("file_position", 5_000_060.0)
+        self._feed(widget, 10.0, 5001.0)
+        assert widget.layer_display_button.text() == "50"
+
+    def test_new_job_rearms_the_hold(self, widget):
+        self._start(widget)
+        self._start_macro_done(widget)
+        self._feed(widget, 0.2, 36.5)
+        widget._handle_print_state("cancelled")
+        self._start(widget)
+        self._feed(widget, 0.8, 35.5)
+        assert widget.layer_display_button.text() == "0"
+
+    @pytest.mark.parametrize(
+        ("first_layer_height", "z_offset", "expected"),
+        [
+            (0.2, 0.0, ["0", "0", "1", "2", "3", "10", "50"]),
+            # Mainsail's formula is one layer high in these two
+            (None, 0.0, ["0", "0", "2", "3", "4", "11", "51"]),
+            (0.2, 0.01, ["0", "0", "2", "3", "4", "11", "51"]),
+            (0.2, 0.6, ["0", "0", "4", "5", "6", "13", "53"]),
+        ],
+    )
+    def test_whole_print_never_sticks_at_zero(
+        self, widget, first_layer_height, z_offset, expected
+    ):
+        self._start(widget)
+        if first_layer_height is None:
+            del widget.file_metadata["first_layer_height"]
+        shown = []
+        # purge 0.8, Z-hop 1.6, PRINT_START returns, then the print from the first layer up
+        for step, z in enumerate([0.8, 1.6, 0.2, 0.4, 0.6, 2.0, 10.0]):
+            if step == 2:
+                self._start_macro_done(widget)
+            widget.on_print_stats_update("print_duration", 1.0 + step * 5)
+            self._feed(widget, z + (z_offset if step >= 2 else 0.0), 35.0 + step * 10)
+            shown.append(widget.layer_display_button.text())
+        assert shown == expected
 
 
 class TestPauseResumePrint:
@@ -386,14 +571,13 @@ class TestOnFileInfo:
         """Put widget in the state where gcode_move_update should fire."""
         widget.show()
         widget._internal_print_status = "printing"
-        widget.layer_fallback = True
         widget._print_duration = 10.0
         return {
             "layer_count": 20,
             "object_height": 10.0,
             "layer_height": 0.2,
             "first_layer_height": 0.2,
-            "thumbnail_images": [],
+            "thumbnail_paths": [],
         }
 
     def test_load_correct_info(self, widget):
@@ -423,6 +607,53 @@ class TestOnFileInfo:
         _metadata = self._ready_widget(widget)
         widget.on_fileinfo(_metadata)
         assert widget.layer_display_button.secondary_text == "20"
+
+    def test_browsed_file_metadata_ignored_midprint(self, widget):
+        """fileinfo is global: a file browsed mid-print must not steal the job's totals."""
+        _metadata = self._ready_widget(widget)
+        _metadata["filename"] = "job.gcode"
+        widget._current_file_name = "job.gcode"
+        widget.on_fileinfo(_metadata)
+        widget.on_fileinfo({"filename": "other.gcode", "layer_count": 999})
+        assert widget.total_layers == "20"
+
+    def test_browsed_metadata_ignored_without_job(self, widget):
+        """With no job a browsed file must not fill the page; a leading / matches."""
+        widget.on_fileinfo({"filename": "b.gcode", "layer_count": 5})
+        assert widget.file_metadata is None
+        widget._current_file_name = "a.gcode"
+        widget.on_fileinfo({"filename": "/a.gcode", "layer_count": 5})
+        assert widget.total_layers == "5"
+
+
+class TestLoadThumbnails:
+    """Only the largest readable thumbnail is decoded."""
+
+    @pytest.fixture(autouse=True)
+    def _no_view(self, widget, monkeypatch):
+        """The progress bar is stubbed here; test the decode, not the scene."""
+        monkeypatch.setattr(widget, "_ensure_thumbnail_widget", lambda: None)
+        monkeypatch.setattr(widget, "thumbnail_view", MagicMock(), raising=False)
+        monkeypatch.setattr(widget, "printing_progress_bar", MagicMock())
+
+    @staticmethod
+    def _png(path, side: int) -> str:
+        """Write a side x side PNG and return its path."""
+        img = QtGui.QImage(side, side, QtGui.QImage.Format.Format_ARGB32)
+        img.fill(0)
+        assert img.save(str(path))
+        return str(path)
+
+    def test_decodes_only_largest(self, widget, tmp_path):
+        small = self._png(tmp_path / "s.png", 8)
+        big = self._png(tmp_path / "b.png", 32)
+        widget._load_thumbnails(small, big)
+        assert [p.width() for p in widget.thumbnail_graphics] == [32]
+
+    def test_unreadable_largest_falls_back_to_smaller(self, widget, tmp_path):
+        small = self._png(tmp_path / "s.png", 8)
+        widget._load_thumbnails(small, str(tmp_path / "missing.png"))
+        assert [p.width() for p in widget.thumbnail_graphics] == [8]
 
 
 class TestComputeProgress:
@@ -500,7 +731,6 @@ class TestPauseFreeze:
     def test_frozen_blocks_z_recompute(self, widget):
         widget.show()
         widget._internal_print_status = "printing"
-        widget.layer_fallback = True
         widget._print_duration = 10.0
         widget.file_metadata = {
             "object_height": 10.0,
@@ -512,6 +742,73 @@ class TestPauseFreeze:
         widget.on_gcode_move_update("gcode_position", [0, 0, 15.0, 0])
         widget.on_print_stats_update("filament_used", 5.0)
         assert widget.layer_display_button.text() == "4"
+
+
+class TestResumeLayerHold:
+    """Layer stays held through the resume reheat (park Z) until the file advances."""
+
+    def _printing_at_layer_4(self, widget):
+        """Print running at Z 0.8 (layer 4), file at byte 1000."""
+        widget.show()
+        widget.file_metadata = {
+            "object_height": 10.0,
+            "layer_height": 0.2,
+            "first_layer_height": 0.2,
+        }
+        widget._handle_print_state("printing")
+        widget._print_duration = 10.0
+        widget._first_layer_reached = True  # PRINT_START already returned
+        widget.virtual_sdcard_update("file_position", 1000.0)
+        widget.on_gcode_move_update("gcode_position", [0, 0, 0.2, 0])  # first layer
+        widget.on_print_stats_update("filament_used", 0.5)
+        widget.on_gcode_move_update("gcode_position", [0, 0, 0.8, 0])
+        widget.on_print_stats_update("filament_used", 1.0)
+        assert widget.layer_display_button.text() == "4"
+
+    def _pause_and_resume(self, widget):
+        """Pause, park at Z 10, resume: state is printing but the nozzle is parked."""
+        widget._handle_print_state("paused")
+        widget.on_gcode_move_update("gcode_position", [0, 0, 10.0, 0])
+        widget._handle_print_state("printing")
+
+    def test_reheat_extrusion_at_park_z_keeps_layer(self, widget):
+        self._printing_at_layer_4(widget)
+        self._pause_and_resume(widget)
+        widget.on_print_stats_update("filament_used", 1.5)  # purge during reheat
+        assert widget.layer_display_button.text() == "4"
+
+    def test_file_advance_releases_hold(self, widget):
+        self._printing_at_layer_4(widget)
+        self._pause_and_resume(widget)
+        widget.virtual_sdcard_update("file_position", 1001.0)
+        widget.on_gcode_move_update("gcode_position", [0, 0, 1.0, 0])
+        widget.on_print_stats_update("filament_used", 2.0)
+        assert widget.layer_display_button.text() == "5"
+
+    def test_release_does_not_paint_stale_park_z(self, widget):
+        self._printing_at_layer_4(widget)
+        self._pause_and_resume(widget)
+        widget.virtual_sdcard_update("file_position", 1001.0)  # Z still 10
+        assert widget.layer_display_button.text() == "4"
+
+    def test_fresh_start_not_held(self, widget):
+        """standby -> printing must track Z at once, never hold at 0."""
+        widget._handle_print_state("standby")
+        self._printing_at_layer_4(widget)
+        assert widget._layer_frozen is False
+
+    def test_mid_print_restart_not_held(self, widget):
+        """BlocksScreen restart mid-print sees printing first (no paused): no hold."""
+        widget._internal_print_status = ""
+        widget._handle_print_state("printing")
+        assert widget._layer_frozen is False
+
+    def test_cancel_during_reheat_clears_hold(self, widget):
+        self._printing_at_layer_4(widget)
+        self._pause_and_resume(widget)
+        widget._handle_print_state("cancelled")
+        assert widget._layer_frozen is False
+        assert widget._awaiting_resume is False
 
 
 class TestCompletionDisplay:
@@ -530,3 +827,48 @@ class TestCompletionDisplay:
     def test_total_not_blanked(self, widget):
         self._complete(widget)
         assert widget.total_layers == "250"
+
+
+class TestResumeLock:
+    """Pause stays locked until the file advances, and no reset strands it."""
+
+    def _resume(self, widget, position: float = 100.0) -> None:
+        widget._file_position = position
+        widget._handle_print_state("paused")
+        widget.pause_resume_print()
+        widget._handle_print_state("printing")
+
+    def test_resume_keeps_button_disabled(self, widget):
+        self._resume(widget)
+        assert widget._awaiting_resume is True
+        assert not widget.pause_printing_btn.isEnabled()
+
+    def test_position_at_baseline_keeps_lock(self, widget):
+        self._resume(widget)
+        widget.virtual_sdcard_update("file_position", 100.0)
+        assert widget._awaiting_resume is True
+        assert not widget.pause_printing_btn.isEnabled()
+
+    def test_position_past_baseline_unlocks(self, widget):
+        self._resume(widget)
+        widget.virtual_sdcard_update("file_position", 101.0)
+        assert widget._awaiting_resume is False
+        assert widget.pause_printing_btn.isEnabled()
+
+    def test_reset_while_awaiting_reenables_button(self, widget):
+        self._resume(widget)
+        widget._reset_job_display()
+        assert widget._awaiting_resume is False
+        assert widget.pause_printing_btn.isEnabled()
+
+    def test_new_filename_while_awaiting_reenables_button(self, widget):
+        widget._current_file_name = "old.gcode"
+        self._resume(widget)
+        widget.on_print_stats_update("filename", "new.gcode")
+        assert widget.pause_printing_btn.isEnabled()
+
+    def test_print_end_while_awaiting_reenables_button(self, widget):
+        self._resume(widget)
+        widget._handle_print_state("complete")
+        assert widget._awaiting_resume is False
+        assert widget.pause_printing_btn.isEnabled()

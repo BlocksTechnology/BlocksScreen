@@ -1,40 +1,34 @@
-import typing
-
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 
 class BlocksCustomLinEdit(QtWidgets.QLineEdit):
     clicked = QtCore.pyqtSignal()
 
-    # Layout constants
     TEXT_MARGIN = 10
     CORNER_RADIUS = 8
 
-    def __init__(self, parent: typing.Optional[QtWidgets.QWidget] = None) -> None:
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
 
-        # State
         self._placeholder_str = "Type here"
         self._name = ""
-        self._secret = False  # True = show bullets, False = show text
-        self._show_toggle = False
+        self._secret = False  # True masks the text with asterisks
         self._is_password_visible = False
 
         # Pre-allocated colors (avoid allocation in paint)
         self._bg_color = QtGui.QColor(223, 223, 223)
+        self._disabled_bg_color = QtGui.QColor(169, 169, 169)
         self._bg_pressed_color = QtGui.QColor(200, 200, 200)
         self._text_color = QtGui.QColor(0, 0, 0)
         self._placeholder_color = QtGui.QColor(130, 130, 130)
 
-        # Touch support
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_AcceptTouchEvents, True)
 
-        # Cursor
         self.setCursor(QtCore.Qt.CursorShape.BlankCursor)
 
     @property
     def name(self) -> str:
-        """Widget name property."""
+        """Widget name."""
         return self._name
 
     @name.setter
@@ -43,7 +37,7 @@ class BlocksCustomLinEdit(QtWidgets.QLineEdit):
         self.setObjectName(value)
 
     def placeholderText(self) -> str:
-        """Get placeholder text."""
+        """Return the placeholder text."""
         return self._placeholder_str
 
     def setPlaceholderText(self, text: str) -> None:
@@ -51,17 +45,8 @@ class BlocksCustomLinEdit(QtWidgets.QLineEdit):
         self._placeholder_str = text
         self.update()
 
-    def showToggleButton(self) -> bool:
-        """Check if toggle button is enabled."""
-        return self._show_toggle
-
     def setHidden(self, hidden: bool) -> None:
-        """
-        Set whether text is hidden (password mode).
-
-        Args:
-            hidden: True to show bullets, False to show actual text
-        """
+        """Mask the text with asterisks when *hidden* (password mode)."""
         if self._secret == hidden:
             return
 
@@ -70,11 +55,11 @@ class BlocksCustomLinEdit(QtWidgets.QLineEdit):
         self.update()
 
     def isPasswordVisible(self) -> bool:
-        """Check if password is currently visible."""
+        """Return True if the password is visible."""
         return self._is_password_visible
 
     def _get_text_rect(self) -> QtCore.QRect:
-        """Calculate the rectangle available for text rendering."""
+        """Return the rectangle available for text."""
         left_margin = self.TEXT_MARGIN
         right_margin = self.TEXT_MARGIN
 
@@ -89,17 +74,17 @@ class BlocksCustomLinEdit(QtWidgets.QLineEdit):
         """Handle mouse release"""
         super().mouseReleaseEvent(event)
 
-    def paintEvent(self, event: typing.Optional[QtGui.QPaintEvent]) -> None:
-        """Custom paint with embedded toggle button."""
+    def paintEvent(self, event: QtGui.QPaintEvent | None) -> None:
+        """Paint the rounded background and the text."""
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
 
-        # Background
-        painter.setBrush(self._bg_color)
+        painter.setBrush(
+            self._bg_color if self.isEnabled() else self._disabled_bg_color
+        )
         painter.setPen(QtCore.Qt.PenStyle.NoPen)
         painter.drawRoundedRect(self.rect(), self.CORNER_RADIUS, self.CORNER_RADIUS)
 
-        # Text
         self._draw_text(painter)
 
         painter.end()
@@ -108,8 +93,10 @@ class BlocksCustomLinEdit(QtWidgets.QLineEdit):
         """Draw the text or placeholder."""
         text_rect = self._get_text_rect()
         display_text = self.text()
+        align = (
+            self.alignment() & QtCore.Qt.AlignmentFlag.AlignHorizontal_Mask
+        ) | QtCore.Qt.AlignmentFlag.AlignVCenter
 
-        # Apply password masking
         if self._secret and display_text:
             display_text = "*" * len(display_text)
 
@@ -118,17 +105,14 @@ class BlocksCustomLinEdit(QtWidgets.QLineEdit):
             painter.setFont(self.font())
             painter.drawText(
                 text_rect,
-                QtCore.Qt.AlignmentFlag.AlignLeft
-                | QtCore.Qt.AlignmentFlag.AlignVCenter,
+                align,
                 display_text,
             )
         else:
-            # Placeholder text
             painter.setPen(self._placeholder_color)
             painter.setFont(self.font())
             painter.drawText(
                 text_rect,
-                QtCore.Qt.AlignmentFlag.AlignLeft
-                | QtCore.Qt.AlignmentFlag.AlignVCenter,
+                align,
                 self._placeholder_str,
             )

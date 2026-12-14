@@ -7,7 +7,7 @@ class NetworkWidgetbuttons(QtWidgets.QWidget):
     clicked = QtCore.pyqtSignal()
 
     def __init__(self, parent):
-        super(NetworkWidgetbuttons, self).__init__(parent)
+        super().__init__(parent)
 
         self.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
         self._icon_label = None
@@ -17,7 +17,7 @@ class NetworkWidgetbuttons(QtWidgets.QWidget):
             ":/filament_related/media/btn_icons/filament_sensor_turn_on.svg"
         )
 
-        self._setupUI()
+        self._setup_ui()
         self.tb = self.toggle_button
 
     def text(self) -> str:
@@ -25,17 +25,19 @@ class NetworkWidgetbuttons(QtWidgets.QWidget):
         return self._text
 
     def setText(self, new_text) -> None:
-        """Set widget text"""
+        """Set the text."""
         if self._text_label is not None:
             self._text_label.setText(f"{new_text}")
             self._text = new_text
 
     def setPixmap(self, pixmap: QtGui.QPixmap):
-        """Set widget pixmap"""
+        """Set the pixmap."""
         self.icon_pixmap_fp = pixmap
+        if self._icon_label:
+            self._icon_label.setPixmap(pixmap)
 
     def mousePressEvent(self, event: QtGui.QMouseEvent):
-        """Re-implemented method, handle mouse press events"""
+        """Handle mouse press events."""
         if self.toggle_button.geometry().contains(event.pos()):
             event.ignore()
             return
@@ -44,7 +46,7 @@ class NetworkWidgetbuttons(QtWidgets.QWidget):
         event.accept()
 
     def paintEvent(self, a0: QtGui.QPaintEvent) -> None:
-        """Re-implemented method, paint widget"""
+        """Paint the widget."""
         style_painter = QtWidgets.QStylePainter(self)
         style_painter.setRenderHint(style_painter.RenderHint.Antialiasing, True)
         style_painter.setRenderHint(
@@ -64,8 +66,6 @@ class NetworkWidgetbuttons(QtWidgets.QWidget):
         _brush.setStyle(QtCore.Qt.BrushStyle.SolidPattern)
         pen = style_painter.pen()
         pen.setStyle(QtCore.Qt.PenStyle.NoPen)
-        if self._icon_label:
-            self._icon_label.setPixmap(self.icon_pixmap_fp)
         background_rect = QtGui.QPainterPath()
         background_rect.addRoundedRect(
             self.contentsRect().toRectF(),
@@ -78,13 +78,13 @@ class NetworkWidgetbuttons(QtWidgets.QWidget):
         style_painter.end()
 
     def setDisabled(self, a0: bool) -> None:
-        """Re-implemented method, disable widget"""
+        """Enable or disable the widget and its toggle button."""
         self.toggle_button.setDisabled(a0)
         self.repaint()
         self.toggle_button.repaint()
         return super().setDisabled(a0)
 
-    def _setupUI(self):
+    def _setup_ui(self):
         _policy = QtWidgets.QSizePolicy.Policy.MinimumExpanding
         size_policy = QtWidgets.QSizePolicy(_policy, _policy)
         size_policy.setHeightForWidth(self.sizePolicy().hasHeightForWidth())

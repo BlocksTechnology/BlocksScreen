@@ -1,22 +1,15 @@
-"""Collection of all custom events used by the application"""
+"""Custom Qt events used by the application."""
 
-import typing
 from PyQt6.QtCore import QEvent
 
 
 class WebSocketConnecting(QEvent):
-    """Connecting event for websocket
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Websocket connecting event."""
 
     WebsocketConnectingEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, data, *args, **kwargs):
-        super(WebSocketConnecting, self).__init__(
-            WebSocketConnecting.WebsocketConnectingEvent
-        )
+        super().__init__(WebSocketConnecting.WebsocketConnectingEvent)
         self.data = data
         self.args = args
         self.kwargs = kwargs
@@ -28,23 +21,17 @@ class WebSocketConnecting(QEvent):
 
 
 class WebSocketMessageReceived(QEvent):
-    """Message received event from websocket
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Websocket message received event."""
 
     WebsocketMessageReceivedEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(
         self,
-        method: typing.Optional[str] = None,
-        data: typing.Optional[dict] = None,
-        metadata: typing.Optional[dict] = None,
+        method: str | None = None,
+        data: dict | None = None,
+        metadata: dict | None = None,
     ):
-        super(WebSocketMessageReceived, self).__init__(
-            WebSocketMessageReceived.WebsocketMessageReceivedEvent
-        )
+        super().__init__(WebSocketMessageReceived.WebsocketMessageReceivedEvent)
         self.method = method
         self.data = data
         self.metadata = metadata
@@ -56,16 +43,12 @@ class WebSocketMessageReceived(QEvent):
 
 
 class WebSocketOpen(QEvent):
-    """Open event for websocket
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Websocket open event."""
 
     WebsocketOpenEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, data, *args, **kwargs):
-        super(WebSocketOpen, self).__init__(WebSocketOpen.WebsocketOpenEvent)
+        super().__init__(WebSocketOpen.WebsocketOpenEvent)
         self.data = data
         self.args = args
         self.kwargs = kwargs
@@ -77,16 +60,12 @@ class WebSocketOpen(QEvent):
 
 
 class WebSocketError(QEvent):
-    """Error event for websocket
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Websocket error event."""
 
     WebsocketErrorEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, data, *args, **kwargs):
-        super(WebSocketError, self).__init__(WebSocketError.WebsocketErrorEvent)
+        super().__init__(WebSocketError.WebsocketErrorEvent)
         self.data = data
         self.args = args
         self.kwargs = kwargs
@@ -98,18 +77,12 @@ class WebSocketError(QEvent):
 
 
 class WebSocketDisconnected(QEvent):
-    """Disconnected event for websocket
-
-    Args:
-        data (Any): Data or message to pass onto the event
-    """
+    """Websocket disconnected event."""
 
     WebsocketDisconnectedEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, data, *args, **kwargs):
-        super(WebSocketDisconnected, self).__init__(
-            WebSocketDisconnected.WebsocketDisconnectedEvent
-        )
+        super().__init__(WebSocketDisconnected.WebsocketDisconnectedEvent)
         self.data = data
         self.args = args
         self.kwargs = kwargs
@@ -121,17 +94,12 @@ class WebSocketDisconnected(QEvent):
 
 
 class WebSocketClose(QEvent):
-    """Close event for websocket
-
-    Args:
-        data (any): Data or message to pass onto the event
-
-    """
+    """Websocket close event."""
 
     WebsocketCloseEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, data, *args, **kwargs):
-        super(WebSocketClose, self).__init__(WebSocketClose.WebsocketCloseEvent)
+        super().__init__(WebSocketClose.WebsocketCloseEvent)
         self.data = data
         self.args = args
         self.kwargs = kwargs
@@ -142,45 +110,13 @@ class WebSocketClose(QEvent):
         return QEvent.Type(WebSocketClose.WebsocketCloseEvent)
 
 
-class KlippyShutdown(QEvent):
-    """Event for Klipper Shutdown
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
-
-    KlippyShutdownEvent = QEvent.Type(QEvent.registerEventType())
-
-    def __init__(self, data, *args, **kwargs):
-        QEvent.__instancecheck__(self)
-        super(KlippyShutdown, self).__init__(KlippyShutdown.KlippyShutdownEvent)
-        self.data = data
-        self.args = args
-        self.kwargs = kwargs
-
-    @staticmethod
-    def type() -> QEvent.Type:
-        """Return event type"""
-        return KlippyShutdown.KlippyShutdownEvent
-
-    # def __instancecheck__(self, instance: Any) -> bool:
-    #     return True if self.KlippyShutdownEvent in QEvent.Type else False
-    # return True
-
-    # return super().__instancecheck__(instance)
-
-
 class KlippyReady(QEvent):
-    """Klipper ready event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Klipper ready event."""
 
     KlippyReadyEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, data, *args, **kwargs):
-        super(KlippyReady, self).__init__(KlippyReady.KlippyReadyEvent)
+        super().__init__(KlippyReady.KlippyReadyEvent)
         self.data = data
         self.args = args
         self.kwargs = kwargs
@@ -192,18 +128,12 @@ class KlippyReady(QEvent):
 
 
 class KlippyDisconnected(QEvent):
-    """Klipper disconnected event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Klipper disconnected event."""
 
     KlippyDisconnectedEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, data, *args, **kwargs):
-        super(KlippyDisconnected, self).__init__(
-            KlippyDisconnected.KlippyDisconnectedEvent
-        )
+        super().__init__(KlippyDisconnected.KlippyDisconnectedEvent)
         self.data = data
         self.args = args
         self.kwargs = kwargs
@@ -215,16 +145,12 @@ class KlippyDisconnected(QEvent):
 
 
 class KlippyError(QEvent):
-    """Klipper error event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Klipper error event."""
 
     KlippyErrorEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, data, message, *args, **kwargs):
-        super(KlippyError, self).__init__(KlippyError.KlippyErrorEvent)
+        super().__init__(KlippyError.KlippyErrorEvent)
         self.data = data
         self.message = message
 
@@ -235,19 +161,11 @@ class KlippyError(QEvent):
 
 
 class ReceivedFileData(QEvent):
-    """File related messages received event
-
-    Args:
-        data (any): Data or message to pass onto the event
-        method (str): The name of the api callback that produced this message
-        params (any): Parameters of the received message
-    """
+    """File message received event; method names the API callback that produced it."""
 
     ReceivedFileDataEvent = QEvent.Type(QEvent.registerEventType())
 
-    def __init__(
-        self, data, method, params, /, *args, **kwargs
-    ):  # Positional-only arguments "data", "method", "params", these need to be inserted in order or it wont work
+    def __init__(self, data, method, params, /, *args, **kwargs):
         super(ReceivedFileData, self).__init__(ReceivedFileData.ReceivedFileDataEvent)
         self.data = data
         self.method = method
@@ -262,17 +180,12 @@ class ReceivedFileData(QEvent):
 
 
 class PrintStart(QEvent):
-    """Print Job Start event
-
-    Args:
-        filename(any): Name of the file currently printing
-        **kwargs(dict): File's metadata
-    """
+    """Print job start event; keyword arguments carry the file metadata."""
 
     PrintStartEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, filename, *args, **kwargs):
-        super(PrintStart, self).__init__(PrintStart.PrintStartEvent)
+        super().__init__(PrintStart.PrintStartEvent)
         self.file = filename
         self.file_metadata = kwargs
         self.kwargs = kwargs
@@ -284,16 +197,12 @@ class PrintStart(QEvent):
 
 
 class PrintComplete(QEvent):
-    """Print complete event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Print complete event."""
 
     PrintCompleteEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, data, *args, **kwargs):
-        super(PrintComplete, self).__init__(PrintComplete.PrintCompleteEvent)
+        super().__init__(PrintComplete.PrintCompleteEvent)
         self.data = data
         self.args = args
         self.kwargs = kwargs
@@ -305,16 +214,12 @@ class PrintComplete(QEvent):
 
 
 class PrintPause(QEvent):
-    """Print pause event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Print pause event."""
 
     PrintPauseEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, data, *args, **kwargs):
-        super(PrintPause, self).__init__(PrintPause.PrintPauseEvent)
+        super().__init__(PrintPause.PrintPauseEvent)
 
         self.data = data
         self.args = args
@@ -327,16 +232,12 @@ class PrintPause(QEvent):
 
 
 class PrintResume(QEvent):
-    """Print Resume event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Print resume event."""
 
     PrintResumeEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, data, *args, **kwargs):
-        super(PrintResume, self).__init__(PrintResume.PrintResumeEvent)
+        super().__init__(PrintResume.PrintResumeEvent)
 
         self.data = data
         self.args = args
@@ -349,16 +250,12 @@ class PrintResume(QEvent):
 
 
 class PrintCancelled(QEvent):
-    """Print cancelled event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Print cancelled event."""
 
     PrintCancelledEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, data, *args, **kwargs):
-        super(PrintCancelled, self).__init__(PrintCancelled.PrintCancelledEvent)
+        super().__init__(PrintCancelled.PrintCancelledEvent)
 
         self.data = data
         self.args = args
@@ -371,16 +268,12 @@ class PrintCancelled(QEvent):
 
 
 class PrintError(QEvent):
-    """Print error event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Print error event."""
 
     PrintErrorEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, data, *args, **kwargs):
-        super(PrintError, self).__init__(PrintError.PrintErrorEvent)
+        super().__init__(PrintError.PrintErrorEvent)
         self.data = data
         self.args = args
         self.kwargs = kwargs
@@ -392,16 +285,12 @@ class PrintError(QEvent):
 
 
 class NetworkAdded(QEvent):
-    """Network added event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Network added event."""
 
     NetworkAddedEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, data, *args, **kwargs):
-        super(NetworkAdded, self).__init__(NetworkAdded.NetworkAddedEvent)
+        super().__init__(NetworkAdded.NetworkAddedEvent)
         self.data = data
         self.args = args
         self.kwargs = kwargs
@@ -412,38 +301,13 @@ class NetworkAdded(QEvent):
         return QEvent.Type(NetworkAdded.NetworkAddedEvent)
 
 
-class NetworkDeleted(QEvent):
-    """Network deleted event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
-
-    NetworkDeletedEvent = QEvent.Type(QEvent.registerEventType())
-
-    def __init__(self, data, *args, **kwargs):
-        super(NetworkDeleted, self).__init__(NetworkDeleted.NetworkDeletedEvent)
-        self.data = data
-        self.args = args
-        self.kwargs = kwargs
-
-    @staticmethod
-    def type() -> QEvent.Type:
-        """Return event type"""
-        return QEvent.Type(NetworkDeleted)
-
-
 class NetworkScan(QEvent):
-    """Network scanned event
-
-    Args:
-        data (any): Data or message to pass onto the event
-    """
+    """Network scan event."""
 
     NetworkScanEvent = QEvent.Type(QEvent.registerEventType())
 
     def __init__(self, data, *args, **kwargs):
-        super(NetworkScan, self).__init__(NetworkScan.NetworkScanEvent)
+        super().__init__(NetworkScan.NetworkScanEvent)
         self.data = data
         self.args = args
         self.kwargs = kwargs

@@ -36,7 +36,7 @@ class BlocksCustomButton(QtWidgets.QAbstractButton):
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_AcceptTouchEvents, True)
 
     def setShowNotification(self, show: bool) -> None:
-        """Set notification on button"""
+        """Show or hide the notification dot."""
         if self._show_notification != show:
             self._show_notification = show
             self.update()
@@ -56,12 +56,12 @@ class BlocksCustomButton(QtWidgets.QAbstractButton):
         return self._text
 
     def setText(self, text: str) -> None:
-        """Set button text"""
+        """Set the button text."""
         self._text = text
         self.update()
 
     def setPixmap(self, pixmap: QtGui.QPixmap) -> None:
-        """Set button pixmap"""
+        """Set the button pixmap."""
         self.icon_pixmap = pixmap
         self.update()
 
@@ -80,13 +80,13 @@ class BlocksCustomButton(QtWidgets.QAbstractButton):
         super().mousePressEvent(e)
 
     def setFlat(self, flat) -> None:
-        """Enable 'flat' appearance to the button"""
+        """Toggle the flat appearance."""
         if self._is_flat != flat:
             self._is_flat = flat
-            self.update()  # Schedule repaint
+            self.update()
 
     def resizeEvent(self, e: QtGui.QResizeEvent) -> None:
-        """Recompute cached geometry only when size actually changes"""
+        """Recompute the cached geometry on resize."""
         super().resizeEvent(e)
         self._update_geometry()
 
@@ -121,7 +121,7 @@ class BlocksCustomButton(QtWidgets.QAbstractButton):
         return
 
     def setProperty(self, name: str, value: typing.Any):
-        """Set widget properties"""
+        """Set the icon_pixmap, name or text_color property."""
         if name == "icon_pixmap":
             self.icon_pixmap = value
         if name == "name":
@@ -130,8 +130,8 @@ class BlocksCustomButton(QtWidgets.QAbstractButton):
             self.text_color = QtGui.QColor(value)
         self.update()
 
-    def paintEvent(self, e: typing.Optional[QtGui.QPaintEvent]):
-        """Re-implemented method, paint widget"""
+    def paintEvent(self, e: QtGui.QPaintEvent | None):
+        """Paint the button."""
         painter = QtGui.QPainter(self)
         painter.setRenderHint(painter.RenderHint.Antialiasing, True)
         painter.setRenderHint(painter.RenderHint.SmoothPixmapTransform, True)

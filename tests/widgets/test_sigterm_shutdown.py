@@ -1,14 +1,8 @@
-"""Regression test for the SIGTERM restart-splash shutdown path.
+"""SIGTERM restart-splash shutdown path.
 
-Field crash (BLOCKS-RF50, dev @ dc1a67d4): after a successful self-update the
-SIGTERM handler ran show_splash() + processEvents() directly on Python's signal
-trampoline, re-entering Qt's paint engine mid-paint. This produced
-`QBackingStore::endPaint() called with active painter` / recursive-repaint
-warnings and then a fatal SEGV, crash-looping the only field-update path.
-
-The fix defers the splash/quit work to the Qt event loop via
-QTimer.singleShot(0, ...), so it never runs inline on the signal trampoline.
-This test locks in that structural invariant (deterministic, headless).
+Running show_splash() and processEvents() on the signal trampoline re-entered
+Qt's paint engine and crashed with SIGSEGV after a self-update. The handler must
+defer that work with QTimer.singleShot(0, ...); this test locks that in.
 """
 
 import importlib.util
@@ -43,17 +37,12 @@ def _load_entry_module():
     panels = _stub("lib.panels")
     panels.__path__ = []  # type: ignore[attr-defined]
     _stub("lib.panels.mainWindow", MainWindow=MagicMock())
-
-    class _CrashHandler:
-        _instance = None
-
-        @staticmethod
-        def _exception_hook(*_a: object, **_k: object) -> None:
-            pass
+    _stub("lib.klipper_message_filter", Severity=MagicMock())
 
     _stub(
         "logger",
-        CrashHandler=_CrashHandler,
+        APP_LOG_PATH="logs/BlocksScreen.log",
+        CrashHandler=MagicMock(),
         LogManager=MagicMock(),
         install_crash_handler=lambda *a, **k: None,
         setup_logging=lambda *a, **k: None,
@@ -61,7 +50,12 @@ def _load_entry_module():
 
     tools = _stub("tools")
     tools.__path__ = []  # type: ignore[attr-defined]
-    _stub("tools.configuration_manager", ConfigManager=MagicMock())
+    _stub(
+        "tools.configuration_manager",
+        ConfigManager=MagicMock(),
+        DeviceConfigManager=MagicMock(),
+        DeviceConfigWatcher=MagicMock(),
+    )
 
     saved = {k: sys.modules.get(k) for k in stubs}
     sys.modules.update(stubs)
@@ -119,3 +113,18 @@ def test_sigterm_defers_shutdown_off_signal_trampoline(entry_mod, qapp, monkeypa
         qapp.quit.assert_called_once()
     finally:
         signal.signal(signal.SIGTERM, original)
+
+
+@pytest.mark.parametrize(("withheld", "git_calls"), [(True, 0), (False, 1)])
+def test_boot_success_withheld_for_degraded_run(
+    entry_mod, monkeypatch, tmp_path, withheld, git_calls
+):
+    crash = MagicMock()
+    crash.bless_withheld.return_value = withheld
+    run = MagicMock(return_value=MagicMock(stdout="abc\n"))
+    monkeypatch.setattr(entry_mod, "CrashHandler", crash)
+    monkeypatch.setattr(entry_mod.subprocess, "run", run)
+    monkeypatch.setattr(entry_mod, "_BOOT_CACHE", tmp_path)
+    entry_mod._record_boot_success()
+    assert run.call_count == git_calls
+    assert (tmp_path / "boot_attempts").exists() is (not withheld)

@@ -28,12 +28,12 @@ class DisplayButton(QtWidgets.QPushButton):
         return self._name
 
     def setPixmap(self, pixmap: QtGui.QPixmap) -> None:
-        """Set widget pixmap"""
+        """Set the pixmap."""
         self.icon_pixmap = pixmap
         self.repaint()
 
     def setSecondaryPixmap(self, pixmap: QtGui.QPixmap) -> None:
-        """Set secondary widget pixmap"""
+        """Set the secondary pixmap."""
         self.icon_pixmap_secondary = pixmap
         self.repaint()
 
@@ -49,17 +49,17 @@ class DisplayButton(QtWidgets.QPushButton):
         self._button_type = type
 
     def text(self) -> str:
-        """Widget text"""
+        """Return the widget text."""
         return self._text
 
     def setText(self, text: str) -> None:
-        """Set widget text"""
+        """Set the text."""
         self._text = text
         self.update()
         super().setText(text)
 
     def setSecondaryText(self, text: str) -> None:
-        """Set widget secondary text"""
+        """Set the secondary text."""
         self._secondary_text = text
         self.update()
 
@@ -75,7 +75,7 @@ class DisplayButton(QtWidgets.QPushButton):
         self.update()
 
     def paintEvent(self, a0: QtGui.QPaintEvent) -> None:
-        """Re-implemented method, paint widget"""
+        """Paint the widget."""
         opt = QtWidgets.QStyleOptionButton()
         self.initStyleOption(opt)
         painter = QtWidgets.QStylePainter(self)
@@ -202,21 +202,21 @@ class DisplayButton(QtWidgets.QPushButton):
                         QtCore.Qt.TextFlag.TextShowMnemonic
                         | QtCore.Qt.AlignmentFlag.AlignHCenter
                         | QtCore.Qt.AlignmentFlag.AlignVCenter,
-                        str(self.text()) if self.text() else str("?"),
+                        str(self.text()) if self.text() else "?",
                     )
                     painter.drawText(
                         _stl_rect,
                         QtCore.Qt.TextFlag.TextShowMnemonic
                         | QtCore.Qt.AlignmentFlag.AlignHCenter
                         | QtCore.Qt.AlignmentFlag.AlignVCenter,
-                        str(self.secondary_text) if self.secondary_text else str("?"),
+                        str(self.secondary_text) if self.secondary_text else "?",
                     )
                     painter.drawText(
                         _mtl_rect,
                         QtCore.Qt.TextFlag.TextShowMnemonic
                         | QtCore.Qt.AlignmentFlag.AlignHCenter
                         | QtCore.Qt.AlignmentFlag.AlignVCenter,
-                        str("/"),
+                        "/",
                     )
                 elif self.display_format == "upper_downer":
                     _mtl = QtCore.QRectF(
@@ -261,13 +261,7 @@ class DisplayButton(QtWidgets.QPushButton):
                         self.secondary_text,
                     )
                 elif self.display_format == "dual":
-                    #
-                    #  _____________________________________
-                    # | <primary icon> ------ primary value |
-                    # |         -------------------         |
-                    # | <second. icon> ------ second. value |
-                    # |_____________________________________|
-                    #
+                    # Two rows, each an icon then its value, split by a divider.
 
                     _icon_size = min(_rect.height() * 0.5, _rect.width() * 0.20) - 4.0
                     _row_height = _rect.height() / 2.0
@@ -275,7 +269,8 @@ class DisplayButton(QtWidgets.QPushButton):
 
                     _first_icon_rect = QtCore.QRectF(
                         _margin,
-                        (_row_height - _icon_size) / 2.0,  # vertically centred in row 1
+                        (_row_height - _icon_size)
+                        / 2.0,  # vertically centered in row 1
                         _icon_size,
                         _icon_size,
                     )
@@ -320,7 +315,7 @@ class DisplayButton(QtWidgets.QPushButton):
                         _margin,
                         _row_height
                         + (_row_height - _icon_size)
-                        / 2.0,  # vertically centred in row 2
+                        / 2.0,  # vertically centered in row 2
                         _icon_size,
                         _icon_size,
                     )
@@ -369,14 +364,14 @@ class DisplayButton(QtWidgets.QPushButton):
                     QtCore.Qt.TextFlag.TextShowMnemonic
                     | QtCore.Qt.AlignmentFlag.AlignHCenter
                     | QtCore.Qt.AlignmentFlag.AlignVCenter,
-                    str(self.text()) if self.text() else str("?"),
+                    str(self.text()) if self.text() else "?",
                 )
                 painter.setPen(QtCore.Qt.PenStyle.NoPen)
         _ = painter.end()
         return
 
     def setProperty(self, name: str, value: typing.Any) -> bool:
-        """Re-implemented method, set widget properties"""
+        """Set widget properties."""
         if name == "icon_pixmap":
             self.icon_pixmap = value
         if name == "secondary_pixmap":

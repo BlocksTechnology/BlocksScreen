@@ -1,6 +1,3 @@
-#
-# Machine manager
-#
 import logging
 import subprocess  # nosec: B404
 import typing
@@ -9,66 +6,69 @@ from PyQt6 import QtCore
 
 logger = logging.getLogger(__name__)
 
+_HOST_MCU_UNIT = "klipper-mcu.service"
+# -n: no tty to prompt on; argvs must match install-updater.sh sudoers rules verbatim.
+_SYSTEMCTL = ("sudo", "-n", "systemctl", "--no-block")
+
 
 class MachineControl(QtCore.QObject):
     service_restart = QtCore.pyqtSignal(str, name="service-restart")
 
     def __init__(self, parent: typing.Optional["QtCore.QObject"]) -> None:
-        super(MachineControl, self).__init__(parent)
+        super().__init__(parent)
         self.setObjectName("MachineControl")
+        self._load_states: dict[str, bool] = {}
 
     @QtCore.pyqtSlot(name="machine_restart")
-    def machine_restart(self):
-        """Reboot machine"""
-        return self._run_command(["sudo", "reboot", "now"])
+    def machine_restart(self) -> str | None:
+        """Reboot the machine."""
+        return self._run_command(["sudo", "-n", "systemctl", "reboot"])
 
     @QtCore.pyqtSlot(name="machine_shutdown")
-    def machine_shutdown(self):
-        """Shutdown machine"""
-        return self._run_command(["sudo", "shutdown", "now"])
+    def machine_shutdown(self) -> str | None:
+        """Shut down the machine."""
+        return self._run_command(["sudo", "-n", "systemctl", "poweroff"])
 
     @QtCore.pyqtSlot(name="restart_klipper_service")
-    def restart_klipper_service(self):
-        """Restart klipper service"""
-        return self._run_command(
-            ["sudo", "systemctl", "restart", "klipper.service", "--no-block"]
-        )
+    def restart_klipper_service(self) -> str | None:
+        """Start the host MCU, then restart Klipper; both are queued, not awaited."""
+        self.restart_klipper_mcu_service()
+        return self._run_command([*_SYSTEMCTL, "restart", "klipper.service"])
 
     @QtCore.pyqtSlot(name="restart_klipper_mcu_service")
-    def restart_klipper_mcu_service(self):
-        """Start klipper-mcu service if not already running"""
-        return self._run_command(["sudo", "systemctl", "start", "klipper-mcu.service"])
+    def restart_klipper_mcu_service(self) -> str | None:
+        """Start klipper-mcu if installed; a running instance is left untouched."""
+        # Before=klipper.service orders this job ahead of a queued Klipper (re)start.
+        if not self._unit_loaded(_HOST_MCU_UNIT):
+            return None
+        return self._run_command([*_SYSTEMCTL, "start", _HOST_MCU_UNIT])
 
     @QtCore.pyqtSlot(name="restart_moonraker_service")
-    def restart_moonraker_service(self):
-        """Restart moonraker service"""
-        return self._run_command(
-            ["sudo", "systemctl", "restart", "moonraker.service", "--no-block"]
-        )
+    def restart_moonraker_service(self) -> str | None:
+        """Restart the Moonraker service."""
+        return self._run_command([*_SYSTEMCTL, "restart", "moonraker.service"])
+
+    def _unit_loaded(self, unit: str) -> bool:
+        """Return True if systemd knows ``unit``; it is absent without a host MCU."""
+        if unit not in self._load_states:
+            out = self._run_command(
+                ["systemctl", "show", "--property=LoadState", "--value", unit]
+            )
+            words = (out or "").split()
+            if not words:
+                return False  # Query failed: ask again next time
+            self._load_states[unit] = words[0] == "loaded"
+        return self._load_states[unit]
 
     def check_service_state(self, service_name: str | None):
-        """Check service status
-
-        Args:
-            service_name (str): service name
-
-        Returns:
-            _type_: output of the command `systemctl is-active <service name>`
-        """
+        """Return the `systemctl is-active` output for *service_name*."""
         if service_name is None:
             return None
         return self._run_command(["systemctl", "is-active", service_name])
 
-    def _run_command(self, command: list[str]):
-        """Runs a shell command.
-
-        Args:
-            command (type: list[string]): The command to be executed .
-
-        Returns:
-            type: The complete output that resulted from the command.
-
-        """
+    def _run_command(self, command: list[str]) -> str | None:
+        """Run a shell command and return its output, or None on failure."""
+        # Callers are Qt slots: an escaping exception aborts the app
         try:
             p = subprocess.run(  # nosec: B603
                 command, check=True, capture_output=True, text=True, timeout=5
@@ -81,10 +81,11 @@ class MachineControl(QtCore.QObject):
                 command,
                 e.stderr.strip(),
             )
-            raise
+            return None
         except (
             subprocess.SubprocessError,
             subprocess.TimeoutExpired,
             FileNotFoundError,
         ):
             logger.error("Caught exception failed to run command %s", command)
+            return None

@@ -1,20 +1,29 @@
 import logging
 import os
+import shlex
 import shutil
 import signal
 import socket
 import subprocess  # nosec B404
 import sys
+import threading
 import typing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from configfile import get_configparser
+from lib.klipper_message_filter import Severity  # noqa: E402
 from lib.panels.mainWindow import MainWindow  # noqa: E402
-from logger import CrashHandler, LogManager, install_crash_handler, setup_logging
+from logger import (
+    APP_LOG_PATH,
+    CrashHandler,
+    LogManager,
+    install_crash_handler,
+    setup_logging,
+)
 from PyQt6 import QtCore, QtGui, QtWidgets  # noqa: E402
-from tools.configuration_manager import ConfigManager
+from tools.configuration_manager import DeviceConfigManager, DeviceConfigWatcher
 
 install_crash_handler()
 
@@ -39,17 +48,7 @@ _LOGO: Path | None = next(
 
 
 class BlocksScreenApp(QtWidgets.QApplication):
-    """QApplication subclass that routes unhandled slot exceptions to CrashHandler."""
-
-    def notify(self, a0: QtCore.QObject, a1: QtCore.QEvent) -> bool:  # type: ignore[override]
-        try:
-            return super().notify(a0, a1)
-        except Exception:
-            exc_type, exc_value, exc_tb = sys.exc_info()
-            handler = CrashHandler._instance
-            if handler is not None and exc_type is not None and exc_value is not None:
-                handler._exception_hook(exc_type, exc_value, exc_tb)
-            return False
+    """Application object; PyQt hands slot and event exceptions to CrashHandler's excepthook."""
 
 
 QtGui.QGuiApplication.setAttribute(
@@ -68,11 +67,7 @@ RESET = "\033[0m"
 
 
 def _write_splash_to_fb0() -> None:
-    """Write precomputed splash to fb0 while KD_GRAPHICS is still active.
-
-    Called from SIGTERM handler so fb0 already shows the splash before X exits,
-    eliminating the brief black frame between X shutdown and ExecStopPost.
-    """
+    """Write the precomputed splash to fb0 on SIGTERM, before window teardown."""
     try:
         if _SPLASH_CACHE.exists():
             _FB0.write_bytes(_SPLASH_CACHE.read_bytes())
@@ -81,12 +76,7 @@ def _write_splash_to_fb0() -> None:
 
 
 def show_splash() -> QtWidgets.QSplashScreen:
-    """Show a fullscreen splash immediately after QApplication is created.
-
-    Centres the logo on a dark background matching the current screen geometry,
-    with a 'Starting ...' message below the logo.
-    Returns the QSplashScreen so the caller can call splash.finish(main_window).
-    """
+    """Show a fullscreen splash at once; the caller runs finish(main_window) on it."""
     screen = QtWidgets.QApplication.primaryScreen()
     geom = screen.geometry() if screen is not None else None
 
@@ -166,18 +156,49 @@ def _setup_sigterm(app: BlocksScreenApp) -> None:
 
 
 def on_quit() -> None:
-    logging.info("Final exit cleanup")
+    # Daemon threads alive here can emit into widgets sip destroys at exit (the stop SEGV).
+    _alive = [t.name for t in threading.enumerate() if t is not threading.main_thread()]
+    logging.info("Final exit cleanup, threads still alive: %s", _alive)
     LogManager.shutdown()
+
+
+conf_man: DeviceConfigManager | None = None
+device_watcher: DeviceConfigWatcher | None = None
 
 
 def initialize_conf_manager() -> None:
     global conf_man
     try:
-        conf_man = ConfigManager(get_configparser())
+        logging.info("[DeviceConfigManager] Initializing...")
+        conf_man = DeviceConfigManager(get_configparser())
     except Exception as e:
-        _logger.error(
+        logging.error(
             "Caught Exception on configuration_manager tool: %s" % e, exc_info=True
         )
+
+
+def _seed_variables(main_window: MainWindow, manager: DeviceConfigManager) -> None:
+    """SAVE_VARIABLE repo keys Klipper lacks: a file append is lost on its next save."""
+    defaults = manager.variable_defaults()
+    sent: set[str] = set()
+
+    def _on_update(status: dict) -> None:
+        live = status.get("variables")
+        if live is None:
+            return
+        for key in defaults.keys() - live.keys() - sent:
+            sent.add(key)
+            logging.info("Seeding Klipper variable %s = %s", key, defaults[key])
+            main_window.run_gcode_signal.emit(
+                f"SAVE_VARIABLE VARIABLE={key} VALUE={shlex.quote(defaults[key])}"
+            )
+
+    def _on_state(_state: str) -> None:
+        # Emits are change-only and a fast restart emits just "ready": clear on any.
+        sent.clear()
+
+    main_window.printer.save_variables_update.connect(_on_update)
+    main_window.ws.klippy_state_signal.connect(_on_state)
 
 
 def _sd_notify(msg: str) -> None:
@@ -196,11 +217,8 @@ def _sd_notify(msg: str) -> None:
 def _setup_watchdog() -> None:
     """Ping the systemd watchdog from the Qt event loop.
 
-    Driving the ping from the event loop (not a background thread) means a
-    frozen UI stops the pings, so systemd's WatchdogSec restarts us. A
-    thread-based ping would keep a hung GUI alive and defeat the watchdog.
-    The interval is derived from WATCHDOG_USEC (half the deadline), falling
-    back to 15s when systemd did not set it.
+    A frozen UI then stops the pings so WatchdogSec restarts it; a thread would not.
+    The interval is half WATCHDOG_USEC, else 15 s.
     """
     usec = os.environ.get("WATCHDOG_USEC", "")
     try:
@@ -215,11 +233,14 @@ def _setup_watchdog() -> None:
 
 
 def _record_boot_success() -> None:
-    """Mark the current commit as last-well-known-good and clear the boot-attempt counter.
+    """Mark this commit known-good and clear the boot counter.
 
-    BlocksScreen-start.sh reads theses to auto-roll-back a crash-looping update.
+    BlocksScreen-start.sh reads both to roll back a crash-looping update.
     """
     log = logging.getLogger(__name__)
+    if CrashHandler.bless_withheld():
+        log.warning("record_boot_success: run degraded by repeated faults, not blessed")
+        return
     try:
         _git = shutil.which("git") or "/usr/bin/git"
         head = subprocess.run(  # nosec B603
@@ -241,8 +262,7 @@ def _record_boot_success() -> None:
             already = marker.read_text().strip()
         except OSError:
             already = ""
-        # Always clear the boot counter; rewrite the commit marker only when it
-        # actually changed (avoids a redundant SD write on every healthy boot).
+        # Rewrite the commit marker only on change, sparing an SD write per boot.
         writes = [("boot_attempts", "0\n")]
         if already != head:
             writes.append(("last_good_commit", head + "\n"))
@@ -255,12 +275,9 @@ def _record_boot_success() -> None:
 
 
 def _force_screen_refresh() -> None:
-    """Repaint the screen so a restarted GUI is presented over the splash.
+    """Repaint so a restarted GUI shows over the frozen feh splash; no-op on cold boot.
 
-    X.Org persists across Qt restarts, so the newly mapped MainWindow never gets
-    an Expose and its first frame is not flushed to the KMS scanout, leaving the
-    feh restart splash frozen on the panel. xrefresh forces the repaint; a no-op
-    on a cold boot.
+    X.Org outlives Qt restarts, so the new window gets no Expose and is never flushed.
     """
     if not os.environ.get("DISPLAY"):
         return
@@ -274,13 +291,9 @@ def _force_screen_refresh() -> None:
 
 
 class _FirstPaintRefresh(QtCore.QObject):
-    """Trigger :func:`_force_screen_refresh` on the window's first paint.
+    """Run :func:`_force_screen_refresh` once on the window's first paint, then detach.
 
-    Event-driven companion to the fixed 300/1500 ms nudges: it fires the repaint
-    the instant the restarted GUI first paints (often well before 300 ms),
-    removing the dependency on a magic delay, then detaches itself. The xrefresh
-    call is deferred via ``singleShot(0)`` so it never blocks inside the paint
-    handler. The fixed nudges remain as a slow-paint safety net.
+    Deferred via ``singleShot(0)`` so xrefresh never blocks the paint handler.
     """
 
     def __init__(self, target: QtCore.QObject) -> None:
@@ -297,15 +310,16 @@ class _FirstPaintRefresh(QtCore.QObject):
 
 if __name__ == "__main__":
     setup_logging(
-        filename="logs/BlocksScreen.log",
-        level=logging.DEBUG,
+        filename=APP_LOG_PATH,
+        level=logging.INFO,
         console_output=True,
-        console_level=logging.DEBUG,
+        console_level=logging.INFO,
         capture_stderr=True,
         capture_stdout=False,
     )
     _logger = logging.getLogger(__name__)
     _logger.info("============ BlocksScreen Initializing ============")
+
     initialize_conf_manager()
     BlocksScreen = BlocksScreenApp([])
     BlocksScreen.setApplicationName("BlocksScreen")
@@ -313,17 +327,44 @@ if __name__ == "__main__":
     BlocksScreen.setDesktopFileName("BlocksScreen")
     _splash = show_splash()
     main_window = MainWindow()
+
+    if conf_man is not None:
+        if conf_man.boot_changed:
+            # Klipper may predate the boot config sync; restart it once that is safe.
+            main_window.request_klipper_restart()
+        _seed_variables(main_window, conf_man)
+        if notice := conf_man.replaced_notice():
+            main_window.show_notifications.emit(
+                "configurator", notice, Severity.WARNING.value, False
+            )
+        # Hotplug: printer.cfg follows plugged-in devices and Klipper reloads it.
+        # Optional: without it the screen works, just without hotplug.
+        try:
+            _logger.info("[DEVICE WATCHER] Initializing...")
+            device_watcher = DeviceConfigWatcher(conf_man, parent=main_window)
+            device_watcher.config_changed.connect(main_window.on_device_config_changed)
+            device_watcher.confirmation_required.connect(
+                main_window.on_device_confirmation_required
+            )
+            main_window.device_config_accepted.connect(device_watcher.accept)
+            main_window.device_config_declined.connect(device_watcher.decline)
+            device_watcher.start()
+            BlocksScreen.aboutToQuit.connect(device_watcher.stop)
+        except Exception as e:  # noqa: BLE001
+            _logger.error("Device hotplug disabled: %s", e, exc_info=True)
+    main_window.notify_selfheal_fault()
     BlocksScreen.processEvents()
     BlocksScreen.aboutToQuit.connect(on_quit)
     _setup_sigterm(BlocksScreen)
-    # Event-driven repaint: fire the moment the window first paints (parented to
-    # main_window so it lives as long as the window).
+
+    # Parented to main_window so it lives as long as the window.
     _FirstPaintRefresh(main_window)
     main_window.show()
+    CrashHandler.mark_window_up()
     _splash.finish(main_window)
     _sd_notify("READY=1")
     _setup_watchdog()
-    # Belt-and-suspenders: fixed nudges still cover a pathologically slow paint.
+    # Fallback: fixed nudges still cover a very slow first paint.
     QtCore.QTimer.singleShot(300, _force_screen_refresh)
     QtCore.QTimer.singleShot(1500, _force_screen_refresh)
     QtCore.QTimer.singleShot(5000, _record_boot_success)

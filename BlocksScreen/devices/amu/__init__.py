@@ -1,13 +1,6 @@
-"""AMU / HAPPY-Hare MMU package
+"""AMU (Happy Hare MMU) support: manager, state models and printer.cfg toggle."""
 
-Architecture:
-    AMUManager (manager.py)
-        └── Main AMU manager its responsible for the AMU backend
-    Models (models.py)
-        └── Data classes for type safety
-        └── Enums for states and types
-"""
-
+from .config_toggler import ConfigToggler, ToggleResult
 from .manager import AMUManager
 from .models import (
     FilamentPos,
@@ -16,14 +9,11 @@ from .models import (
     MMUState,
     SpoolmanSupport,
 )
-from .config_toggler import ConfigToggler
 
 __all__: list[str] = [
-    # manager
     "AMUManager",
-    # config_toggler
     "ConfigToggler",
-    # models
+    "ToggleResult",
     "FilamentPos",
     "GateInfo",
     "GateStatus",

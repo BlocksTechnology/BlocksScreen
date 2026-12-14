@@ -1,15 +1,27 @@
-"""tests/panels/conftest.py — stub MainWindow's heavy dependency tree.
+"""Stub MainWindow's heavy imports so its guards can be unit-tested.
 
-MainWindow pulls in nearly every subsystem (devices, tabs, updater, D-Bus
-comms, generated UI/resource modules) purely to build the widget tree.
-None of that is needed to unit-test a single guard condition in
-``_on_klippy_state``, so every non-PyQt6 import is stubbed as a MagicMock
-module before the real module is imported.
+Every non-PyQt6 import (devices, tabs, updater, D-Bus, generated UI) becomes a
+MagicMock module before the real module is imported.
 """
 
 import sys
 import types
+from pathlib import Path
 from unittest.mock import MagicMock
+
+_project_root = Path(__file__).resolve().parent.parent.parent
+# mainWindow imports the top-level ``logger``, as BlocksScreen.py puts BlocksScreen/ on sys.path.
+_BS_DIR = str(_project_root / "BlocksScreen")
+if _BS_DIR not in sys.path:
+    sys.path.append(_BS_DIR)
+
+# Other test dirs leak a bare MagicMock for "lib.utils" with no teardown, which
+# breaks the real lib.utils imports below; clear stale lib.* entries first.
+for _stale in list(sys.modules):
+    if (_stale == "lib" or _stale.startswith("lib.")) and isinstance(
+        sys.modules[_stale], MagicMock
+    ):
+        del sys.modules[_stale]
 
 _STUB_MODULES = (
     "events",
@@ -20,6 +32,7 @@ _STUB_MODULES = (
     "lib",
     "lib.files",
     "lib.klipper_message_filter",
+    "lib.klippy_status",
     "lib.machine",
     "lib.moonrakerComm",
     "lib.network",
@@ -30,22 +43,20 @@ _STUB_MODULES = (
     "lib.panels.printTab",
     "lib.panels.utilitiesTab",
     "lib.panels.widgets",
-    "lib.panels.widgets.basePopup",
-    "lib.panels.widgets.cancelPage",
-    "lib.panels.widgets.connectionPage",
-    "lib.panels.widgets.loadWidget",
-    "lib.panels.widgets.notificationPage",
-    "lib.panels.widgets.updatePage",
+    "lib.panels.widgets.Common.basePopup",
+    "lib.panels.widgets.MainWindow.cancelPage",
+    "lib.panels.widgets.MainWindow.connectionPage",
+    "lib.panels.widgets.Common.loadWidget",
+    "lib.panels.widgets.MainWindow.notificationPage",
+    "lib.panels.widgets.MainWindow.updatePage",
     "lib.printer",
     "lib.ui",
-    "lib.ui.mainWindow_ui",
     "lib.ui.resources",
     "lib.ui.resources.background_resources_rc",
     "lib.ui.resources.font_rc",
     "lib.ui.resources.graphic_resources_rc",
     "lib.ui.resources.icon_resources_rc",
     "lib.ui.resources.main_menu_resources_rc",
-    "lib.ui.resources.system_resources_rc",
     "lib.ui.resources.top_bar_resources_rc",
     "lib.updater_worker",
     "screensaver",
@@ -56,9 +67,11 @@ for _name in _STUB_MODULES:
     _mod.__path__ = []  # marks it as a package so submodule imports resolve
     sys.modules[_name] = _mod
 
-# events.* is referenced as a bare attribute in type annotations
-# (e.g. ``event: events.WebSocketMessageReceived``), evaluated eagerly at
-# class-definition time — needs to resolve any attribute, not just a fixed set.
+# lib.utils is not stubbed: its widgets have no heavy deps and load from disk.
+sys.modules["lib"].__path__ = [str(_project_root / "BlocksScreen" / "lib")]
+
+# Annotations like ``event: events.WebSocketMessageReceived`` run at class
+# definition, so events must resolve any attribute.
 sys.modules["events"] = MagicMock()
 
 sys.modules["configfile"].BlocksScreenConfig = MagicMock
@@ -69,6 +82,9 @@ sys.modules["lib.files"].Files = MagicMock
 sys.modules["lib.klipper_message_filter"].MessageSource = MagicMock()
 sys.modules["lib.klipper_message_filter"].Severity = MagicMock()
 sys.modules["lib.klipper_message_filter"].match_message = MagicMock()
+sys.modules["lib.klipper_message_filter"].macro_error_text = lambda text: text
+sys.modules["lib.klipper_message_filter"].CONSOLE_ECHO_PREFIX = "BlocksScreen: "
+sys.modules["lib.klippy_status"].KlippyStatus = MagicMock
 sys.modules["lib.machine"].MachineControl = MagicMock
 sys.modules["lib.moonrakerComm"].MoonWebSocket = MagicMock
 sys.modules["lib.network"].WifiIconKey = MagicMock()
@@ -78,13 +94,22 @@ sys.modules["lib.panels.networkWindow"].NetworkControlWindow = MagicMock
 sys.modules["lib.panels.networkWindow"].PixmapCache = MagicMock
 sys.modules["lib.panels.printTab"].PrintTab = MagicMock
 sys.modules["lib.panels.utilitiesTab"].UtilitiesTab = MagicMock
-sys.modules["lib.panels.widgets.basePopup"].BasePopup = MagicMock
-sys.modules["lib.panels.widgets.cancelPage"].CancelPage = MagicMock
-sys.modules["lib.panels.widgets.connectionPage"].ConnectionPage = MagicMock
-sys.modules["lib.panels.widgets.loadWidget"].LoadingOverlayWidget = MagicMock
-sys.modules["lib.panels.widgets.notificationPage"].NotificationPage = MagicMock
-sys.modules["lib.panels.widgets.updatePage"].UpdatePage = MagicMock
+sys.modules["lib.panels.widgets.Common.basePopup"].BasePopup = MagicMock
+sys.modules["lib.panels.widgets.MainWindow.cancelPage"].CancelPage = MagicMock
+sys.modules["lib.panels.widgets.MainWindow.connectionPage"].ConnectionPage = MagicMock
+sys.modules["lib.panels.widgets.Common.loadWidget"].LoadingOverlayWidget = MagicMock
+sys.modules[
+    "lib.panels.widgets.MainWindow.notificationPage"
+].NotificationPage = MagicMock
+
+
+class _UpdatePageStub(MagicMock):
+    """UpdatePage stub that keeps the class constant MainWindow reads."""
+
+    REBOOT_NOTE = "Reboot the printer to finish the update"
+
+
+sys.modules["lib.panels.widgets.MainWindow.updatePage"].UpdatePage = _UpdatePageStub
 sys.modules["lib.printer"].Printer = MagicMock
-sys.modules["lib.ui.mainWindow_ui"].Ui_MainWindow = MagicMock
 sys.modules["lib.updater_worker"].UpdaterWorker = MagicMock
 sys.modules["screensaver"].ScreenSaver = MagicMock

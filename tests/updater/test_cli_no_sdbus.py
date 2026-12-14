@@ -6,6 +6,7 @@ import asyncio
 import builtins
 import fcntl
 import sys
+from unittest.mock import patch
 
 import pytest
 
@@ -19,11 +20,15 @@ def _no_sdbus(monkeypatch):
             raise ModuleNotFoundError("No module named 'sdbus'")
         return real_import(name, *args, **kwargs)
 
-    for mod in [m for m in sys.modules if m == "updater" or m.startswith("updater.")]:
-        monkeypatch.delitem(sys.modules, mod, raising=False)
-    monkeypatch.delitem(sys.modules, "sdbus", raising=False)
-    monkeypatch.setattr(builtins, "__import__", fake_import)
-    yield
+    # patch.dict also drops the copies re-imported here, which delitem would leave behind.
+    with patch.dict(sys.modules):
+        for mod in [
+            m for m in sys.modules if m == "updater" or m.startswith("updater.")
+        ]:
+            del sys.modules[mod]
+        sys.modules.pop("sdbus", None)
+        monkeypatch.setattr(builtins, "__import__", fake_import)
+        yield
 
 
 def test_cli_module_imports_without_sdbus(_no_sdbus):
@@ -99,3 +104,44 @@ class TestWatchdogPingInterval:
 
         monkeypatch.setenv("WATCHDOG_USEC", "not-a-number")
         assert _watchdog_ping_interval() == 15.0
+
+
+class TestYamlProbe:
+    """An idle daemon leaves once a fresh interpreter imports a repaired PyYAML."""
+
+    def test_fresh_interpreter_with_yaml_reports_repaired(self):
+        from updater.__main__ import _yaml_repaired
+
+        assert asyncio.run(_yaml_repaired()) is True
+
+    def test_failing_interpreter_reports_broken(self):
+        from updater.__main__ import _yaml_repaired
+
+        assert asyncio.run(_yaml_repaired("/bin/false")) is False
+
+    def _serve(self, monkeypatch, yaml_broken, results):
+        from updater import __main__ as cli
+
+        calls = []
+
+        async def fake_probe():
+            calls.append(1)
+            return results[len(calls) - 1]
+
+        async def run():
+            stop = asyncio.Event()
+            asyncio.get_running_loop().call_later(0.5, stop.set)
+            await cli._serve(stop, 0.01, yaml_broken)
+            return stop.is_set()
+
+        monkeypatch.setattr(cli, "_YAML_PROBE_S", 0.0)
+        monkeypatch.setattr(cli, "_yaml_repaired", fake_probe)
+        return asyncio.run(run()), calls
+
+    def test_serve_returns_on_repair_before_stop(self, monkeypatch):
+        stopped, calls = self._serve(monkeypatch, True, [False, False, True])
+        assert (stopped, len(calls)) == (False, 3)
+
+    def test_serve_without_broken_yaml_never_probes(self, monkeypatch):
+        stopped, calls = self._serve(monkeypatch, False, [])
+        assert (stopped, calls) == (True, [])

@@ -8,6 +8,8 @@ Before=getty@tty1.service
 Type=simple
 Restart=on-failure
 RestartSec=2
+# Cosmetic, not in _REQUIRED_TREE_PATHS: a tree without it skips the unit instead of looping.
+ExecCondition=/usr/bin/test -s /home/blocks/BlocksScreen/scripts/bs-splash-holder.py
 ExecStart=+/home/blocks/.BlocksScreen-env/bin/python3.11 -S /home/blocks/BlocksScreen/scripts/bs-splash-holder.py
 
 [Install]
