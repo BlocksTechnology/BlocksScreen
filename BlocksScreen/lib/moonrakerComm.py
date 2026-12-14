@@ -17,6 +17,41 @@ from PyQt6 import QtCore, QtWidgets
 
 logger = logging.getLogger(__name__)
 
+# RFC 6455: normal closure and going away (Moonraker sends 1001 on shutdown/restart)
+_EXPECTED_CLOSE_CODES: frozenset[int] = frozenset({1000, 1001})
+
+
+class _DemoteGoodbyeFilter(logging.Filter):
+    """Demote websocket-client's '<error> - goodbye' line; on_error logs it first."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Lower the duplicate disconnect record to DEBUG and keep it."""
+        if record.levelno > logging.DEBUG and str(record.msg).endswith(" - goodbye"):
+            record.levelno = logging.DEBUG
+            record.levelname = logging.getLevelName(logging.DEBUG)
+        return True
+
+
+logging.getLogger("websocket").addFilter(_DemoteGoodbyeFilter())
+
+
+def _server_close_args(error: object) -> tuple[int | None, str | None] | None:
+    """Return (code, reason) if error is a server close, else None."""
+    # websocket-client 1.9.0 passes the raw close frame, 1.9.1+ an exception
+    if isinstance(error, websocket.ABNF):
+        if error.opcode != websocket.ABNF.OPCODE_CLOSE:
+            return None
+        data = error.data.encode() if isinstance(error.data, str) else error.data
+        if not data or len(data) < 2:
+            return None, None
+        return int.from_bytes(data[:2], "big"), data[2:].decode("utf-8", "replace")
+    status_code = getattr(error, "status_code", None)
+    if isinstance(error, websocket.WebSocketConnectionClosedException) and isinstance(
+        status_code, int
+    ):
+        return status_code, getattr(error, "reason", None)
+    return None
+
 
 class OneShotTokenError(Exception):
     """Raised when the websocket oneshot token cannot be fetched."""
@@ -74,6 +109,7 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
         self.ws: websocket.WebSocketApp | None = None
         self._callback = None
         self._wst = None
+        self._close_args: tuple[int | None, str | None] | None = None
         self._request_id = 0
         self.request_table: dict = {}
         self._moonRest = MoonRest(host=self._host, port=self._port)
@@ -153,6 +189,7 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
         if self._closing:
             return False
         _url = f"ws://{self._host}:{self._port}/websocket?token={_oneshot_token}"
+        self._close_args = None
         self.ws = websocket.WebSocketApp(
             _url,
             on_open=self.on_open,
@@ -206,6 +243,21 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
         """Log a websocket error."""
         # First argument is ws second is error message
         _error = args[1] if len(args) == 2 else args[0]
+        _close_args = _server_close_args(_error)
+        if _close_args is not None:
+            # 1.9.0 tears down without the frame; on_close reads the code from here
+            self._close_args = _close_args
+            level = (
+                logging.INFO
+                if _close_args[0] in _EXPECTED_CLOSE_CODES
+                else logging.ERROR
+            )
+            logger.log(
+                level,
+                "Websocket closed by server, code: %s, reason: %s",
+                *_close_args,
+            )
+            return
         # Raising callbacks land here with the socket open; real drops end in on_close.
         logger.error("Websocket error: %s", _error)
 
@@ -220,6 +272,8 @@ class MoonWebSocket(QtCore.QObject, threading.Thread):
             return
         _close_status_code = args[1] if len(args) == 3 else None
         _close_message = args[2] if len(args) == 3 else None
+        if _close_status_code is None and self._close_args is not None:
+            _close_status_code, _close_message = self._close_args
         with self._state_lock:
             self.connected = False
         with self._request_lock:

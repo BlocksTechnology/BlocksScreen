@@ -4,6 +4,7 @@ import base64
 import hashlib
 import importlib
 import json
+import logging
 import socket
 import sys
 import threading
@@ -46,6 +47,15 @@ def ws(qtbot, monkeypatch):
     sock = moonrakerComm.MoonWebSocket(parent)
     yield sock
     del parent
+
+
+@pytest.fixture
+def real_websocket(monkeypatch):
+    """Swap the conftest websocket stub for the real library."""
+    monkeypatch.delitem(sys.modules, "websocket", raising=False)
+    real = importlib.import_module("websocket")
+    monkeypatch.setattr(moonrakerComm, "websocket", real)
+    return real
 
 
 def _notify(sock, method: str) -> None:
@@ -321,13 +331,34 @@ class TestReconnectCycle:
         qtbot.wait(20)
         assert got == [{"error": {"code": -1, "message": "disconnected"}}]
 
-    def test_callback_error_keeps_socket_usable(self, ws):
+    def test_callback_error_keeps_socket_usable(self, ws, real_websocket):
         """A raising callback reaches on_error but the socket stays open."""
         ws.connected = True
         ws.ws = MagicMock()
         ws.on_error(ws.ws, AttributeError("'FilamentTab' has no '_material_filter'"))
         assert ws.send_request("server.info") is True
         ws.ws.close.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("code", "level"), [(1001, logging.INFO), (1011, logging.ERROR)]
+    )
+    def test_server_close_logged_by_code(self, ws, real_websocket, caplog, code, level):
+        """A Moonraker shutdown close logs INFO, an abnormal close stays ERROR."""
+        caplog.set_level(logging.DEBUG)
+        ws.ws = MagicMock()
+        frame = real_websocket.ABNF(
+            opcode=real_websocket.ABNF.OPCODE_CLOSE,
+            data=code.to_bytes(2, "big") + b"Server Shutdown",
+        )
+        lost = []
+        ws.connection_lost[str].connect(lost.append)
+        # websocket-client 1.9.0 order: on_error(frame), goodbye log, on_close bare
+        ws.on_error(ws.ws, frame)
+        logging.getLogger("websocket").error(f"{frame} - goodbye")
+        ws.on_close(ws.ws, None, None)
+        top = max(r.levelno for r in caplog.records)
+        assert top == level
+        assert lost == [f"code: {code} | message Server Shutdown"]
 
     def test_send_while_disconnected_never_calls_back(self, ws, qtbot):
         callback = MagicMock()
