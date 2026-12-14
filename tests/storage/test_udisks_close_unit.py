@@ -37,6 +37,7 @@ class Monitor(mod.UDisksDBusAsync):
     def __init__(self, parent, mode):
         QtCore.QThread.__init__(self, parent)
         self.loop, self.controlled_devs, self._active, self.mode = None, {}, False, mode
+        self._closing = False
 
     def run(self):
         if self.mode == "self":  # SdBusBaseError path
@@ -54,6 +55,7 @@ mon.start()
 if sys.argv[2] == "self":
     assert mon.wait(5000)
     assert getattr(mon, "returned", False), "close() killed its own thread"
+    assert not mon._closing, "in-thread close() would block restarts"
 else:
     QtCore.QThread.msleep(200)
     mon.close()
