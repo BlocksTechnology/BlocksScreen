@@ -2416,14 +2416,15 @@ async def moonraker_refresh_repo(name: str) -> str | None:
 async def klipper_printing(
     sock: Path = KLIPPY_SOCK, timeout: float = 2.0, *, unanswered: bool = False
 ) -> bool:
-    """True while Klipper reports a printing or paused job; unreachable means idle.
+    """True while a ready Klipper runs or pauses a job; unreachable means idle.
 
     A socket that accepts but stays silent past `timeout` returns `unanswered`.
     """
+    # Moonraker's is_printing() rule: a shutdown mid-print leaves print_stats "paused"
     req = {
         "id": 1,
         "method": "objects/query",
-        "params": {"objects": {"print_stats": ["state"]}},
+        "params": {"objects": {"webhooks": ["state"], "print_stats": ["state"]}},
     }
     try:
         async with asyncio.timeout(timeout):
@@ -2435,7 +2436,9 @@ async def klipper_printing(
             finally:
                 writer.close()
                 await writer.wait_closed()
-        state = reply["result"]["status"]["print_stats"]["state"]
+        status = reply["result"]["status"]
+        ready = status["webhooks"]["state"] == "ready"
+        state = status["print_stats"]["state"]
     except TimeoutError:
         logger.debug("klipper print state: no reply in %.1fs", timeout)
         return unanswered
@@ -2449,7 +2452,7 @@ async def klipper_printing(
     ) as exc:
         logger.debug("klipper print state unavailable: %r", exc)
         return False
-    return state in PRINT_ACTIVE_STATES
+    return ready and state in PRINT_ACTIVE_STATES
 
 
 async def wait_for_http_ready(

@@ -2618,8 +2618,8 @@ class TestKlipperPrinting:
         return await asyncio.start_unix_server(handle, sock)
 
     @staticmethod
-    def _state(state: str) -> bytes:
-        status = {"print_stats": {"state": state}}
+    def _state(state: str, klippy: str = "ready") -> bytes:
+        status = {"webhooks": {"state": klippy}, "print_stats": {"state": state}}
         body = {"id": 1, "result": {"eventtime": 1.0, "status": status}}
         return json.dumps(body).encode() + b"\x03"
 
@@ -2639,6 +2639,22 @@ class TestKlipperPrinting:
         sock = tmp_path / "k.sock"
         async with await self._serve(sock, self._state(state)):
             assert await klipper_printing(sock) is active
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("klippy", ["shutdown", "error", "startup"])
+    async def test_stale_job_while_not_ready_is_idle(self, tmp_path, klippy):
+        # A shutdown mid-print leaves print_stats "paused"; the update must still run.
+        sock = tmp_path / "k.sock"
+        async with await self._serve(sock, self._state("paused", klippy)):
+            assert await klipper_printing(sock) is False
+
+    @pytest.mark.asyncio
+    async def test_reply_without_webhooks_is_idle(self, tmp_path):
+        status = {"print_stats": {"state": "printing"}}
+        reply = json.dumps({"id": 1, "result": {"status": status}}).encode() + b"\x03"
+        sock = tmp_path / "k.sock"
+        async with await self._serve(sock, reply):
+            assert await klipper_printing(sock) is False
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

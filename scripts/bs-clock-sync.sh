@@ -65,8 +65,10 @@ _marker_valid() {
 }
 
 _printing() {
-    curl -s --max-time 5 "$MOONRAKER/printer/objects/query?print_stats=state" 2>/dev/null |
-        grep -qE '"state": ?"(printing|paused)"'
+    local s
+    s=$(curl -s --max-time 5 "$MOONRAKER/printer/objects/query?webhooks=state&print_stats=state" 2>/dev/null)
+    # Moonraker's is_printing(): only a ready Klipper prints; a shutdown mid-print leaves "paused".
+    grep -qE '"state": ?"ready"' <<<"$s" && grep -qE '"state": ?"(printing|paused)"' <<<"$s"
 }
 
 _ntp_synced() {

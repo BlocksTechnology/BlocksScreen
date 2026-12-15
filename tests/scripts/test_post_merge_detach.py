@@ -125,8 +125,9 @@ def _wait(
         "curl",
         f'case "$*" in *print_stats*) echo x >>"{pcount}"; '
         f'r=$(sed -n "$(wc -l <"{pcount}")p" "{pfeed}"); '
-        '[ -z "$r" ] && exit 7; '
-        'printf \'{"result":{"status":{"print_stats":{"state": "%s"}}}}\' "$r"; exit 0 ;; esac; '
+        '[ -z "$r" ] && exit 7; k=ready; case "$r" in *:*) k=${r%%:*}; r=${r#*:} ;; esac; '
+        'printf \'{"result":{"status":{"webhooks":{"state": "%s"},'
+        '"print_stats":{"state": "%s"}}}}\' "$k" "$r"; exit 0 ;; esac; '
         f'echo x >>"{count}"; r=$(sed -n "$(wc -l <"{count}")p" "{feed}"); '
         '[ "$r" = fail ] && exit 7; printf \'{"result":{"busy":%s}}\' "${r:-false}"',
     )
@@ -160,6 +161,13 @@ def test_wait_holds_uncapped_while_printing_or_paused(tmp_path: Path) -> None:
     out: list[str] = []
     assert _wait(tmp_path, ["false"], cap=0, prints=prints, out=out) == (0, 1)
     assert out[0].count("deferred until it ends") == 1
+
+
+def test_wait_ignores_a_stale_pause_after_shutdown(tmp_path: Path) -> None:
+    # "klippy:job": a shutdown mid-print leaves print_stats "paused"; that must not hold.
+    out: list[str] = []
+    assert _wait(tmp_path, ["false"], prints=["shutdown:paused"], out=out) == (0, 1)
+    assert "deferred" not in out[0]
 
 
 def test_wait_cap_zero_never_blocks_on_a_moonraker_update(tmp_path: Path) -> None:
