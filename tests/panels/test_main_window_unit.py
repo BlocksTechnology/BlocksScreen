@@ -2,12 +2,35 @@
 
 import sys
 from collections import deque
+from functools import partial
 from types import MethodType, SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 from BlocksScreen.lib.panels.mainWindow import MainWindow, UpdatePage
+from BlocksScreen.lib.printer import Printer
+
+
+@pytest.fixture(autouse=True)
+def _qt_app(qapp) -> None:
+    """Printer is a QObject; give every test a QApplication."""
+
+
+def _make_printer(job_state: str | None = "standby") -> Printer:
+    """Real Printer store: None = Klippy not ready, "" = ready, print_stats not yet reported."""
+    printer = Printer(None, MagicMock())
+    if job_state is not None:
+        printer._set_klippy_ready(True)
+    if job_state:
+        printer._print_stats_object_updated({"state": job_state})
+    return printer
+
+
+def _klippy(win: SimpleNamespace, state: str) -> None:
+    """Deliver a Klippy state the way the app does: Printer first, then MainWindow."""
+    win.printer.on_klippy_status(state)
+    win._on_klippy_state(state)
 
 
 def _make_fake_window(
@@ -30,7 +53,6 @@ def _make_fake_window(
         _try_device_config_restart=MagicMock(),
         _prompt_device_confirmation=MagicMock(),
         _device_restart_pending=False,
-        _heater_levels={},
         _config_reload_on_ready=False,
     )
     win._begin_klipper_restart = MethodType(MainWindow._begin_klipper_restart, win)
@@ -84,6 +106,28 @@ class TestKlippyDisconnectedAutoRestartGuard:
         fake_window.loadscreen.show.assert_called_once()
         assert fake_window._klipper_auto_restart_pending is True
 
+    @pytest.mark.parametrize("state", ["ready", "shutdown", "error"])
+    def test_settled_state_ends_auto_restart(self, state) -> None:
+        # An error page must not sit under the spinner until the 30 s timeout
+        fake_window = _make_fake_window()
+        fake_window._klipper_auto_restart_pending = True
+
+        MainWindow._on_klippy_state(fake_window, state)
+
+        assert fake_window._klipper_auto_restart_pending is False
+        fake_window._klipper_restart_timeout.stop.assert_called_once()
+        fake_window.loadscreen.hide.assert_called_once()
+
+    @pytest.mark.parametrize("state", ["disconnected", "startup"])
+    def test_transient_state_keeps_auto_restart(self, state) -> None:
+        fake_window = _make_fake_window()
+        fake_window._klipper_auto_restart_pending = True
+
+        MainWindow._on_klippy_state(fake_window, state)
+
+        assert fake_window._klipper_auto_restart_pending is True
+        fake_window.loadscreen.hide.assert_not_called()
+
     @pytest.mark.parametrize(
         ("manual_restart_pending", "ws_connected"), [(True, True), (False, False)]
     )
@@ -118,7 +162,7 @@ _MAIN_PAGE_IDX = 0
 _JOB_STATUS_IDX = 3
 
 
-def _make_nav_window(print_state: str) -> SimpleNamespace:
+def _make_nav_window(print_state: str | None) -> SimpleNamespace:
     """Fake window wired so the print-tab navigation guards run against it."""
     print_panel = MagicMock()
     print_panel.indexOf.side_effect = lambda w: {
@@ -129,14 +173,13 @@ def _make_nav_window(print_state: str) -> SimpleNamespace:
     main_content = MagicMock()
     main_content.indexOf.side_effect = lambda w: 0 if w is print_tab else -1
     win = SimpleNamespace(
-        _print_state=print_state,
+        printer=_make_printer(print_state),
         printPanel=print_panel,
         filamentPanel=MagicMock(),
         main_content_widget=main_content,
         printTab=print_tab,
     )
     for name in (
-        "_is_job_active",
         "_print_tab_index",
         "_job_status_index",
         "_main_print_index",
@@ -150,19 +193,19 @@ def _make_nav_window(print_state: str) -> SimpleNamespace:
 class TestPrintTabInvariant:
     """A job (printing OR paused) must keep the print tab off the main page."""
 
-    @pytest.mark.parametrize(
-        ("state", "expected"),
-        [("printing", True), ("paused", True), ("standby", False), ("complete", False)],
-    )
-    def test_is_job_active(self, state, expected) -> None:
-        assert _make_nav_window(state)._is_job_active() is expected
-
     def test_guard_redirects_main_page_when_paused(self) -> None:
         win = _make_nav_window("paused")
         assert win._guard_print_panel(0, _MAIN_PAGE_IDX) == _JOB_STATUS_IDX
 
     def test_guard_keeps_main_page_when_idle(self) -> None:
         win = _make_nav_window("standby")
+        assert win._guard_print_panel(0, _MAIN_PAGE_IDX) == _MAIN_PAGE_IDX
+
+    def test_shutdown_mid_print_frees_main_page(self) -> None:
+        # Klipper reports "paused" after a shutdown mid-print; it must not pin the page.
+        win = _make_nav_window("printing")
+        win.printer.on_klippy_status("shutdown")
+        win.printer._print_stats_object_updated({"state": "paused"})
         assert win._guard_print_panel(0, _MAIN_PAGE_IDX) == _MAIN_PAGE_IDX
 
     def test_guard_leaves_other_pages_untouched(self) -> None:
@@ -182,21 +225,18 @@ class TestPrintTabInvariant:
         win.update_page.hide.assert_not_called()
 
 
-def _make_device_window(**state) -> SimpleNamespace:
+def _make_device_window(job_state: str | None = "standby", **state) -> SimpleNamespace:
     """Fake window running the real device-config prompt/restart methods."""
     win = SimpleNamespace(
+        printer=_make_printer(job_state),
         _klippy_state="ready",
         _klippy_settled_state="ready",
-        _print_state="standby",
-        _print_state_known=True,
-        print_status="idle",
         _popup_toggle=False,
         _update_in_progress=False,
         _klipper_auto_restart_pending=False,
         _device_restart_pending=False,
-        _heater_levels={},
         _finish_screen_hold=False,
-        _reprint_hold=MagicMock(**{"isActive.return_value": False}),
+        _print_start_hold=MagicMock(**{"isActive.return_value": False}),
         _config_reload_on_ready=False,
         _klippy_ready=True,
         _post_update_reconnect=False,
@@ -220,11 +260,9 @@ def _make_device_window(**state) -> SimpleNamespace:
     )
     win.__dict__.update(state)
     for name in (
-        "_is_job_active",
         "request_klipper_restart",
         "_device_restart_blocked",
-        "_heater_on",
-        "_track_heater",
+        "_on_heaters_off",
         "_try_device_config_restart",
         "_retry_device_restart_after_manual",
         "_begin_klipper_restart",
@@ -236,12 +274,16 @@ def _make_device_window(**state) -> SimpleNamespace:
         "_on_device_config_decline",
         "_track_print_state",
         "_on_klippy_state",
-        "_on_reprint_requested",
+        "_on_print_requested",
+        "_on_print_start_hold_expired",
         "_release_finish_screen_hold",
         "_show_cancel_page_if_operational",
         "handle_cancel_print",
     ):
         setattr(win, name, MethodType(getattr(MainWindow, name), win))
+    # partial: a pyqtSlot bound to a non-QObject cannot be connected directly.
+    win.printer.job_state_changed.connect(partial(win._track_print_state))
+    win.printer.heaters_off.connect(partial(win._on_heaters_off))
     return win
 
 
@@ -258,11 +300,11 @@ class TestDeviceConfigRestart:
     @pytest.mark.parametrize(
         "state",
         [
-            {"_print_state": "printing"},
-            {"_print_state": "paused"},
-            {"print_status": "printing"},
+            {"job_state": "printing"},
+            {"job_state": "paused"},
+            {"_print_start_hold": MagicMock(**{"isActive.return_value": True})},
             {"_klippy_state": None},
-            {"_print_state_known": False},
+            {"job_state": ""},
             {"_update_in_progress": True},
             {"_klipper_auto_restart_pending": True},
         ],
@@ -274,7 +316,7 @@ class TestDeviceConfigRestart:
         assert win._device_restart_pending is True
 
     def test_klipper_not_ready_needs_no_print_state(self) -> None:
-        win = _make_device_window(_klippy_state="error", _print_state_known=False)
+        win = _make_device_window(job_state=None, _klippy_state="error")
         win.ws.api.restart_service.return_value = True
         win.request_klipper_restart()
         win.ws.api.restart_service.assert_called_once_with("klipper")
@@ -297,29 +339,29 @@ class TestDeviceConfigRestart:
         )
         win = _make_device_window(HEATER_OFF_SETTLE_MS=2000)
         win.ws.api.restart_service.return_value = True
-        win._track_heater("extruder", "target", 220.0)
-        win._track_heater("", "target", 60.0)
-        win._track_heater("", "power", 1.0)
+        printer = win.printer
+        printer._extruder_object_updated({"target": 220.0})
+        printer._heater_bed_object_updated({"target": 60.0, "power": 1.0})
         win.request_klipper_restart()
-        win._track_heater("extruder", "target", 0.0)
-        win._track_heater("", "target", 0.0)
+        printer._extruder_object_updated({"target": 0.0})
+        printer._heater_bed_object_updated({"target": 0.0})
         # Target cleared but the bed pin is still driven: killing Klippy now shuts the MCU down.
         win.ws.api.restart_service.assert_not_called()
-        win._track_heater("", "power", 0.0)
+        printer._heater_bed_object_updated({"power": 0.0})
         win.ws.api.restart_service.assert_called_once_with("klipper")
         assert delays == [2000]
 
     def test_stale_heater_targets_do_not_block_after_klippy_error(self) -> None:
         win = _make_device_window()
         win.ws.api.restart_service.return_value = True
-        win._track_heater("extruder", "target", 220.0)
+        win.printer._extruder_object_updated({"target": 220.0})
         win.on_device_config_changed(["amu"])
         win.ws.api.restart_service.assert_not_called()
-        win._on_klippy_state("error")
+        _klippy(win, "error")
         win.ws.api.restart_service.assert_called_once_with("klipper")
 
     def test_deferred_restart_runs_when_print_ends(self) -> None:
-        win = _make_device_window(_print_state="complete")
+        win = _make_device_window(job_state="complete")
         win.request_klipper_restart()
         win.ws.api.restart_service.assert_called_once_with("klipper")
 
@@ -335,13 +377,13 @@ class TestDeviceRestartAfterJob:
         )
 
     def _finished(self, end_state: str = "complete") -> SimpleNamespace:
-        win = _make_device_window(_print_state="printing")
+        win = _make_device_window(job_state="printing")
         win.ws.api.restart_service.return_value = True
         win.request_klipper_restart()
         if end_state != "cancelled":
             # jobStatusPage asks for the screen before MainWindow sees the state.
             win.handle_cancel_print(True)
-        win._track_print_state("state", end_state)
+        win.printer._print_stats_object_updated({"state": end_state})
         return win
 
     @pytest.mark.parametrize("end_state", ["complete", "error"])
@@ -349,7 +391,7 @@ class TestDeviceRestartAfterJob:
         win = self._finished(end_state)
         win.cancelpage.show.assert_called_once()
         win._try_device_config_restart()  # e.g. the PrintComplete event retry
-        win._track_print_state("state", "standby")  # another client's reset
+        win.printer._print_stats_object_updated({"state": "standby"})  # another client
         win.ws.api.restart_service.assert_not_called()
 
     def test_cancelled_opens_no_screen_restarts_at_once(self) -> None:
@@ -357,11 +399,11 @@ class TestDeviceRestartAfterJob:
         win.ws.api.restart_service.assert_called_once_with("klipper")
 
     def test_screen_skipped_while_klippy_not_ready_releases_hold(self) -> None:
-        win = _make_device_window(_print_state="printing", _klippy_ready=False)
+        win = _make_device_window(job_state="printing", _klippy_ready=False)
         win.ws.api.restart_service.return_value = True
         win.request_klipper_restart()
         win.handle_cancel_print(True)
-        win._track_print_state("state", "error")
+        _klippy(win, "error")
         win.cancelpage.show.assert_not_called()
         win.ws.api.restart_service.assert_called_once_with("klipper")
         assert win._finish_screen_hold is False
@@ -380,39 +422,44 @@ class TestDeviceRestartAfterJob:
 
     def test_reprint_does_not_restart_under_new_job(self) -> None:
         win = self._finished()
-        win._reprint_hold.isActive.return_value = True
-        win._on_reprint_requested("cube.gcode")
-        win._reprint_hold.start.assert_called_once()
+        win._print_start_hold.isActive.return_value = True
+        win._on_print_requested("cube.gcode")
+        win._print_start_hold.start.assert_called_once()
         win._release_finish_screen_hold()
-        win._track_print_state("state", "standby")
-        win._track_print_state("state", "printing")
-        win._reprint_hold.stop.assert_called_once()
+        win.printer._print_stats_object_updated({"state": "standby"})
+        win.printer._print_stats_object_updated({"state": "printing"})
+        win._print_start_hold.stop.assert_called_once()
         win.ws.api.restart_service.assert_not_called()
 
     def test_refused_reprint_restarts_after_hold(self) -> None:
         win = self._finished()
-        win._reprint_hold.isActive.return_value = True
-        win._on_reprint_requested("cube.gcode")
+        win._print_start_hold.isActive.return_value = True
+        win._on_print_requested("cube.gcode")
         win._release_finish_screen_hold()
         win.ws.api.restart_service.assert_not_called()
-        win._reprint_hold.isActive.return_value = False
-        win._try_device_config_restart()  # hold timeout
+        win._print_start_hold.isActive.return_value = False
+        win._on_print_start_hold_expired()
         win.ws.api.restart_service.assert_called_once_with("klipper")
 
     @pytest.mark.parametrize(
         "before, updating, hides",
-        [("standby", False, True), ("paused", False, False), ("standby", True, False)],
+        [
+            ("standby", False, True),
+            ("paused", False, False),
+            ("standby", True, False),
+            ("", False, True),  # reconnect mid-print: the job is new to this UI
+        ],
     )
     def test_new_job_closes_update_page(self, before, updating, hides) -> None:
-        win = _make_device_window(_print_state=before, _update_in_progress=updating)
-        win._track_print_state("state", "printing")
+        win = _make_device_window(job_state=before, _update_in_progress=updating)
+        win.printer._print_stats_object_updated({"state": "printing"})
         assert win.update_page.hide.called is hides
 
     def test_job_not_seen_running_restarts_at_once(self) -> None:
         # UI started on a finished job: jobStatusPage opens no screen.
-        win = _make_device_window(_print_state="standby")
+        win = _make_device_window(job_state="standby")
         win.ws.api.restart_service.return_value = True
-        win._track_print_state("state", "complete")
+        win.printer._print_stats_object_updated({"state": "complete"})
         win.request_klipper_restart()
         win.ws.api.restart_service.assert_called_once_with("klipper")
 
@@ -440,16 +487,16 @@ class TestDeviceRestartAfterShutdown:
         win = _make_device_window()
         win.ws.api.restart_service.return_value = True
         if change_first:
-            win._print_state = "printing"
+            win.printer._print_stats_object_updated({"state": "printing"})
             win.request_klipper_restart()
-            win._on_klippy_state("shutdown")
+            _klippy(win, "shutdown")
         else:
-            win._on_klippy_state("shutdown")
+            _klippy(win, "shutdown")
             win.request_klipper_restart()
-        win._print_state = "error"
+        win.printer._print_stats_object_updated({"state": "error"})
         win._try_device_config_restart()
         for state in ("disconnected", "startup", "ready"):
-            win._on_klippy_state(state)
+            _klippy(win, state)
         win.ws.api.restart_service.assert_not_called()
         assert win._device_restart_pending is False
 
@@ -472,7 +519,7 @@ class TestDeviceConfirmationPrompt:
     @pytest.mark.parametrize(
         "state",
         [
-            {"_print_state": "printing"},
+            {"job_state": "printing"},
             {"_popup_toggle": True},
             {"_update_in_progress": True},
         ],
@@ -482,6 +529,31 @@ class TestDeviceConfirmationPrompt:
         win.on_device_confirmation_required(["amu"])
         win._show_device_confirmation.assert_not_called()
         assert win._pending_device_confirm == ["amu"]
+
+    # A websocket drop mid-print hides the job; the prompt waits for a ready Klipper.
+    def test_connection_drop_mid_print_waits_for_ready(self) -> None:
+        win = _make_device_window(job_state="printing")
+        win.on_device_confirmation_required(["amu"])
+        win.printer.on_connection_lost("ws closed")
+        win._show_device_confirmation.assert_not_called()
+        win.printer.on_klippy_status("ready")
+        win.printer._print_stats_object_updated({"state": "standby"})
+        win._show_device_confirmation.assert_called_once()
+
+    @pytest.mark.parametrize("klippy", ["shutdown", "error"])
+    def test_prompt_shown_while_klippy_halted(self, klippy) -> None:
+        win = _make_device_window(job_state=None, _klippy_state=klippy)
+        win.on_device_confirmation_required(["amu"])
+        win._show_device_confirmation.assert_called_once()
+
+    def test_prompt_held_by_start_shows_when_hold_expires(self) -> None:
+        hold = MagicMock(**{"isActive.return_value": True})
+        win = _make_device_window(_print_start_hold=hold)
+        win.on_device_confirmation_required(["amu"])
+        win._show_device_confirmation.assert_not_called()
+        hold.isActive.return_value = False
+        win._on_print_start_hold_expired()
+        win._show_device_confirmation.assert_called_once()
 
     def test_accept_and_decline_emit_the_asked_names(self) -> None:
         win = _make_device_window(_device_confirm_names=["amu"])

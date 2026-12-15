@@ -82,7 +82,9 @@ def manager(tmp_path, qapp):
     missing = tmp_path / "nonexistent.cfg"
     mock_ws = MagicMock()
     with patch("BlocksScreen.devices.amu.manager.CONFIG_PATH", missing):
-        yield AMUManager(ws=mock_ws)
+        mgr = AMUManager(ws=mock_ws)
+        mgr.on_klippy_state("ready")
+        yield mgr
 
 
 @pytest.fixture
@@ -92,7 +94,9 @@ def manager_with_cfg(tmp_path, qapp):
     cfg.write_text(_COMMENTED_CFG)
     mock_ws = MagicMock()
     with patch("BlocksScreen.devices.amu.manager.CONFIG_PATH", cfg):
-        yield AMUManager(ws=mock_ws), cfg
+        mgr = AMUManager(ws=mock_ws)
+        mgr.on_klippy_state("ready")
+        yield mgr, cfg
 
 
 class TestAMUManagerInit:
@@ -140,6 +144,19 @@ class TestToggleAMUSystem:
         assert blocker.args == [False]
         assert cfg.read_text() == _COMMENTED_CFG
         mgr._ws.api.firmware_restart.assert_not_called()
+
+    # A shutdown mid-print leaves print_stats "paused"; a halted Klippy prints nothing.
+    def test_stale_pause_after_shutdown_does_not_block(
+        self, manager_with_cfg, qtbot
+    ) -> None:
+        mgr, cfg = manager_with_cfg
+        mgr.on_object_updated("print_stats", "print_stats", {"state": "printing"})
+        mgr.on_klippy_state("shutdown")
+        mgr.on_object_updated("print_stats", "print_stats", {"state": "paused"})
+        with qtbot.waitSignal(mgr.amu_toggled) as blocker:
+            mgr.toggle_amu_system(True)
+        assert blocker.args == [True]
+        assert cfg.read_text() == _UNCOMMENTED_CFG
 
     def test_allowed_once_the_print_ends(self, manager_with_cfg, qtbot) -> None:
         mgr, cfg = manager_with_cfg

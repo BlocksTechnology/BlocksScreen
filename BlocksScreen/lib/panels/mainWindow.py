@@ -180,12 +180,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.klippy_status = KlippyStatus(self.ws, self)
         self.klippy_status.changed.connect(self.conn_window.render)
         self.printer.webhooks_update.connect(self.klippy_status.on_webhooks)
-        self.update_page = UpdatePage()
-        self.printer.print_stats_update[str, str].connect(
-            self.update_page.set_printing_state
-        )
-        self.printer.extruder_update.connect(self.update_page.set_heater_target)
-        self.printer.heater_bed_update.connect(self.update_page.set_heater_target)
+        self.update_page = UpdatePage(self.printer)
+        self.printer.job_state_changed.connect(self.update_page.on_job_state_changed)
         self.updater_worker = UpdaterWorker()
         self._bless_armed = False
         self.update_page.hide()
@@ -276,8 +272,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.query_object_list.connect(self.utilitiesPanel.on_object_list)
         self.printer.extruder_update.connect(self.on_extruder_update)
         self.printer.heater_bed_update.connect(self.on_heater_bed_update)
-        self.printer.extruder_update.connect(self._track_heater)
-        self.printer.heater_bed_update.connect(self._track_heater)
+        self.printer.heaters_off.connect(self._on_heaters_off)
         self.printer.sensor_update.connect(self.on_temp_sensor_update)
         self.printer.object_updated.connect(self.amu_manager.on_object_updated)
         self.amu_manager.run_gcode_signal.connect(self.ws.api.run_gcode)
@@ -395,31 +390,29 @@ class MainWindow(QtWidgets.QMainWindow):
         self.printPanel.call_cancel_panel.connect(self.handle_cancel_print)
         self.printer.display_update.connect(self._handle_display_status)
 
-        # Source of truth for job activity; keeps print tab off the main page mid-job.
-        self._print_state = "standby"
-        self._print_state_known = False
-        self.printer.print_stats_update[str, str].connect(self._track_print_state)
+        # Printer owns job state; it reads "" (unknown) whenever Klippy is not ready.
+        self.printer.job_state_changed.connect(self._track_print_state)
 
-        self.print_status = "idle"
         # Devices awaiting OK for a printer.cfg template, including the open popup's.
         self._pending_device_confirm: list[str] = []
         self._device_confirm_names: list[str] = []
         self._device_config_popup: BasePopup | None = None
         # printer.cfg changed for a device; Klipper must restart to load it.
         self._device_restart_pending = False
-        # Killing Klippy with a heater pin driven trips the MCU max_duration shutdown.
-        self._heater_levels: dict[tuple[str, str], float] = {}
         # Restart waits until the print-finished screen closes.
         self._finish_screen_hold = False
         # hideEvent also fires when an ancestor hides; nothing hides MainWindow.
         self.cancelpage.hidden.connect(self._release_finish_screen_hold)
-        # Reprint sends SDCARD_RESET_FILE first; its standby must not restart Klipper.
-        self._reprint_hold = QtCore.QTimer(self)
-        self._reprint_hold.setSingleShot(True)
-        # Upper bound for a reprint to reach printing; a refused start must not hold.
-        self._reprint_hold.setInterval(30_000)
-        self._reprint_hold.timeout.connect(self._try_device_config_restart)
-        self.cancelpage.reprint_start.connect(self._on_reprint_requested)
+        # A requested print is not "printing" yet (SDCARD_RESET_FILE standby, file load).
+        self._print_start_hold = QtCore.QTimer(self)
+        self._print_start_hold.setSingleShot(True)
+        # Upper bound for a start to reach printing; a refused start must not hold.
+        self._print_start_hold.setInterval(30_000)
+        self._print_start_hold.timeout.connect(self._on_print_start_hold_expired)
+        self.cancelpage.reprint_start.connect(self._on_print_requested)
+        self.printPanel.jobStatusPage_widget.print_start.connect(
+            self._on_print_requested
+        )
         # Shut down since the change: an operator Firmware Restart reloads printer.cfg.
         self._config_reload_on_ready = False
         self.chamber_temp_display.hide()
@@ -561,10 +554,6 @@ class MainWindow(QtWidgets.QMainWindow):
         was_ready = self._klippy_settled_state == "ready"
         if state in ("ready", "shutdown", "error"):
             self._klippy_settled_state = state
-        if state != "ready":
-            # print_stats is re-reported once Klipper is ready again.
-            self._print_state_known = False
-            self._heater_levels.clear()
         if state == "disconnected":
             self._klipper_disconnect_grace.start()
         else:
@@ -582,8 +571,12 @@ class MainWindow(QtWidgets.QMainWindow):
             if self._update_in_progress and was_ready:
                 _logger.warning("Klipper E-stop detected, cancelling active update")
                 self.updater_worker.trigger_cancel()
-        elif state == "ready" and self._klipper_auto_restart_pending:
-            _logger.info("Klipper back online after auto-restart")
+        # Error and shutdown end the restart too; the spinner must not hide their page.
+        if (
+            state in ("ready", "shutdown", "error")
+            and self._klipper_auto_restart_pending
+        ):
+            _logger.info("Klipper settled in %s after auto-restart", state)
             self._klipper_auto_restart_pending = False
             self._klipper_restart_timeout.stop()
             if not self._post_update_reconnect:
@@ -823,8 +816,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _device_prompt_blocked(self) -> str:
         """Return why the device prompt must wait, or '' when it can be shown."""
-        if self._is_job_active() or self.print_status == "printing":
+        if self.printer.job_active or self._print_start_hold.isActive():
             return "a job is running"
+        # A halted Klippy runs no job; else a reconnect may hide one; ready re-prompts
+        halted = self._klippy_state in ("shutdown", "error")
+        if not halted and not self.printer.job_state_known:
+            return "print state not known yet"
         if self._popup_toggle:
             return "popups are disabled"
         if self._update_in_progress:
@@ -899,19 +896,20 @@ class MainWindow(QtWidgets.QMainWindow):
         """Return why the Klipper restart must wait, or '' when it can go ahead."""
         if self._klippy_state is None:
             return "Klipper state not known yet"
-        if self._klippy_state == "ready" and not self._print_state_known:
+        if self._klippy_state == "ready" and not self.printer.job_state_known:
             return "print state not known yet"
-        if self._is_job_active() or self.print_status == "printing":
+        if self.printer.job_active:
             return "a job is running"
-        if self._heater_on():
+        if self.printer.heater_on:
+            # Killing Klippy with a heater pin driven trips the MCU max_duration shutdown
             return "a heater is on"
         if self._config_reload_on_ready:
             # Service restarts cannot clear MCU shutdowns; E-stops never auto-recover.
             return "Klipper is shut down, waiting for the operator's Firmware Restart"
         if self._finish_screen_hold:
             return "the print-finished screen is open"
-        if self._reprint_hold.isActive():
-            return "a reprint is starting"
+        if self._print_start_hold.isActive():
+            return "a print is starting"
         if self._update_in_progress:
             return "an update is running"
         if self._klipper_auto_restart_pending:
@@ -920,21 +918,13 @@ class MainWindow(QtWidgets.QMainWindow):
             return "a restart from the connection page is in progress"
         return ""
 
-    def _heater_on(self) -> bool:
-        return any(level > 0 for level in self._heater_levels.values())
-
-    @QtCore.pyqtSlot(str, str, float, name="track-heater")
-    def _track_heater(self, name: str, field: str, value: float) -> None:
-        """Track heater targets and power; a held restart retries once all are off."""
-        if field not in ("target", "power"):
-            return
-        was_on = self._heater_on()
-        self._heater_levels[(name, field)] = value
-        if was_on and not self._heater_on():
-            # Klipper reports power 0 before the MCU has applied it; let it land first.
-            QtCore.QTimer.singleShot(
-                self.HEATER_OFF_SETTLE_MS, self._try_device_config_restart
-            )
+    @QtCore.pyqtSlot(name="on-heaters-off")
+    def _on_heaters_off(self) -> None:
+        """Retry a held restart once every heater is off."""
+        # Klipper reports power 0 before the MCU has applied it; let it land first.
+        QtCore.QTimer.singleShot(
+            self.HEATER_OFF_SETTLE_MS, self._try_device_config_restart
+        )
 
     @QtCore.pyqtSlot(name="retry-device-restart-after-manual")
     def _retry_device_restart_after_manual(self) -> None:
@@ -969,10 +959,16 @@ class MainWindow(QtWidgets.QMainWindow):
             self._finish_screen_hold = False
             self._try_device_config_restart()
 
-    @QtCore.pyqtSlot(str, name="on-reprint-requested")
-    def _on_reprint_requested(self, _filename: str) -> None:
-        """Hold a pending Klipper restart until the reprint reports printing."""
-        self._reprint_hold.start()
+    @QtCore.pyqtSlot(str, name="on-print-requested")
+    def _on_print_requested(self, _filename: str) -> None:
+        """Hold device prompts and restarts until the requested print reports printing."""
+        self._print_start_hold.start()
+
+    @QtCore.pyqtSlot(name="on-print-start-hold-expired")
+    def _on_print_start_hold_expired(self) -> None:
+        """Run the restart and prompt deferred by a print start that never began."""
+        self._try_device_config_restart()
+        self._prompt_device_confirmation()
 
     @QtCore.pyqtSlot(bool, name="toggle-popups")
     def popup_toggle(self, toggle: bool) -> None:
@@ -998,24 +994,16 @@ class MainWindow(QtWidgets.QMainWindow):
             )
 
     @QtCore.pyqtSlot(str, str, name="track_print_state")
-    def _track_print_state(self, field: str, value: str) -> None:
-        """Track ``print_stats.state`` as the source of truth for job activity."""
-        if field == "state":
-            job_started = value == "printing" and not self._is_job_active()
-            self._print_state = value
-            self._print_state_known = True
-            if value == "printing":
-                self._reprint_hold.stop()
-            if job_started and not self._update_in_progress:
-                # Page jumps leave the update page up (#470); a new job must not hide under it.
+    def _track_print_state(self, previous: str, current: str) -> None:
+        """React to job state edges from Printer ("" = Klippy not ready)."""
+        if current == "printing":
+            self._print_start_hold.stop()
+            # Page jumps leave the update page up (#470); a new job must not hide under it.
+            if previous != "paused" and not self._update_in_progress:
                 self.update_page.hide()
-            if not self._is_job_active():
-                self._try_device_config_restart()
-                self._prompt_device_confirmation()
-
-    def _is_job_active(self) -> bool:
-        """Return True while a job holds the printer, paused included (runouts)."""
-        return self._print_state in ("printing", "paused")
+        if not self.printer.job_active:
+            self._try_device_config_restart()
+            self._prompt_device_confirmation()
 
     def _print_tab_index(self) -> int:
         """Return the tab index of the print tab."""
@@ -1034,7 +1022,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if (
             tab_index == self._print_tab_index()
             and panel_index == self._main_print_index()
-            and self._is_job_active()
+            and self.printer.job_active
         ):
             return self._job_status_index()
         return panel_index
@@ -1043,7 +1031,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """Reset every tab to its first page once the user leaves it."""
         self.filamentPanel.setCurrentIndex(0)
 
-        if self._is_job_active():
+        if self.printer.job_active:
             self.printPanel.setCurrentIndex(self._job_status_index())
             return
         self.printPanel.setCurrentIndex(0)
@@ -1493,7 +1481,6 @@ class MainWindow(QtWidgets.QMainWindow):
                 return True
             return False
         if event.type() == events.PrintStart.type():
-            self.print_status = "printing"
             self.disable_tab_bar()
             try:
                 self.extruder_temp_display.clicked.disconnect()
@@ -1519,7 +1506,6 @@ class MainWindow(QtWidgets.QMainWindow):
             events.PrintComplete.type(),
             events.PrintCancelled.type(),
         ):
-            self.print_status = "idle"
             QtCore.QTimer.singleShot(0, self._prompt_device_confirmation)
             QtCore.QTimer.singleShot(0, self._try_device_config_restart)
             if event.type() == events.PrintCancelled.type():

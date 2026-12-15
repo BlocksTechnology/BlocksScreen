@@ -42,6 +42,14 @@ class ConnectionPage(QtWidgets.QFrame):
     # Klipper's own "use RESTART" cue; FIRMWARE_RESTART cannot recover these errors.
     _HOST_RESTART_HINT: typing.Final[str] = '"RESTART"'
     _NOT_CLEARED: typing.Final[str] = "Restart did not clear the error."
+    # Firmware/host mismatch (klippy.py, error_mcu.py): only a board reflash clears it
+    _FIRMWARE_OUTDATED_KEYS: typing.Final[tuple[str, ...]] = (
+        "mcu protocol error",
+        "protocol error",
+    )
+    _FIRMWARE_OUTDATED_TEXT: typing.Final[str] = (
+        "Controller board firmware is out of date.\nContact support to update it."
+    )
     _MIN_OVERLAY_MS: typing.Final[int] = 2000
     _MAX_RESTART_MS: typing.Final[int] = 120_000
     # Klipper states of a restart still in progress; "" = link down or not yet polled
@@ -89,7 +97,7 @@ class ConnectionPage(QtWidgets.QFrame):
         "rescheduled timer in the past": "Motion rate exceeded\nReduce speed or acceleration.\nPress 'Firmware Restart' to recover.",
         "stepper too far in past": "Stepper timing failure\nReduce speed or acceleration.\nPress 'Firmware Restart' to recover.",
         "communication timeout during homing": "Communication timeout during homing.",
-        "protocol error": "MCU communication protocol error.",
+        "protocol error": _FIRMWARE_OUTDATED_TEXT,
         "config error": "Configuration error\nCheck printer.cfg.\nPress 'Firmware Restart' to recover.",
         "mcu error during connect": "Failed to connect to the MCU.",
         # Klipper error-state first lines (klippy/mcu.py, serialhdl.py, extras/error_mcu.py)
@@ -97,7 +105,7 @@ class ConnectionPage(QtWidgets.QFrame):
         "command request": "Emergency stop activated.",
         "unable to connect": "Cannot reach the controller board.\nCheck its power and USB cable, then\npress 'Firmware Restart'.",
         "failed automated reset of mcu": "The controller board did not reset.\nPower-cycle the printer.",
-        "mcu protocol error": "Controller board firmware is out of date.\nThe firmware must be updated.",
+        "mcu protocol error": _FIRMWARE_OUTDATED_TEXT,
     }
 
     _FIRMWARE_RESTART_STATES: typing.ClassVar[frozenset[ConnectionState]] = frozenset(
@@ -170,6 +178,8 @@ class ConnectionPage(QtWidgets.QFrame):
         self._restart: _RestartPhase = _RestartPhase.IDLE
         # Klipper asked for RESTART, not FIRMWARE_RESTART
         self._host_restart: bool = False
+        # No restart clears a firmware mismatch, so the restart button is hidden
+        self._firmware_outdated: bool = False
 
         self.dot_timer = QtCore.QTimer(self)
         self.dot_timer.setInterval(1000)
@@ -281,7 +291,8 @@ class ConnectionPage(QtWidgets.QFrame):
         self.status_label.setText(f"{self.base_text}{'.' * self.dot_count}")
 
     def _update_restart_label(self, state: ConnectionState) -> None:
-        """Set restart_klipper_button label based on current state."""
+        """Set restart_klipper_button label and visibility from the current state."""
+        self.restart_klipper_button.setVisible(not self._firmware_outdated)
         self.restart_klipper_button.setText(
             "Restart Printer"
             if self._host_restart
@@ -390,6 +401,7 @@ class ConnectionPage(QtWidgets.QFrame):
         if link != "connected":
             # Hold through a short link drop; the 30 s check ends the restart
             self._host_restart = False
+            self._firmware_outdated = False
             self._set_state(
                 self._LINK_STATE_MAP.get(link, ConnectionState.DISCONNECTED)
             )
@@ -411,6 +423,12 @@ class ConnectionPage(QtWidgets.QFrame):
         self._host_restart = (
             mapped == ConnectionState.KLIPPER_ERROR
             and self._HOST_RESTART_HINT in message
+        )
+        self._firmware_outdated = (
+            mapped == ConnectionState.KLIPPER_ERROR
+            and self._strip_shutdown_prefix(message)
+            .lower()
+            .startswith(self._FIRMWARE_OUTDATED_KEYS)
         )
         button = "Restart Printer" if self._host_restart else "Firmware Restart"
         reason = self._build_reason(message, button) if failed else ""
