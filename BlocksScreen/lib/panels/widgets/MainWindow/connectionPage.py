@@ -48,7 +48,7 @@ class ConnectionPage(QtWidgets.QFrame):
         "protocol error",
     )
     _FIRMWARE_OUTDATED_TEXT: typing.Final[str] = (
-        "Controller board firmware is out of date.\nContact support to update it."
+        "Controller board firmware is out of date.\nContact support@blockstec.com to update it."
     )
     _MIN_OVERLAY_MS: typing.Final[int] = 2000
     _MAX_RESTART_MS: typing.Final[int] = 120_000
