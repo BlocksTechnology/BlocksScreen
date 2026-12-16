@@ -401,7 +401,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._device_config_popup: BasePopup | None = None
         # printer.cfg changed for a device; Klipper must restart to load it.
         self._device_restart_pending = False
-        # Survives a UI restart; boot sync reports a change only once
+        # Keeps a held restart across UI restarts; only one run sees the change
         self._restart_marker = RestartMarker()
         # Restart waits until the print-finished screen closes.
         self._finish_screen_hold = False

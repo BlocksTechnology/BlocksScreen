@@ -108,7 +108,6 @@ class ConnectionPage(QtWidgets.QFrame):
         "mcu protocol error": _FIRMWARE_OUTDATED_TEXT,
     }
 
-    # A secondary MCU (toolhead, probe) sits on its own cable; name it
     _UNREACHABLE_BOARD_TEXT: typing.Final[str] = (
         "Cannot reach the '{name}' board.\nCheck its power and cable, then\n"
         "press 'Firmware Restart'."

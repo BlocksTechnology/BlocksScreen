@@ -138,7 +138,6 @@ class Printer(QtCore.QObject):
         self._published_job_state: str = ""
         # Heater (name, "target"|"power") -> last value; reset whenever Klipper leaves ready
         self._heater_levels: dict[tuple[str, str], float] = {}
-        # Job, gcode or heater active when Klipper last left ready; halts clear it
         self._busy_when_ready_lost: bool = False
 
         self.ws.klippy_state_signal.connect(self.on_klippy_status)
