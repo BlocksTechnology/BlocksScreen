@@ -1053,6 +1053,19 @@ class TestDeployHold:
         assert not page._deploy_poll_timer.isActive()
         assert not page._deploy_cap_timer.isActive()
 
+    def test_stale_pause_after_shutdown_keeps_the_hold(self, page, deploy_flag):
+        # A shutdown mid-print leaves print_stats "paused"; no job runs, so keep the lock.
+        page.show_loading = MagicMock()
+        page._show_toast = MagicMock()
+        deploy_flag.touch()
+        assert page.hold_for_deploy() is True
+        page._printer._webhooks_object_updated({"state": "shutdown"})
+        page._printer._print_stats_object_updated({"state": "paused"})
+        page._poll_deploy_flag()
+        assert page._deploy_hold is True
+        assert page._deploy_poll_timer.isActive()
+        page._show_toast.assert_not_called()
+
     def test_dead_units_never_hold_for_a_stale_flag(self, page, deploy_flag):
         # A failed/stopped path unit never clears the flag: holding would lock 900 s per boot.
         deploy_flag.touch()
