@@ -194,6 +194,39 @@ class TestHeaterStore:
         assert not printer.heater_target_above(40.0)
 
 
+class TestBusyWhenReadyLost:
+    @pytest.mark.parametrize(
+        ("update", "busy"),
+        [
+            (None, False),
+            (("_extruder_object_updated", {"target": 200.0}), True),
+            (("_print_stats_object_updated", {"state": "printing"}), True),
+        ],
+    )
+    def test_snapshot_on_leaving_ready(self, printer, update, busy) -> None:
+        printer._set_klippy_ready(True)
+        if update:
+            getattr(printer, update[0])(update[1])
+        printer.on_klippy_status("disconnected")
+        assert printer.busy_when_ready_lost is busy
+
+    @pytest.mark.parametrize("state", ["shutdown", "error", "ready"])
+    def test_halt_or_ready_clears_snapshot(self, printer, state) -> None:
+        printer._set_klippy_ready(True)
+        printer._extruder_object_updated({"target": 200.0})
+        printer.on_klippy_status("disconnected")
+        printer.on_klippy_status("startup")
+        printer.on_klippy_status(state)
+        assert not printer.busy_when_ready_lost
+
+    def test_webhooks_shutdown_clears_snapshot(self, printer) -> None:
+        printer.on_klippy_status("ready")
+        printer._set_klippy_ready(True)
+        printer._extruder_object_updated({"target": 200.0})
+        printer._webhooks_object_updated({"state": "shutdown"})
+        assert not printer.busy_when_ready_lost
+
+
 class TestDisplayMessage:
     @staticmethod
     def _shown(printer) -> list:

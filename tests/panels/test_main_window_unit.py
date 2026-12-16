@@ -54,6 +54,8 @@ def _make_fake_window(
         _prompt_device_confirmation=MagicMock(),
         _device_restart_pending=False,
         _config_reload_on_ready=False,
+        _restart_marker=MagicMock(),
+        printer=_make_printer(),
     )
     win._begin_klipper_restart = MethodType(MainWindow._begin_klipper_restart, win)
     return win
@@ -156,6 +158,25 @@ class TestKlippyDisconnectedAutoRestartGuard:
             fake_window._klipper_disconnect_grace.start.called is manual_restart_pending
         )
 
+    @pytest.mark.parametrize(
+        ("update", "restarts"),
+        [
+            (None, True),
+            (("_extruder_object_updated", {"target": 210.0}), False),
+            (("_print_stats_object_updated", {"state": "printing"}), False),
+        ],
+    )
+    def test_auto_restart_held_when_busy_at_disconnect(self, update, restarts) -> None:
+        # A live but unreachable Klippy may still be heating or printing
+        fake_window = _make_fake_window()
+        if update:
+            getattr(fake_window.printer, update[0])(update[1])
+        fake_window.printer.on_klippy_status("disconnected")
+
+        MainWindow._auto_restart_klipper(fake_window)
+
+        assert fake_window.ws.api.restart_service.called is restarts
+
 
 # Panel indices used by the print-tab invariant fixtures.
 _MAIN_PAGE_IDX = 0
@@ -235,6 +256,7 @@ def _make_device_window(job_state: str | None = "standby", **state) -> SimpleNam
         _update_in_progress=False,
         _klipper_auto_restart_pending=False,
         _device_restart_pending=False,
+        _restart_marker=MagicMock(),
         _finish_screen_hold=False,
         _print_start_hold=MagicMock(**{"isActive.return_value": False}),
         _config_reload_on_ready=False,

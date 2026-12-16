@@ -329,7 +329,7 @@ if __name__ == "__main__":
     main_window = MainWindow()
 
     if conf_man is not None:
-        if conf_man.boot_changed:
+        if conf_man.boot_changed or main_window.restart_held_by_last_run():
             # Klipper may predate the boot config sync; restart it once that is safe.
             main_window.request_klipper_restart()
         _seed_variables(main_window, conf_man)

@@ -138,6 +138,8 @@ class Printer(QtCore.QObject):
         self._published_job_state: str = ""
         # Heater (name, "target"|"power") -> last value; reset whenever Klipper leaves ready
         self._heater_levels: dict[tuple[str, str], float] = {}
+        # Job, gcode or heater active when Klipper last left ready; halts clear it
+        self._busy_when_ready_lost: bool = False
 
         self.ws.klippy_state_signal.connect(self.on_klippy_status)
         self.ws.connection_lost[str].connect(self.on_connection_lost)
@@ -200,6 +202,11 @@ class Printer(QtCore.QObject):
         # Derived on read: a stored flag went stale when the two updates interleaved
         return self._klippy_ready and (self._gcode_running or self.job_active)
 
+    @property
+    def busy_when_ready_lost(self) -> bool:
+        """True if a job, gcode or heater was active when Klipper last left ready."""
+        return self._busy_when_ready_lost
+
     def _publish_job_state(self) -> None:
         """Emit job_state_changed when the derived job state differs from the last one."""
         current = self.job_state
@@ -212,6 +219,7 @@ class Printer(QtCore.QObject):
         """Track readiness; both edges drop print and heater state Klipper re-reports."""
         if ready == self._klippy_ready:
             return
+        self._busy_when_ready_lost = not ready and (self.printer_busy or self.heater_on)
         self._klippy_ready = ready
         # A value stored while not ready may be stale; the ready query re-reads it
         self.printing_state = ""
@@ -294,6 +302,9 @@ class Printer(QtCore.QObject):
     def on_klippy_status(self, state: str):
         """Handle a Klippy state: startup, error, ready, shutdown or disconnect."""
         self._set_klippy_ready(state.lower() == "ready")
+        if state.lower() in ("shutdown", "error"):
+            # A halted MCU has dropped its heaters and the job
+            self._busy_when_ready_lost = False
         if state.lower() == "ready":
             self.request_available_objects_signal.emit()
             if self._klippy_callback is not None:
@@ -413,6 +424,8 @@ class Printer(QtCore.QObject):
             # Webhooks reports a shutdown before server.info; print_stats may lag it
             if _state:
                 self._set_klippy_ready(_state == "ready")
+            if _state in ("shutdown", "error"):
+                self._busy_when_ready_lost = False
             self.webhooks_update.emit(
                 self._webhooks_state, self._webhooks_state_message
             )

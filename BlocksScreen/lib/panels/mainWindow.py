@@ -42,6 +42,7 @@ from lib.updater_worker import UpdaterWorker
 from lib.utils.blocks_tabwidget import NotificationQTabWidget
 from lib.utils.display_button import DisplayButton
 from lib.utils.icon_button import IconButton
+from lib.utils.restart_marker import RestartMarker
 from logger import CrashHandler
 from PyQt6 import QtCore, QtGui, QtWidgets
 from screensaver import ScreenSaver
@@ -400,6 +401,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._device_config_popup: BasePopup | None = None
         # printer.cfg changed for a device; Klipper must restart to load it.
         self._device_restart_pending = False
+        # Survives a UI restart; boot sync reports a change only once
+        self._restart_marker = RestartMarker()
         # Restart waits until the print-finished screen closes.
         self._finish_screen_hold = False
         # hideEvent also fires when an ancestor hides; nothing hides MainWindow.
@@ -567,6 +570,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if state == "ready" and self._device_restart_pending:
                 _logger.info("Firmware Restart loaded the new device config")
                 self._device_restart_pending = False
+                self._restart_marker.clear()
         if state == "shutdown":
             # Reconnects re-report an old shutdown; only ready -> shutdown is an E-stop.
             if self._update_in_progress and was_ready:
@@ -597,6 +601,12 @@ class MainWindow(QtWidgets.QMainWindow):
             or self._update_in_progress
             or not self.ws.connected
         ):
+            return
+        if self.printer.busy_when_ready_lost:
+            # A live but unreachable Klippy may still be printing; the operator decides
+            _logger.warning(
+                "Klipper disconnected while busy; auto-restart left to the operator"
+            )
             return
         _logger.info("Klipper disconnected — auto-restarting service")
         self._begin_klipper_restart()
@@ -890,8 +900,13 @@ class MainWindow(QtWidgets.QMainWindow):
     def request_klipper_restart(self) -> None:
         """Restart Klipper as soon as it is safe (never during a job)."""
         self._device_restart_pending = True
+        self._restart_marker.set()
         self._config_reload_on_ready = self._klippy_state == "shutdown"
         self._try_device_config_restart()
+
+    def restart_held_by_last_run(self) -> bool:
+        """True if an earlier UI run this boot held a Klipper restart that never ran."""
+        return self._restart_marker.pending()
 
     def _device_restart_blocked(self) -> str:
         """Return why the Klipper restart must wait, or '' when it can go ahead."""
@@ -956,6 +971,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         _logger.info("Restarting Klipper to load the new device config")
         self._device_restart_pending = False
+        self._restart_marker.clear()
         self._begin_klipper_restart()
 
     def _release_finish_screen_hold(self) -> None:
