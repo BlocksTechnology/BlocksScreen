@@ -108,6 +108,12 @@ class ConnectionPage(QtWidgets.QFrame):
         "mcu protocol error": _FIRMWARE_OUTDATED_TEXT,
     }
 
+    # A secondary MCU (toolhead, probe) sits on its own cable; name it
+    _UNREACHABLE_BOARD_TEXT: typing.Final[str] = (
+        "Cannot reach the '{name}' board.\nCheck its power and cable, then\n"
+        "press 'Firmware Restart'."
+    )
+
     _FIRMWARE_RESTART_STATES: typing.ClassVar[frozenset[ConnectionState]] = frozenset(
         {
             ConnectionState.KLIPPER_ERROR,
@@ -266,6 +272,11 @@ class ConnectionPage(QtWidgets.QFrame):
 
     def _finish_restart(self) -> None:
         """End a timed-out restart and redraw the current state."""
+        logger.warning(
+            "Restart timed out after %d s (Klipper %s)",
+            self._restart_clock.elapsed() // 1000,
+            self._klippy_state or "unknown",
+        )
         self._stop_restart_overlay()
         self.render(*self._last_render)
 
@@ -279,6 +290,7 @@ class ConnectionPage(QtWidgets.QFrame):
 
     def _end_restart_on_failure(self) -> None:
         """End the restart; the overlay stays up until the minimum hold elapses."""
+        logger.info("Restart ended with Klipper %s", self._klippy_state or "unknown")
         self._end_restart()
         remaining = self._MIN_OVERLAY_MS - self._restart_clock.elapsed()
         if remaining > 0:
@@ -310,6 +322,12 @@ class ConnectionPage(QtWidgets.QFrame):
         )
 
     @staticmethod
+    def _mcu_name(raw: str) -> str:
+        """MCU name from Klipper's "mcu 'NAME': ..." prefix, or "" if absent."""
+        match = re.match(r"\s*mcu '([^']*)'\s*:", raw, re.IGNORECASE)
+        return match.group(1) if match else ""
+
+    @staticmethod
     def _is_halted_before_start(raw: str) -> bool:
         # error_mcu.py "Previous" and mcu.py "during config": the MCU stopped before this Klipper run
         return bool(
@@ -331,6 +349,9 @@ class ConnectionPage(QtWidgets.QFrame):
             return ConnectionPage._STILL_HALTED
         for key, display in ConnectionPage._REASON_MAP.items():
             if lower.startswith(key):
+                name = ConnectionPage._mcu_name(raw)
+                if key == "unable to connect" and name not in ("", "mcu"):
+                    return ConnectionPage._UNREACHABLE_BOARD_TEXT.format(name=name)
                 return display
         # capitalize() would lowercase pin and MCU names
         return line[:1].upper() + line[1:]
@@ -351,6 +372,11 @@ class ConnectionPage(QtWidgets.QFrame):
         self._restart = _RestartPhase.FIRMWARE if is_firmware else _RestartPhase.KLIPPER
         self._restart_from = (
             self._message if self._state in self._FIRMWARE_RESTART_STATES else ""
+        )
+        logger.info(
+            "Operator pressed %s (Klipper %s)",
+            "Firmware Restart" if is_firmware else "Restart Printer",
+            self._klippy_state or "unknown",
         )
         self._restart_clock.start()
         self._overlay_hold_timer.stop()
@@ -373,6 +399,10 @@ class ConnectionPage(QtWidgets.QFrame):
     def _on_restart_30s_elapsed(self) -> None:
         # Escalating during startup would abort a start that is progressing
         if self._restart is _RestartPhase.FIRMWARE and self._klippy_state != "startup":
+            logger.warning(
+                "Firmware Restart not done after 30 s (Klipper %s); restarting Klipper",
+                self._klippy_state or "unknown",
+            )
             self._restart = _RestartPhase.KLIPPER
             self.call_load_panel.emit(True, "Restarting printer…", False)
             self.restart_klipper_clicked.emit()

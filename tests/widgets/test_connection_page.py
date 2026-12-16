@@ -344,6 +344,7 @@ class TestErrorMessages:
         ("raw", "expected"),
         [
             ("mcu 'mcu': Unable to connect", "Cannot reach the controller board"),
+            ("mcu 'beacon': Unable to connect", "Cannot reach the 'beacon' board"),
             ("Failed automated reset of MCU 'mcu'", "did not reset"),
             ("MCU Protocol error\n\nThis is frequently caused", "out of date"),
         ],
