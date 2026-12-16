@@ -273,6 +273,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.printer.extruder_update.connect(self.on_extruder_update)
         self.printer.heater_bed_update.connect(self.on_heater_bed_update)
         self.printer.heaters_off.connect(self._on_heaters_off)
+        self.printer.gcode_idle.connect(self._try_device_config_restart)
         self.printer.sensor_update.connect(self.on_temp_sensor_update)
         self.printer.object_updated.connect(self.amu_manager.on_object_updated)
         self.amu_manager.run_gcode_signal.connect(self.ws.api.run_gcode)
@@ -894,8 +895,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _device_restart_blocked(self) -> str:
         """Return why the Klipper restart must wait, or '' when it can go ahead."""
-        if self._klippy_state is None:
-            return "Klipper state not known yet"
+        # A restarting Moonraker reports startup/disconnected while Klippy may still print.
+        if self._klippy_state in (None, "startup", "disconnected"):
+            return "Klipper state not settled yet"
         if self._klippy_state == "ready" and not self.printer.job_state_known:
             return "print state not known yet"
         if self.printer.job_active:
@@ -903,6 +905,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.printer.heater_on:
             # Killing Klippy with a heater pin driven trips the MCU max_duration shutdown
             return "a heater is on"
+        if self.printer.printer_busy:
+            # TURN_OFF_HEATERS mid-macro: a restart would cut the rest of the macro
+            return "Klipper is running gcode"
         if self._config_reload_on_ready:
             # Service restarts cannot clear MCU shutdowns; E-stops never auto-recover.
             return "Klipper is shut down, waiting for the operator's Firmware Restart"

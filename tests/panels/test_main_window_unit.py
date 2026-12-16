@@ -284,6 +284,7 @@ def _make_device_window(job_state: str | None = "standby", **state) -> SimpleNam
     # partial: a pyqtSlot bound to a non-QObject cannot be connected directly.
     win.printer.job_state_changed.connect(partial(win._track_print_state))
     win.printer.heaters_off.connect(partial(win._on_heaters_off))
+    win.printer.gcode_idle.connect(partial(win._try_device_config_restart))
     return win
 
 
@@ -314,6 +315,25 @@ class TestDeviceConfigRestart:
         win.request_klipper_restart()
         win.ws.api.restart_service.assert_not_called()
         assert win._device_restart_pending is True
+
+    def test_held_until_print_stats_reported_then_runs(self) -> None:
+        # Ready arrives before the print_stats query reply; a job may still be running.
+        win = _make_device_window(job_state="")
+        win.ws.api.restart_service.return_value = True
+        win.request_klipper_restart()
+        assert win._device_restart_blocked() == "print state not known yet"
+        win.printer._print_stats_object_updated({"state": "standby"})
+        win.ws.api.restart_service.assert_called_once_with("klipper")
+
+    @pytest.mark.parametrize("state", ["startup", "disconnected"])
+    def test_moonraker_restart_mid_print_keeps_the_hold(self, state) -> None:
+        # Restarted Moonraker says startup/disconnected while Klippy still prints.
+        win = _make_device_window(job_state="printing")
+        win.ws.api.restart_service.return_value = True
+        win.request_klipper_restart()
+        win.printer.on_connection_lost("code: 1001")
+        _klippy(win, state)
+        win.ws.api.restart_service.assert_not_called()
 
     def test_klipper_not_ready_needs_no_print_state(self) -> None:
         win = _make_device_window(job_state=None, _klippy_state="error")
@@ -350,6 +370,24 @@ class TestDeviceConfigRestart:
         printer._heater_bed_object_updated({"power": 0.0})
         win.ws.api.restart_service.assert_called_once_with("klipper")
         assert delays == [2000]
+
+    def test_held_while_gcode_runs_after_heaters_off(self, monkeypatch) -> None:
+        # TURN_OFF_HEATERS then G4 in one macro: the restart waits for the macro end.
+        monkeypatch.setattr(
+            "BlocksScreen.lib.panels.mainWindow.QtCore.QTimer.singleShot",
+            lambda _ms, fn: fn(),
+        )
+        win = _make_device_window(HEATER_OFF_SETTLE_MS=2000)
+        win.ws.api.restart_service.return_value = True
+        printer = win.printer
+        printer._extruder_object_updated({"target": 220.0})
+        win.request_klipper_restart()
+        printer._idle_timeout_object_updated({"state": "Printing"})
+        printer._extruder_object_updated({"target": 0.0})
+        win.ws.api.restart_service.assert_not_called()
+        assert win._device_restart_blocked() == "Klipper is running gcode"
+        printer._idle_timeout_object_updated({"state": "Ready"})
+        win.ws.api.restart_service.assert_called_once_with("klipper")
 
     def test_stale_heater_targets_do_not_block_after_klippy_error(self) -> None:
         win = _make_device_window()
@@ -507,6 +545,9 @@ class TestDeviceRestartAfterShutdown:
         win._on_klippy_state("shutdown")
         win._on_klippy_state("startup")
         win.request_klipper_restart()
+        win.ws.api.restart_service.assert_not_called()
+        _klippy(win, "ready")
+        win.printer._print_stats_object_updated({"state": "standby"})
         win.ws.api.restart_service.assert_called_once_with("klipper")
 
 

@@ -66,6 +66,7 @@ class Printer(QtCore.QObject):
     # (previous, current) job_state; "" means unknown (Klipper not ready)
     job_state_changed = QtCore.pyqtSignal(str, str, name="job_state_changed")
     heaters_off = QtCore.pyqtSignal(name="heaters_off")
+    gcode_idle = QtCore.pyqtSignal(name="gcode_idle")
 
     load_filament_update = QtCore.pyqtSignal(dict, name="load_filament_update")
     unload_filament_update = QtCore.pyqtSignal(dict, name="unload_filament_update")
@@ -603,8 +604,12 @@ class Printer(QtCore.QObject):
         self, value: dict, name: str = "idle_timeout"
     ) -> None:
         if "state" in value:
-            self.idle_timeout_update[str, str].emit("state", value["state"])
+            was_running = self._gcode_running
+            # Set before emitting so slots reading printer_busy see the new state
             self._gcode_running = value["state"].lower() == "printing"
+            self.idle_timeout_update[str, str].emit("state", value["state"])
+            if was_running and not self._gcode_running:
+                self.gcode_idle.emit()
         if "printing_time" in value:
             self.idle_timeout_update[str, float].emit(
                 "printing_time", value["printing_time"]
