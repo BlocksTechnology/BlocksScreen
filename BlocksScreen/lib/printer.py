@@ -63,6 +63,10 @@ class Printer(QtCore.QObject):
     output_pin_update = QtCore.pyqtSignal(str, str, float, name="output_pin_update")
     gcode_macro_update = QtCore.pyqtSignal(str, dict, name="gcode_macro_update")
     webhooks_update = QtCore.pyqtSignal(str, str, name="webhooks_update")
+    # (previous, current) job_state; "" means unknown (Klipper not ready)
+    job_state_changed = QtCore.pyqtSignal(str, str, name="job_state_changed")
+    heaters_off = QtCore.pyqtSignal(name="heaters_off")
+    gcode_idle = QtCore.pyqtSignal(name="gcode_idle")
 
     load_filament_update = QtCore.pyqtSignal(dict, name="load_filament_update")
     unload_filament_update = QtCore.pyqtSignal(dict, name="unload_filament_update")
@@ -100,7 +104,10 @@ class Printer(QtCore.QObject):
         {"beacon", "cartographer", "btt_eddy_usb"}
     )
     configfile: dict = {}
-    printing: bool = False
+    _JOB_ACTIVE_STATES: typing.ClassVar[frozenset[str]] = frozenset(
+        {"printing", "paused"}
+    )
+    # Last raw print_stats.state; read job_state, which is "" unless Klipper is ready
     printing_state: str = ""
     print_file_loaded: bool = False
     # idle_timeout "Printing": Klipper holds the gcode mutex, not only during a print
@@ -126,7 +133,15 @@ class Printer(QtCore.QObject):
             "bed": _heater_attributes.copy(),
         }
 
+        # Moonraker's is_printing() rule: a print state counts only while Klippy is ready
+        self._klippy_ready: bool = False
+        self._published_job_state: str = ""
+        # Heater (name, "target"|"power") -> last value; reset whenever Klipper leaves ready
+        self._heater_levels: dict[tuple[str, str], float] = {}
+        self._busy_when_ready_lost: bool = False
+
         self.ws.klippy_state_signal.connect(self.on_klippy_status)
+        self.ws.connection_lost[str].connect(self.on_connection_lost)
         self.request_available_objects_signal.connect(self.ws.api.get_available_objects)
         self.request_object_subscription_signal.connect(self.ws.api.object_subscription)
         self.query_printer_object.connect(self.ws.api.object_query)
@@ -146,10 +161,93 @@ class Printer(QtCore.QObject):
         )
 
     @property
+    def klippy_ready(self) -> bool:
+        """True while Klippy is ready and the websocket is up."""
+        return self._klippy_ready
+
+    @property
+    def job_state(self) -> str:
+        """Return print_stats.state while Klippy is ready, else "" (unknown)."""
+        return self.printing_state if self._klippy_ready else ""
+
+    @property
+    def job_active(self) -> bool:
+        """True while a print is running or paused (runouts included)."""
+        return self.job_state in self._JOB_ACTIVE_STATES
+
+    @property
+    def job_state_known(self) -> bool:
+        """True once a ready Klipper has reported print_stats.state."""
+        return bool(self.job_state)
+
+    @property
+    def heater_on(self) -> bool:
+        """True while a ready Klipper reports any heater target or power above 0."""
+        return self._klippy_ready and any(v > 0 for v in self._heater_levels.values())
+
+    def heater_target_above(self, celsius: float) -> bool:
+        """Return True if a ready Klipper reports a heater target above *celsius*."""
+        if not self._klippy_ready:
+            return False
+        return any(
+            value > celsius
+            for (_name, field), value in self._heater_levels.items()
+            if field == "target"
+        )
+
+    @property
     def printer_busy(self) -> bool:
         """True while Klipper runs any gcode, or a print is running or paused."""
         # Derived on read: a stored flag went stale when the two updates interleaved
-        return self._gcode_running or self.printing_state in ("printing", "paused")
+        return self._klippy_ready and (self._gcode_running or self.job_active)
+
+    @property
+    def busy_when_ready_lost(self) -> bool:
+        """True if a job, gcode or heater was active when Klipper last left ready."""
+        return self._busy_when_ready_lost
+
+    def _publish_job_state(self) -> None:
+        """Emit job_state_changed when the derived job state differs from the last one."""
+        current = self.job_state
+        if current == self._published_job_state:
+            return
+        previous, self._published_job_state = self._published_job_state, current
+        self.job_state_changed.emit(previous, current)
+
+    def _set_klippy_ready(self, ready: bool) -> None:
+        """Track readiness; both edges drop print and heater state Klipper re-reports."""
+        if ready == self._klippy_ready:
+            return
+        self._busy_when_ready_lost = not ready and (self.printer_busy or self.heater_on)
+        self._klippy_ready = ready
+        # A value stored while not ready may be stale; the ready query re-reads it
+        self.printing_state = ""
+        self._gcode_running = False
+        self._heater_levels.clear()
+        self._publish_job_state()
+        if ready:
+            # Klipper replies in request order: heater state before print_stats.
+            self.query_printer_object.emit(
+                {
+                    "extruder": ["target", "power"],
+                    "heater_bed": ["target", "power"],
+                    "idle_timeout": None,
+                    "print_stats": None,
+                    "virtual_sdcard": None,
+                }
+            )
+
+    @QtCore.pyqtSlot(str, name="on_connection_lost")
+    def on_connection_lost(self, _reason: str) -> None:
+        """Mark Klippy not ready; Moonraker re-reports its state on reconnect."""
+        self._set_klippy_ready(False)
+
+    def _track_heater_level(self, name: str, field: str, value: float) -> None:
+        """Store a heater target/power; emit heaters_off when the last one drops to 0."""
+        was_on = self.heater_on
+        self._heater_levels[(name, field)] = value
+        if was_on and not self.heater_on:
+            self.heaters_off.emit()
 
     def clear_printer_objs(self) -> None:
         """Clear all tracking of printer object"""
@@ -158,10 +256,10 @@ class Printer(QtCore.QObject):
         self.configfile.clear()
         self._routine_status.clear()
         self._display_message = None
-        self.printing = False
         self.printing_state = ""
         self.print_file_loaded = False
         self._gcode_running = False
+        self._heater_levels.clear()
         self.current_loaded_file = ""
         self.current_loaded_file_metadata = ""
         _heater_attributes: dict = {
@@ -202,17 +300,12 @@ class Printer(QtCore.QObject):
     @QtCore.pyqtSlot(str, name="on_klippy_status")
     def on_klippy_status(self, state: str):
         """Handle a Klippy state: startup, error, ready, shutdown or disconnect."""
+        self._set_klippy_ready(state.lower() == "ready")
+        if state.lower() in ("shutdown", "error"):
+            # A halted MCU has dropped its heaters and the job
+            self._busy_when_ready_lost = False
         if state.lower() == "ready":
             self.request_available_objects_signal.emit()
-            # Klipper replies in request order: heater state before print_stats.
-            _query_request: dict = {
-                "extruder": ["target", "power"],
-                "heater_bed": ["target", "power"],
-                "idle_timeout": None,
-                "print_stats": None,
-                "virtual_sdcard": None,
-            }
-            self.query_printer_object.emit(_query_request)
             if self._klippy_callback is not None:
                 self._klippy_callback(state)
             self.klippy_state_changed.emit(state)
@@ -326,11 +419,16 @@ class Printer(QtCore.QObject):
             self._webhooks_state_message = value.get(
                 "state_message", self._webhooks_state_message
             )
+            _state: str = self._webhooks_state
+            # Webhooks reports a shutdown before server.info; print_stats may lag it
+            if _state:
+                self._set_klippy_ready(_state == "ready")
+            if _state in ("shutdown", "error"):
+                self._busy_when_ready_lost = False
             self.webhooks_update.emit(
                 self._webhooks_state, self._webhooks_state_message
             )
             logger.debug("Webhooks message received")
-            _state: str = self._webhooks_state
             if _state == "shutdown":
                 return
             _state_upper = _state[0].upper()
@@ -455,12 +553,14 @@ class Printer(QtCore.QObject):
             self.heaters_object[f"{extruder_name}"]["target_temperature"] = value[
                 "target"
             ]
+            self._track_heater_level(extruder_name, "target", value["target"])
         if "can_extrude" in value:
             self.heaters_object[f"{extruder_name}"]["can_extrude"] = value[
                 "can_extrude"
             ]
         if "power" in value:
             self.extruder_update.emit(extruder_name, "power", value["power"])
+            self._track_heater_level(extruder_name, "power", value["power"])
         if "pressure_advance" in value:
             self.extruder_update.emit(
                 extruder_name, "pressure_advance", value["pressure_advance"]
@@ -483,8 +583,10 @@ class Printer(QtCore.QObject):
         if "target" in value:
             self.heater_bed_update.emit(heater_name, "target", value["target"])
             self.heaters_object["bed"]["target_temperature"] = value["target"]
+            self._track_heater_level(heater_name, "target", value["target"])
         if "power" in value:
             self.heater_bed_update.emit(heater_name, "power", value["power"])
+            self._track_heater_level(heater_name, "power", value["power"])
 
     def _fan_speed(self, section: str, speed: float) -> float:
         """Return the requested speed (0-1); Klipper reports it scaled by max_power."""
@@ -514,8 +616,12 @@ class Printer(QtCore.QObject):
         self, value: dict, name: str = "idle_timeout"
     ) -> None:
         if "state" in value:
-            self.idle_timeout_update[str, str].emit("state", value["state"])
+            was_running = self._gcode_running
+            # Set before emitting so slots reading printer_busy see the new state
             self._gcode_running = value["state"].lower() == "printing"
+            self.idle_timeout_update[str, str].emit("state", value["state"])
+            if was_running and not self._gcode_running:
+                self.gcode_idle.emit()
         if "printing_time" in value:
             self.idle_timeout_update[str, float].emit(
                 "printing_time", value["printing_time"]
@@ -554,15 +660,10 @@ class Printer(QtCore.QObject):
         if "state" in values:
             self.print_stats_update[str, str].emit("state", values["state"])
             self.printing_state = values.get("state") or ""
+            self._publish_job_state()
             if not self.printing_state:
                 return
-            if values["state"] == "standby" or values["state"] == "error":
-                self.print_file_loaded = False
-                self.printing = False
-            else:
-                self.print_file_loaded = True
-                if values["state"] == "printing" or values["state"] == "pause":
-                    self.printing = True
+            self.print_file_loaded = values["state"] not in ("standby", "error")
         if "message" in values:
             self.print_stats_update[str, str].emit("message", values["message"])
         if "info" in values:

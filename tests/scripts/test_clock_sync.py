@@ -185,6 +185,7 @@ def _run(
     synced: bool = False,
     floor: int = 0,
     print_state: str | None = "standby",
+    klippy: str = "ready",
     verified: bool = False,
     disabled: bool = False,
     syncs_mid_run: bool = False,
@@ -223,8 +224,8 @@ def _run(
     (shim / "curl").write_text(
         "#!/bin/sh\nexit 7\n"
         if print_state is None
-        else '#!/bin/sh\nprintf \'{"result":{"status":{"print_stats":'
-        f'{{"state":"{print_state}"}}}}}}}}\'\n'
+        else '#!/bin/sh\nprintf \'{"result":{"status":{"webhooks":'
+        f'{{"state":"{klippy}"}},"print_stats":{{"state":"{print_state}"}}}}}}}}\'\n'
     )
     # A set now freezes the script's own clock reads, so measured offsets are exact.
     frozen = (
@@ -401,6 +402,16 @@ def test_moonraker_down_does_not_block_the_step(tmp_path: Path, tls) -> None:
     out, set_args, marker, _ = _run(tmp_path, tls, [_AHEAD] * 2, print_state=None)
     assert "@" in set_args, out
     assert marker
+
+
+def test_stale_pause_after_shutdown_does_not_block_the_step(
+    tmp_path: Path, tls
+) -> None:
+    """A shutdown mid-print leaves print_stats "paused"; no job runs, so step."""
+    out, set_args, _, _ = _run(
+        tmp_path, tls, [_AHEAD] * 2, print_state="paused", klippy="shutdown"
+    )
+    assert "@" in set_args, out
 
 
 def test_stops_at_first_agreeing_pair(tmp_path: Path, tls) -> None:

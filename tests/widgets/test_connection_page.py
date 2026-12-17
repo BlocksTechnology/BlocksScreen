@@ -344,6 +344,7 @@ class TestErrorMessages:
         ("raw", "expected"),
         [
             ("mcu 'mcu': Unable to connect", "Cannot reach the controller board"),
+            ("mcu 'beacon': Unable to connect", "Cannot reach the 'beacon' board"),
             ("Failed automated reset of MCU 'mcu'", "did not reset"),
             ("MCU Protocol error\n\nThis is frequently caused", "out of date"),
         ],
@@ -574,6 +575,20 @@ _MCU_CONNECT_ERROR = (
     "config, and restart the host software.\n"
     "Error configuring printer\n"
 )
+# error_mcu.py _check_protocol_error layout
+_PROTOCOL_ERROR = (
+    "MCU Protocol error\n\n"
+    "This is frequently caused by running an older version of the\n"
+    "firmware on the MCU(s). Fix by recompiling and flashing the\n"
+    "firmware.\n\n"
+    "Your Klipper version is: v0.13.0-300\n"
+    "MCU(s) which should be updated:\n"
+    "mcu: Current version v0.13.0-225\n"
+    "Up-to-date MCU(s):\n<none>\n\n"
+    'Once the underlying issue is corrected, use the "RESTART"\n'
+    "command to reload the config and restart the host software.\n\n"
+    "Unknown command: config_trigger_analog\n"
+)
 
 
 class TestConfigErrorRestart:
@@ -624,6 +639,25 @@ class TestConfigErrorRestart:
         feed.server_info("startup")
         feed.webhooks("error", _MCU_CONNECT_ERROR)
         assert page._NOT_CLEARED not in page.status_label.text()
+
+    def test_protocol_error_hides_restart_and_asks_for_support(self, feed):
+        feed.webhooks("error", _PROTOCOL_ERROR)
+        page = feed.page
+        assert page.restart_klipper_button.isHidden()
+        assert page.status_label.text() == (
+            "A printer error has occurred.\n" + page._FIRMWARE_OUTDATED_TEXT
+        )
+
+    def test_restart_shown_again_after_protocol_error_clears(self, feed):
+        feed.webhooks("error", _PROTOCOL_ERROR)
+        feed.webhooks("shutdown", "MCU 'mcu' shutdown: Timer too close")
+        assert not feed.page.restart_klipper_button.isHidden()
+        assert feed.page.restart_klipper_button.text() == "Firmware Restart"
+
+    def test_link_drop_restores_restart_button(self, feed):
+        feed.webhooks("error", _PROTOCOL_ERROR)
+        feed.page.render("lost", "", "")
+        assert not feed.page.restart_klipper_button.isHidden()
 
     def test_label_and_action_agree_when_restart_times_out(self, feed, qtbot):
         feed.webhooks("error", _CONFIG_ERROR)

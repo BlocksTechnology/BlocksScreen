@@ -77,13 +77,12 @@ class BabystepPage(QtWidgets.QWidget):
         )
         self._baby_stepchange = True
 
-    @QtCore.pyqtSlot(str, str, name="on_print_state_update")
-    def on_print_state_update(self, field: str, value: str) -> None:
+    @QtCore.pyqtSlot(str, str, name="on_job_state_changed")
+    def on_job_state_changed(self, _previous: str, current: str) -> None:
         """Enable move buttons only while the printer is actively printing."""
-        if "state" in field:
-            printing = value == "printing"
-            self.bbp_mvup.setEnabled(printing)
-            self.bbp_mvdown.setEnabled(printing)
+        printing = current == "printing"
+        self.bbp_mvup.setEnabled(printing)
+        self.bbp_mvdown.setEnabled(printing)
 
     def _set_z_offset(self, value: float) -> None:
         """Update the active step size."""

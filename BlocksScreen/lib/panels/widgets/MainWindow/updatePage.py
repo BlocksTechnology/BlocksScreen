@@ -50,6 +50,19 @@ def _compact_version(describe: str) -> str:
 _REFUSED_CRASHED = "refusing a release that crashed on this printer"
 
 
+class PrinterState(typing.Protocol):
+    """Printer state the update page gates on; lib.printer.Printer implements it."""
+
+    @property
+    def job_state(self) -> str:
+        """Return print_stats.state while Klippy is ready, else ""."""
+        ...  # pylint: disable=unnecessary-ellipsis
+
+    def heater_target_above(self, celsius: float) -> bool:
+        """Return True if a ready Klipper reports a heater target above *celsius*."""
+        ...  # pylint: disable=unnecessary-ellipsis
+
+
 class UpdatePage(QtWidgets.QWidget):
     request_update: typing.ClassVar[QtCore.pyqtSignal] = QtCore.pyqtSignal(
         str, name="request-update"
@@ -98,12 +111,14 @@ class UpdatePage(QtWidgets.QWidget):
     REBOOT_NOTE: typing.Final[str] = "Reboot the printer to finish the update"
     # Same states the daemon's klipper_printing() and bs_wait_moonraker_idle wait on.
     _PRINT_ACTIVE: typing.ClassVar[frozenset[str]] = frozenset({"printing", "paused"})
+    # "" = Klipper not ready: nothing can print, so updating is allowed (Moonraker rule)
     _IDLE_STATES: typing.ClassVar[frozenset[str]] = frozenset(
         {"standby", "complete", "cancelled", "error", ""}
     )
 
-    def __init__(self) -> None:
+    def __init__(self, printer: PrinterState) -> None:
         super().__init__()
+        self._printer = printer
         self._chevron_right: QtGui.QPixmap = QtGui.QPixmap()
         self._chevron_down: QtGui.QPixmap = QtGui.QPixmap()
         self._setup_ui()
@@ -120,9 +135,7 @@ class UpdatePage(QtWidgets.QWidget):
         self.reload_btn.clicked.connect(self._request_status_debounced)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_StyledBackground, True)
         self._busy: bool = False
-        self._printing_state: str = ""
         self._reboot_announced: bool = False
-        self._heaters: dict[str, float] = {}
         self._update_avail: bool = False
         self._post_update_status_pending: bool = False
         self._overlay_shown: bool = False
@@ -165,29 +178,22 @@ class UpdatePage(QtWidgets.QWidget):
     def _request_status_debounced(self) -> None:
         self._status_debounce.start(500)
 
-    def set_printing_state(self, key: str, value: str) -> None:
-        """Cache the printer state so update safety checks can block mid-print updates."""
-        if key == "state":
-            self._printing_state = value
-            self._announce_reboot()
+    @QtCore.pyqtSlot(str, str, name="on-job-state-changed")
+    def on_job_state_changed(self, _previous: str, _current: str) -> None:
+        """Re-check the reboot prompt once the job state changes."""
+        self._announce_reboot()
 
     def _announce_reboot(self) -> None:
-        """Emit reboot_needed once per start, when the printer is known to be idle."""
+        """Emit reboot_needed once per start, when no print runs (Update button rule)."""
         if (
             self._reboot_announced
             or self._busy
-            or not self._printing_state
-            or self._printing_state in self._PRINT_ACTIVE
+            or self._printer.job_state not in self._IDLE_STATES
             or not any(s.reboot_required for s in self._statuses.values())
         ):
             return
         self._reboot_announced = True
         self.reboot_needed.emit()
-
-    def set_heater_target(self, name: str, prop: str, value: float) -> None:
-        """Track heater targets; update is blocked while any target is above 40 °C."""
-        if prop == "target":
-            self._heaters[name] = value
 
     def _update_elapsed_time(self) -> None:
         """Update and display elapsed time counter."""
@@ -603,7 +609,7 @@ class UpdatePage(QtWidgets.QWidget):
         stamp = self._deploy_stamp()
         if self._busy or stamp is None or stamp == self._capped_deploy:
             return False
-        if self._printing_state in self._PRINT_ACTIVE:
+        if self._printer.job_state in self._PRINT_ACTIVE:
             self._release_deploy_for_print(stamp)
             return False
         if not self._deploy_units_live():
@@ -625,7 +631,7 @@ class UpdatePage(QtWidgets.QWidget):
         if stamp is None:
             _log.info("deploy flag cleared - waiting for the restarted updater")
             self._end_deploy_hold()
-        elif self._printing_state in self._PRINT_ACTIVE:
+        elif self._printer.job_state in self._PRINT_ACTIVE:
             self._release_deploy_for_print(stamp)
 
     def _release_deploy_for_print(self, stamp: int) -> None:
@@ -695,10 +701,10 @@ class UpdatePage(QtWidgets.QWidget):
 
     def _idle_or_toast(self, during_print: str) -> bool:
         """True if no print runs and no heater target is set; otherwise toast why not."""
-        if self._printing_state not in self._IDLE_STATES:
+        if self._printer.job_state not in self._IDLE_STATES:
             self._show_toast(during_print, level="warning")
             return False
-        if any(t > 40.0 for t in self._heaters.values()):
+        if self._printer.heater_target_above(40.0):
             self._show_toast(
                 "A heater is on. Turn the heaters off, then try again.", level="warning"
             )

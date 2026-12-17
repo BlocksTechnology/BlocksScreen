@@ -65,6 +65,7 @@ class TestKlippyStateChangedSignal:
 class TestPrinterBusy:
     def test_tracks_klipper_idle_timeout_state(self, printer) -> None:
         # Klipper sends "Printing" capitalised while any gcode runs
+        printer._set_klippy_ready(True)
         printer._idle_timeout_object_updated({"state": "Printing"})
         assert printer.printer_busy
         printer._idle_timeout_object_updated({"state": "Ready"})
@@ -72,6 +73,7 @@ class TestPrinterBusy:
 
     def test_not_stuck_busy_after_a_print(self, printer) -> None:
         # Ready can arrive before print_stats leaves "printing"; busy must not latch
+        printer._set_klippy_ready(True)
         printer._print_stats_object_updated({"state": "printing"})
         printer._idle_timeout_object_updated({"state": "Ready"})
         assert printer.printer_busy
@@ -80,9 +82,149 @@ class TestPrinterBusy:
 
     def test_paused_print_counts_as_busy(self, printer) -> None:
         # Homing for a calibration during a pause would ruin the print
+        printer._set_klippy_ready(True)
         printer._idle_timeout_object_updated({"state": "Ready"})
         printer._print_stats_object_updated({"state": "paused"})
         assert printer.printer_busy
+
+    def test_never_busy_while_klippy_not_ready(self, printer) -> None:
+        printer._print_stats_object_updated({"state": "printing"})
+        printer._idle_timeout_object_updated({"state": "Printing"})
+        assert not printer.printer_busy
+
+
+class TestJobStateStore:
+    @staticmethod
+    def _edges(printer) -> list:
+        edges: list = []
+        printer.job_state_changed.connect(lambda prev, cur: edges.append((prev, cur)))
+        return edges
+
+    @pytest.mark.parametrize(
+        ("state", "active"),
+        [
+            ("printing", True),
+            ("paused", True),
+            ("standby", False),
+            ("complete", False),
+            ("cancelled", False),
+            ("error", False),
+        ],
+    )
+    def test_job_active_per_state(self, printer, state, active) -> None:
+        printer._set_klippy_ready(True)
+        printer._print_stats_object_updated({"state": state})
+        assert printer.job_active is active
+        assert printer.job_state_known
+
+    def test_job_state_unknown_until_ready(self, printer) -> None:
+        printer._print_stats_object_updated({"state": "printing"})
+        assert printer.job_state == ""
+        assert not printer.job_active
+        assert not printer.job_state_known
+
+    def test_shutdown_mid_print_drops_the_job(self, printer) -> None:
+        # Klipper flips print_stats to "paused" after a shutdown; it must not count
+        printer.on_klippy_status("ready")
+        printer._print_stats_object_updated({"state": "printing"})
+        edges = self._edges(printer)
+        printer._webhooks_object_updated({"state": "shutdown", "state_message": "x"})
+        printer._print_stats_object_updated({"state": "paused"})
+        assert printer.job_state == ""
+        assert edges == [("printing", "")]
+
+    def test_connection_lost_drops_the_job(self, printer) -> None:
+        printer.on_klippy_status("ready")
+        printer._print_stats_object_updated({"state": "printing"})
+        printer.on_connection_lost("closed")
+        assert not printer.klippy_ready
+        assert not printer.job_active
+
+    def test_ready_edge_drops_stale_state_and_requeries(self, printer, qtbot) -> None:
+        printer._print_stats_object_updated({"state": "printing"})
+        printer._extruder_object_updated({"target": 200.0})
+        with qtbot.waitSignal(printer.query_printer_object) as blocker:
+            printer.on_klippy_status("ready")
+        assert printer.job_state == ""
+        assert not printer.heater_on
+        assert "print_stats" in blocker.args[0]
+
+    def test_webhooks_ready_edge_requeries(self, printer, qtbot) -> None:
+        printer.on_klippy_status("ready")
+        printer._webhooks_object_updated({"state": "shutdown"})
+        with qtbot.waitSignal(printer.query_printer_object):
+            printer._webhooks_object_updated({"state": "ready"})
+        assert printer.klippy_ready
+
+    def test_repeated_ready_queries_once(self, printer) -> None:
+        queries: list = []
+        printer.query_printer_object.connect(queries.append)
+        printer.on_klippy_status("ready")
+        printer._webhooks_object_updated({"state": "ready"})
+        assert len(queries) == 1
+
+
+class TestHeaterStore:
+    def test_heaters_off_on_the_last_heater_off(self, printer) -> None:
+        printer._set_klippy_ready(True)
+        fired: list = []
+        printer.heaters_off.connect(lambda: fired.append(1))
+        printer._extruder_object_updated({"target": 200.0})
+        printer._heater_bed_object_updated({"target": 60.0})
+        printer._extruder_object_updated({"target": 0.0})
+        assert fired == []
+        printer._heater_bed_object_updated({"target": 0.0})
+        assert fired == [1]
+
+    def test_power_alone_keeps_heater_on(self, printer) -> None:
+        printer._set_klippy_ready(True)
+        printer._heater_bed_object_updated({"target": 0.0, "power": 0.3})
+        assert printer.heater_on
+        assert not printer.heater_target_above(0.0)
+
+    @pytest.mark.parametrize(("target", "above"), [(41.0, True), (40.0, False)])
+    def test_heater_target_above(self, printer, target, above) -> None:
+        printer._set_klippy_ready(True)
+        printer._extruder_object_updated({"target": target})
+        assert printer.heater_target_above(40.0) is above
+
+    def test_heaters_ignored_while_not_ready(self, printer) -> None:
+        printer._extruder_object_updated({"target": 200.0})
+        assert not printer.heater_on
+        assert not printer.heater_target_above(40.0)
+
+
+class TestBusyWhenReadyLost:
+    @pytest.mark.parametrize(
+        ("update", "busy"),
+        [
+            (None, False),
+            (("_extruder_object_updated", {"target": 200.0}), True),
+            (("_print_stats_object_updated", {"state": "printing"}), True),
+        ],
+    )
+    def test_snapshot_on_leaving_ready(self, printer, update, busy) -> None:
+        printer._set_klippy_ready(True)
+        if update:
+            getattr(printer, update[0])(update[1])
+        printer.on_klippy_status("disconnected")
+        assert printer.busy_when_ready_lost is busy
+
+    @pytest.mark.parametrize("state", ["shutdown", "error", "ready"])
+    def test_halt_or_ready_clears_snapshot(self, printer, state) -> None:
+        printer._set_klippy_ready(True)
+        printer._extruder_object_updated({"target": 200.0})
+        printer.on_klippy_status("disconnected")
+        printer.on_klippy_status("startup")
+        printer.on_klippy_status(state)
+        assert not printer.busy_when_ready_lost
+
+    def test_webhooks_shutdown_clears_snapshot(self, printer) -> None:
+        printer.on_klippy_status("ready")
+        printer._set_klippy_ready(True)
+        printer._extruder_object_updated({"target": 200.0})
+        printer._webhooks_object_updated({"state": "shutdown"})
+        assert not printer.busy_when_ready_lost
 
 
 class TestDisplayMessage:

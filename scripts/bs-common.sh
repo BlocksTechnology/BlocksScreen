@@ -410,7 +410,9 @@ bs_wait_moonraker_idle() {
     while :; do
         # A print or pause (even overnight) keeps bootstrap waiting here, holding its flock, on purpose.
         # Captured, not piped to grep -q: under pipefail curl's SIGPIPE reads as idle.
-        status=$(curl -fsm 5 "$url/printer/objects/query?print_stats=state" 2>/dev/null) || status=""
+        status=$(curl -fsm 5 "$url/printer/objects/query?webhooks=state&print_stats=state" 2>/dev/null) || status=""
+        # Moonraker's is_printing(): only a ready Klipper prints; a shutdown mid-print leaves "paused".
+        case "$status" in *'"state": "ready"'* | *'"state":"ready"'*) ;; *) status="" ;; esac
         case "$status" in *'"state": "printing"'* | *'"state":"printing"'* | *'"state": "paused"'* | *'"state":"paused"'*)
             [ -n "$said" ] || echo "[bs-common] print in progress - deferred until it ends"
             said=1

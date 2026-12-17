@@ -56,7 +56,12 @@ def page(qapp):
 
     setup_patch = patch.object(UpdatePage, "_setup_ui", _mock_setup)
     setup_patch.start()
-    pg = UpdatePage()
+    from BlocksScreen.lib.printer import Printer
+
+    printer = Printer(None, MagicMock())
+    printer._set_klippy_ready(True)
+    pg = UpdatePage(printer)
+    printer.job_state_changed.connect(pg.on_job_state_changed)
     setup_patch.stop()
     pg._statuses = {}
     from PyQt6.QtWidgets import QFrame, QWidget
@@ -211,12 +216,23 @@ class TestBuildCards:
         page._statuses = {
             "system": _make_status(name="system", kind="apt", reboot_required=True)
         }
-        page._announce_reboot()  # print state still unknown
-        page.set_printing_state("state", "printing")
-        assert fired == []
-        page.set_printing_state("state", "complete")
-        page.set_printing_state("state", "standby")
+        page._printer._print_stats_object_updated({"state": "printing"})
         page._announce_reboot()
+        assert fired == []
+        page._printer._print_stats_object_updated({"state": "complete"})
+        page._printer._print_stats_object_updated({"state": "standby"})
+        page._announce_reboot()
+        assert fired == [1]
+
+    # Klippy halted: nothing prints, so the reboot notice must not wait for a ready Klipper.
+    def test_reboot_needed_fires_while_klippy_halted(self, page):
+        fired = []
+        page.reboot_needed.connect(lambda: fired.append(1))
+        page._statuses = {
+            "system": _make_status(name="system", kind="apt", reboot_required=True)
+        }
+        page._printer._print_stats_object_updated({"state": "printing"})
+        page._printer.on_klippy_status("error")
         assert fired == [1]
 
     def test_pending_reboot_replaces_up_to_date(self, page):
@@ -496,6 +512,28 @@ class TestUpdateAllClicked:
             page._do_update()
         assert blocker.args == [""]
 
+    # Reported bug: an E-stop mid-print left "paused" and a heater target, blocking Update.
+    @pytest.mark.parametrize("klippy", ["shutdown", "error"])
+    def test_allowed_after_halt_with_stale_job_and_heater(self, page, klippy):
+        page._printer._extruder_object_updated({"target": 210.0})
+        page._printer._print_stats_object_updated({"state": "printing"})
+        page._printer.on_klippy_status(klippy)
+        page._printer._print_stats_object_updated({"state": "paused"})
+        page._printer._extruder_object_updated({"target": 210.0})
+        page._show_toast = MagicMock()
+        page._show_update_confirm = MagicMock()
+        page.on_update_all_clicked()
+        page._show_toast.assert_not_called()
+        page._show_update_confirm.assert_called_once()
+
+    def test_refused_while_printing(self, page):
+        page._printer._print_stats_object_updated({"state": "paused"})
+        page._show_toast = MagicMock()
+        page._show_update_confirm = MagicMock()
+        page.on_update_all_clicked()
+        page._show_update_confirm.assert_not_called()
+        assert "during a print" in page._show_toast.call_args[0][0]
+
 
 class TestCancelButton:
     def test_cancel_btn_emits_request_cancel(self, page, qtbot):
@@ -682,7 +720,7 @@ class TestBadStatusPayload:
 
 class TestRebootButton:
     def test_reboot_waits_for_the_print_to_end(self, page):
-        page._printing_state = "printing"
+        page._printer._print_stats_object_updated({"state": "printing"})
         page._show_toast = MagicMock()
         page._show_confirm = MagicMock()
         page._on_reboot_clicked()
@@ -691,7 +729,7 @@ class TestRebootButton:
 
     @pytest.mark.parametrize(("target", "blocked"), [(200.0, True), (40.0, False)])
     def test_heater_target_blocks_with_heater_on_toast(self, page, target, blocked):
-        page.set_heater_target("extruder", "target", target)
+        page._printer._extruder_object_updated({"target": target})
         page._show_toast = MagicMock()
         page._show_confirm = MagicMock()
         page._on_reboot_clicked()
@@ -993,12 +1031,12 @@ class TestDeployHold:
     def test_print_never_starts_a_hold(self, page, deploy_flag):
         page._show_toast = MagicMock()
         deploy_flag.touch()
-        page.set_printing_state("state", "printing")
+        page._printer._print_stats_object_updated({"state": "printing"})
         assert page.hold_for_deploy() is False
         page._show_toast.assert_called_once_with(
             "Finishing update after the print", level="success"
         )
-        page.set_printing_state("state", "complete")
+        page._printer._print_stats_object_updated({"state": "complete"})
         # Released once per flag, like the daemon.
         assert page.hold_for_deploy() is False
 
@@ -1007,13 +1045,26 @@ class TestDeployHold:
         page._show_toast = MagicMock()
         deploy_flag.touch()
         assert page.hold_for_deploy() is True
-        page.set_printing_state("state", "paused")
+        page._printer._print_stats_object_updated({"state": "paused"})
         with qtbot.waitSignal(page.call_load_panel, timeout=200) as blocker:
             page._poll_deploy_flag()
         assert blocker.args[0] is False
         assert page._deploy_hold is False
         assert not page._deploy_poll_timer.isActive()
         assert not page._deploy_cap_timer.isActive()
+
+    def test_stale_pause_after_shutdown_keeps_the_hold(self, page, deploy_flag):
+        # A shutdown mid-print leaves print_stats "paused"; no job runs, so keep the lock.
+        page.show_loading = MagicMock()
+        page._show_toast = MagicMock()
+        deploy_flag.touch()
+        assert page.hold_for_deploy() is True
+        page._printer._webhooks_object_updated({"state": "shutdown"})
+        page._printer._print_stats_object_updated({"state": "paused"})
+        page._poll_deploy_flag()
+        assert page._deploy_hold is True
+        assert page._deploy_poll_timer.isActive()
+        page._show_toast.assert_not_called()
 
     def test_dead_units_never_hold_for_a_stale_flag(self, page, deploy_flag):
         # A failed/stopped path unit never clears the flag: holding would lock 900 s per boot.

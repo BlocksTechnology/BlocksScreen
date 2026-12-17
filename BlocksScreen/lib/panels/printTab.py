@@ -309,9 +309,7 @@ class PrintTab(QtWidgets.QStackedWidget):
         self.printer.gcode_move_update[str, list].connect(
             self.babystepPage.on_gcode_move_update
         )
-        self.printer.print_stats_update[str, str].connect(
-            self.babystepPage.on_print_state_update
-        )
+        self.printer.job_state_changed.connect(self.babystepPage.on_job_state_changed)
         self.printer.gcode_move_update[str, list].connect(self.activate_save_button)
         self.tune_page.run_gcode.connect(self.ws.api.run_gcode)
         self.tune_page.live_value.connect(self.sliderPage.follow)

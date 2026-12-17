@@ -85,6 +85,7 @@ class AMUManager(QtCore.QObject):
         self._mmu_state: MMUState | None = None
         self._pre_gate_sensors: dict[int, bool] = {}
         self._print_state = ""
+        self._klippy_ready = False
         self._stale_job_timer = QtCore.QTimer(self)
         self._stale_job_timer.setSingleShot(True)
         self._stale_job_timer.setInterval(_STALE_JOB_GRACE_MS)
@@ -370,7 +371,8 @@ class AMUManager(QtCore.QObject):
             self.update_mmu_state(values)
         elif object_type == "filament_switch_sensor":
             self.on_pre_gate_update(values, object_name)
-        elif object_type == "print_stats" and "state" in values:
+        elif object_type == "print_stats" and "state" in values and self._klippy_ready:
+            # A shutdown mid-print leaves print_stats "paused"; the ready query re-reads it
             self._print_state = values["state"]
             self._check_stale_mmu_job()
 
@@ -497,8 +499,10 @@ class AMUManager(QtCore.QObject):
     @QtCore.pyqtSlot(str)
     def on_klippy_state(self, state: str) -> None:
         """Drop cached MMU state when klippy leaves ready and tell the UI it is gone."""
-        if state.lower() == "ready":
+        self._klippy_ready = state.lower() == "ready"
+        if self._klippy_ready:
             return
+        self._print_state = ""
         self._pre_gate_sensors = {}
         if self._mmu_state is None:
             return
